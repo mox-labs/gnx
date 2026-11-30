@@ -13,12 +13,12 @@
 		"check:watch": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json --watch"
 	},
 	"devDependencies": {
-		"@sveltejs/adapter-auto": "^8.0.0",
+		"@sveltejs/adapter-auto": "^9.0.0",
 		"@sveltejs/adapter-static": "^4.0.1",
 		"@sveltejs/kit": "^3.1.1",
 		"@sveltejs/vite-plugin-svelte": "^7.1.2",
 		"@types/node": "^26.6.6",
-		"svelte": "^5.56.1",
+		"svelte": "^5.59.1",
 		"svelte-check": "^4.6.0",
 		"typescript": "^6.0.3",
 		"vite": "^8.3.8"
@@ -27,7 +27,7 @@
 		"@fontsource/ibm-plex-mono": "^5.2.7",
 		"@fontsource/ibm-plex-sans": "^5.2.8",
 		"lit": "^3.3.3",
-		"marked": "^18.2.0",
+		"marked": "^18.2.1",
 		"yaml": "^2.9.0"
 	},
 	"imports": {
