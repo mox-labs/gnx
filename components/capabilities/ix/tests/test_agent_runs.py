@@ -2616,15 +2616,13 @@ def test_a_driven_package_inside_the_one_wheel_is_recorded_at_the_wheel_s_versio
     """A runtime drives ``hardline`` by name. Inside ``gnx-sdk`` no distribution has that name,
     and the record is the version of the one that installs the package, never ``not installed``
     for code that is running."""
-    import ix.composition
+    from ix.adapters._out.provenance import installed as by_name
     from ix.composition import driven_version
 
     installed_as(monkeypatch, one_wheel("ix", "matrix", "hardline"))
     # The workspace installs a distribution named hardline; the one wheel installs none.
-    by_name = ix.composition.installed
     monkeypatch.setattr(
-        ix.composition,
-        "installed",
+        "ix.composition.installed",
         lambda name: "not installed" if name == "hardline" else by_name(name),
     )
     assert driven_version("hardline") == VERSION
