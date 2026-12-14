@@ -1,6 +1,6 @@
 # Changelog — gnx
 
-## 0.1.0 — unreleased
+## 0.1.0 — 2026-12-14
 
 The first version. It has been in this repository since 2026-08-18 and has no release tag yet.
 

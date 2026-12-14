@@ -1,6 +1,6 @@
 [project]
 name = "ix-cosmic-ray"
-version = "0.1.0"
+version = "0.2.0"
 description = "cosmic-ray's mutation operators as an ix mutant source: mutants for ix mutants sample, made with cosmic-ray as a generator library only"
 readme = "README.md"
 requires-python = ">=3.12"

@@ -2,7 +2,7 @@
 
 All notable changes to matrix. Versions follow semver; before 1.0 a minor may break.
 
-## 0.11.0 — unreleased
+## 0.11.0 — 2026-12-14
 
 ### Changed (breaking)
 
