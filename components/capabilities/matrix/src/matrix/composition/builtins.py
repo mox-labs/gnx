@@ -6,7 +6,7 @@ it registers at, named ``matrix.<point>``, each naming :func:`register`, so
 third party's: one discovery path, no special case. A runtime's or an observer's
 dependencies are imported only when an entry is built, so registering costs nothing, and an
 install that lacks one fails when it is used, saying how to repair it. The one exception is
-hardline's types, imported to register the schemas of the documents its runtime records
+hardline's types, imported to register the schema of what its runtime records of a failed call
 (:func:`_hardline_provenance`).
 """
 
@@ -124,19 +124,18 @@ def _hardline(config: HardlineModelRuntimeConfig) -> HardlineModelRuntime:
 
 
 def _hardline_provenance(registry: Registry) -> None:
-    """Register the schemas of what the hardline runtime puts in a call's ``provenance``:
-    hardline's record of a call and what a failed call carries. They are hardline's types, so
-    this is where hardline is imported before a runtime is built: only for a registry that
-    reads payload types, and not at all where it cannot be imported, which building the
-    runtime then reports."""
+    """Register the schema of what the hardline runtime puts in a failed call's
+    ``provenance``; hardline registers its own record of a call (``hardline.v1.call``) from its
+    own entry point. The schema holds hardline's types, so this is where hardline is imported
+    before a runtime is built: only for a registry that reads payload types, and not at all
+    where it cannot be imported, which building the runtime then reports."""
     if registry.scope is not None and "payload-type" not in registry.scope:
         return
     try:
-        from matrix.adapters._out.runtime.hardline import PROVENANCE
+        from matrix.adapters._out.runtime.hardline import FAILED_CALL_TYPE_URL, FailedCall
     except ImportError:
         return
-    for url, schema in PROVENANCE.items():
-        registry.register_payload(url, schema)
+    registry.register_payload(FAILED_CALL_TYPE_URL, FailedCall)
 
 
 def store_type_url(name: str) -> str:

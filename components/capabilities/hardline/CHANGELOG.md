@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+### Added
+
+- **hardline registers the schema of its own record with matrix.** One `matrix.extensions`
+  entry point, `"hardline.payload-type" = "hardline._matrix:register"`, registers
+  `hardline.v1.call` (`CallRecord`) at matrix's `payload-type` point, so the name is registered
+  by the package whose namespace it is in. hardline still imports nothing of matrix
+  (`layers.json` forbids it in that module), and with no matrix installed nothing reads the
+  entry point.
+
 ### Changed
 
 - `__version__` and the telemetry scope version are the version of the distribution that

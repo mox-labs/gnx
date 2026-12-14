@@ -41,7 +41,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any, Literal
 
 import hardline
-from hardline import CALL_TYPE_URL, Attempt, CallRecord
+from hardline import CALL_TYPE_URL, Attempt
 from pydantic import BaseModel, ConfigDict
 
 from matrix.domain.errors import ConfigError, ModelRuntimeError
@@ -382,10 +382,3 @@ _FINISH: dict[hardline.FinishReason, FinishReason] = {
 
 def _finish(reason: hardline.FinishReason | None) -> FinishReason | None:
     return None if reason is None else _FINISH[reason]
-
-
-#: The schema of each document this runtime puts in a call's ``provenance``, by type URL.
-PROVENANCE: dict[str, type[BaseModel]] = {
-    CALL_TYPE_URL: CallRecord,
-    FAILED_CALL_TYPE_URL: FailedCall,
-}

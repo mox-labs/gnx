@@ -196,7 +196,8 @@ binding. A reply that is not a whole answer (cut, refused, withheld) is returned
 what it is, as hardline returns it.
 
 **Provenance. Stability: versioned.** Both schemas are registered at the `payload-type` point,
-so each document is validated when a session row is recorded. A key the reader does not know
+each by the package whose namespace it is in (`hardline.v1.call` by hardline, from its own
+`matrix.extensions` entry point), so each document is validated when a session row is recorded. A key the reader does not know
 is ignored in both (`extra="ignore"`). A failed call that sent nothing (a refused name, a key
 that does not resolve) carries no document.
 
@@ -207,9 +208,10 @@ that does not resolve) carries no document.
 
 **When hardline is imported.** Never by `import matrix`. The runtime is registered by its
 config alone; hardline's types (pydantic models, no HTTP client) are imported when the two
-schemas above are registered, which a registry that reads the `payload-type` point does; its
+schemas above are registered (matrix's built-ins and hardline's extension each register one),
+which a registry that reads the `payload-type` point does; its
 registry is read when the runtime is built, and its HTTP client is imported when a call
-needs one. An install where hardline cannot be imported still composes: the schemas are left
+needs one. An install where hardline cannot be imported still composes: matrix's schema is left
 out, and building the runtime is a `dependency_missing` problem.
 
 ## Conformance suites: `matrix.testing`

@@ -84,6 +84,7 @@ ix = "ix.builtin.genres"
 ix = "ix.builtin.kinds"
 
 [project.entry-points."matrix.extensions"]
+"hardline.payload-type" = "hardline._matrix:register"
 "ix.component" = "ix.composition.entry_point:register"
 "ix.ix.environment" = "ix.composition.entry_point:register"
 "ix.ix.mutant-source" = "ix.composition.entry_point:register"

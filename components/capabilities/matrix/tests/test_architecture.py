@@ -82,8 +82,10 @@ def test_one_file_imports_hardline_and_only_what_hardline_publishes() -> None:
 
 def test_importing_matrix_and_registering_the_hardline_runtime_import_no_hardline() -> None:
     """``import matrix`` imports no hardline, and the runtime is registered by its config
-    alone: a registry that reads no payload type imports none either. hardline is imported
-    where the schemas of its documents are registered, and its HTTP client not even there."""
+    alone: a registry that reads no payload type imports none either, built-ins alone or
+    with every installed extension (hardline's own declares the ``payload-type`` point only).
+    hardline is imported where the schemas of its documents are registered, and its HTTP
+    client not even there."""
     script = (
         "import sys\n"
         "import matrix\n"
@@ -92,14 +94,25 @@ def test_importing_matrix_and_registering_the_hardline_runtime_import_no_hardlin
         "print(loaded())\n"
         "scoped = matrix.default_registry(discover=False, points=('model-runtime', 'store'))\n"
         "print(loaded(), ('model-runtime', 'matrix.v1.model-runtime.hardline') in scoped)\n"
-        "whole = matrix.default_registry(discover=False)\n"
-        "print(loaded(), ('payload-type', 'hardline.v1.call') in whole)\n"
+        "found = matrix.default_registry(points=('model-runtime', 'store'))\n"
+        "print(loaded(), ('model-runtime', 'matrix.v1.model-runtime.hardline') in found)\n"
+        "own = matrix.default_registry(discover=False)\n"
+        "failed = 'matrix.v1.model-runtime.hardline.failed-call'\n"
+        "print(loaded(), ('payload-type', failed) in own)\n"
+        "whole = matrix.default_registry()\n"
+        "print(whole.entry('payload-type', 'hardline.v1.call').origin)\n"
     )
     result = subprocess.run(
         [sys.executable, "-c", script], capture_output=True, text=True, check=False
     )
     assert result.returncode == 0, result.stderr
-    assert result.stdout.splitlines() == ["[]", "[] True", "['hardline'] True"]
+    assert result.stdout.splitlines() == [
+        "[]",
+        "[] True",
+        "[] True",
+        "['hardline'] True",
+        "hardline",
+    ]
 
 
 @pytest.mark.parametrize("violation", [pytest.param(p, id=p.rule) for p in plants(MAP, PACKAGE)])

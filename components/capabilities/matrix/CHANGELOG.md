@@ -30,9 +30,12 @@ All notable changes to matrix. Versions follow semver; before 1.0 a minor may br
     is the one an agent runtime's has.
 - **`import matrix` imports no hardline**, and registering the runtime imports none. hardline's
   types (no HTTP client) are imported where the schemas of the two documents above are
-  registered: when matrix's built-ins load into a registry that reads the `payload-type` point.
-  With hardline not importable, matrix still composes, the two schemas are left out, and
-  building the runtime is a `dependency_missing` problem.
+  registered, in a registry that reads the `payload-type` point: the failed call's by matrix's
+  built-ins, and `hardline.v1.call` by hardline, from its own `matrix.extensions` entry point
+  (origin `hardline`), since the name is in hardline's namespace. Another extension that
+  registers `hardline.v1.call` is refused or quarantined by the registry's rules and costs
+  matrix none of its built-ins. With hardline not importable, matrix still composes, the
+  failed call's schema is left out, and building the runtime is a `dependency_missing` problem.
 - **An extension's entry-point name is `<its top-level package>.<point>`** (`"acme.component" =
   "acme.matrix_ext:register"`, `"acme.ix.sensor"` for ix's point), where it was the point alone.
   One wheel cannot hold two entry points of one name, and four points were declared by several

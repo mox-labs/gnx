@@ -11,11 +11,13 @@ from pydantic import BaseModel, ConfigDict
 from matrix import (
     MATRIX_POINTS,
     ConfigError,
+    Extension,
     NotFoundError,
     Registry,
     default_registry,
     load_extensions,
 )
+from matrix.composition.builtins import register as register_builtins
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -328,6 +330,24 @@ def test_an_extension_serving_another_owner_s_point_is_not_quarantined_for_it(
 def test_the_built_ins_alone_still_belong_to_matrix() -> None:
     registry = default_registry(discover=False)
     assert {entry.origin for entry in registry.entries()} == {"matrix"}
+
+
+def test_another_s_registration_of_hardline_s_record_costs_matrix_none_of_its_built_ins() -> None:
+    """Regression: matrix's built-ins registered ``hardline.v1.call``, a name in hardline's
+    namespace, so an extension loaded earlier that registered it too made matrix's ``register``
+    raise, and every built-in was rolled back with it."""
+
+    def early(registry: Registry) -> None:
+        registry.register_payload("hardline.v1.call", Settings)
+
+    builtins = Extension(
+        name="matrix.composition.builtins:register", origin="matrix", register=register_builtins
+    )
+    early_one = Extension(name="aaa:register", origin="aaa", register=early)
+    registry = Registry().load([early_one, builtins])
+    assert [failure.origin for failure in registry.failures if failure.origin == "matrix"] == []
+    assert ("model-runtime", "matrix.v1.model-runtime.mock") in registry
+    assert ("store", "matrix.v1.store.memory") in registry
 
 
 def test_a_payload_schemas_summary_is_the_first_line_of_its_docstring() -> None:
@@ -683,7 +703,7 @@ def test_the_installed_workspace_keeps_the_origins_it_had() -> None:
     }
     found = {extension.name: extension.origin for extension in installed_extensions()}
     assert found == declared
-    assert set(found.values()) >= {"matrix", "ix", "ix-cosmic-ray", "recon"}
+    assert set(found.values()) >= {"matrix", "hardline", "ix", "ix-cosmic-ray", "recon"}
     assert default_registry().failures == []
 
 

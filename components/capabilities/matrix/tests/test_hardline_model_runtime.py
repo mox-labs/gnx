@@ -17,6 +17,7 @@ import hardline
 import httpx2
 import pytest
 from hardline import CALL_TYPE_URL, BackendError, CallRecord
+from hardline._matrix import register as register_call
 from hardline.adapters._out.mock import MockBackend
 from hardline.adapters._out.openai_compat import OpenAICompatBackend
 from opentelemetry.sdk.metrics import MeterProvider
@@ -32,6 +33,7 @@ from matrix import (
     AgentDefinition,
     ConfigError,
     Executor,
+    Extension,
     MatrixConfig,
     ModelRequest,
     ModelRuntimeError,
@@ -118,8 +120,10 @@ def _record(call: Any) -> CallRecord:
 
 
 def _registry() -> Registry:
-    """matrix's built-ins, the hardline runtime among them."""
-    return default_registry(discover=False)
+    """matrix's built-ins, the hardline runtime among them, and hardline's own registration
+    of its record, as an install loads the two."""
+    own = Extension(name="hardline._matrix:register", origin="hardline", register=register_call)
+    return default_registry(discover=False).load([own])
 
 
 async def test_a_reply_is_the_neutral_record_and_hardline_s_record_travels_whole() -> None:
@@ -337,7 +341,8 @@ async def test_a_failed_call_is_a_session_row_with_what_each_attempt_cost() -> N
 def test_it_registers_its_runtime_and_the_schemas_of_what_it_records() -> None:
     """The runtime is one of matrix's built-ins, under matrix's namespace: no stand-in,
     driving hardline, with the schemas of the documents it puts in ``provenance``, so matrix
-    validates each when a row is recorded and ``matrix describe`` prints it."""
+    validates each when a row is recorded and ``matrix describe`` prints it. Each document is
+    registered by the package whose namespace it is in: hardline's record by hardline."""
     registry = _registry()
     entry = registry.entry("model-runtime", TYPE_URL)
     assert (entry.drives, entry.stand_in, entry.config) == (
@@ -347,6 +352,8 @@ def test_it_registers_its_runtime_and_the_schemas_of_what_it_records() -> None:
     )
     schemas = registry.payload_schemas()
     assert (schemas[CALL_TYPE_URL], schemas[FAILED_CALL_TYPE_URL]) == (CallRecord, FailedCall)
+    origins = [registry.entry("payload-type", url).origin for url in schemas if "hardline" in url]
+    assert origins == ["hardline", "matrix"]
     assert registry.failures == []
 
 

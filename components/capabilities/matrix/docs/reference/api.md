@@ -1118,11 +1118,13 @@ Matrix's own entries:
 | `agent-runtime` | `matrix.v1.agent-runtime.claude-sdk` | `cwd` |
 | `agent-runtime` | `matrix.v1.agent-runtime.pydantic-ai` | `model_runtimes` |
 | `agent-runtime` | `matrix.v1.agent-runtime.mock` (stand-in) | |
+| `model-runtime` | `matrix.v1.model-runtime.hardline` | |
 | `model-runtime` | `matrix.v1.model-runtime.mock` (stand-in) | |
 | `component` | `matrix.v1.agent-step` | `agents` |
 | `component` | `matrix.v1.model-step` | `model_runtimes`, `schemas` |
 | `payload-type` | `matrix.v1.agent-response` | |
 | `payload-type` | `matrix.v1.model-call` | |
+| `payload-type` | `matrix.v1.model-runtime.hardline.failed-call` | |
 | `payload-type` | `matrix.v1.task` | |
 | `payload-type` | `matrix.v1.prompt` | |
 | `payload-type` | `matrix.v1.ledger` | |
@@ -1132,6 +1134,9 @@ Matrix's own entries:
 | `observer` | `matrix.v1.observer.otel` | |
 | `store` | `matrix.v1.store.jsonl` | |
 | `store` | `matrix.v1.store.memory` | |
+
+hardline registers its own record of a call, `hardline.v1.call`, at the `payload-type` point
+from its own entry point (origin `hardline`).
 
 A third-party extension, whole: its `pyproject.toml`, its `register`, installed and named in
 a config, is the guide's [your own component in a config](../guide.md#your-own-component-in-a-config).
