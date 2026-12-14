@@ -7,7 +7,7 @@ one of them must keep. `tests/test_source.py` holds them.
 Stability is one of two words. **Public**: may change in a minor release, said in the CHANGELOG.
 **Not contract**: may change without notice.
 
-The package depends on `ix` (bounded to the minor it is built against) and `cosmic-ray==8.7.*`; ix
+The package depends on `ix` (bounded to the minor it is built against) and `cosmic-ray==8.9.*`; ix
 does not depend on it.
 
 ## The mutant source: `ix-cosmic-ray.v1.mutant-source`

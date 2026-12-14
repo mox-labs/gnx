@@ -11,7 +11,7 @@ installed from this repository at its own tag.
 - Installs the commands `gnx`, `ix`, `recon`, `matrix`, `hardline` and `dao`, and the libraries
   `matrix_hardline` and `ix_cosmic_ray`. Import names are unchanged.
 - `gnx <tool>` runs each tool exactly as its own command does.
-- Every tool reports `gnx-sdk <version>` as the distribution it runs from.
+- Every tool's `--version` and `__version__` is gnx-sdk's; `gnx --version` names the distribution.
 - No extras: every runtime, collector and telemetry exporter is installed.
 - Cannot share an environment with the unrelated PyPI projects named `matrix`, `ix`, `recon`,
   `hardline`, `dao` or `gnx`.

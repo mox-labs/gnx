@@ -8,6 +8,12 @@
   `ix.component`), as matrix 0.10.1 requires: an extension of ix's points names its own the same
   way (`"acme.ix.sensor" = "acme.ix_ext:register"`).
 
+### Fixed
+
+- **A package a runtime drives is recorded at the version of the distribution that installs it.**
+  Inside `gnx-sdk` a run's provenance said `"hardline": "not installed"` while hardline made its
+  calls, since no distribution has that name there.
+
 ### Changed
 
 - **A run's provenance names the distribution that installs ix and matrix, with its version**
