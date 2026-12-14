@@ -1,6 +1,6 @@
 [project]
 name = "gnx"
-version = "0.1.0"
+version = "0.2.0"
 description = "The gnx command line: the installed components' commands as one, and the catalog CLI that projects components into Claude Code plugins"
 readme = "README.md"
 requires-python = ">=3.12"

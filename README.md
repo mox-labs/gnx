@@ -90,7 +90,7 @@ uv tool install "git+https://github.com/mox-labs/gnx@ix-v0.10.0#subdirectory=com
 uv tool install "git+https://github.com/mox-labs/gnx@recon-v0.20.0#subdirectory=components/capabilities/recon"
 uv tool install "git+https://github.com/mox-labs/gnx@matrix-v0.11.0#subdirectory=components/capabilities/matrix"
 uv tool install "git+https://github.com/mox-labs/gnx@hardline-v0.3.2#subdirectory=components/capabilities/hardline"
-uv tool install "git+https://github.com/mox-labs/gnx@dao-v0.1.0#subdirectory=components/capabilities/dao"
+uv tool install "git+https://github.com/mox-labs/gnx@dao-v0.1.1#subdirectory=components/capabilities/dao"
 ```
 
 uv takes each package's dependencies from this repository too. Mutation testing adds

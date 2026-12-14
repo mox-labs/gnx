@@ -25,5 +25,5 @@ installed from this repository at its own tag.
 | ix | 0.10.0 | [ix/CHANGELOG.md](../ix/CHANGELOG.md) |
 | ix-cosmic-ray | 0.2.0 | [ix-cosmic-ray/CHANGELOG.md](../ix-cosmic-ray/CHANGELOG.md) |
 | recon | 0.20.0 | [recon/CHANGELOG.md](../recon/CHANGELOG.md) |
-| dao | 0.1.0 | [dao/CHANGELOG.md](../dao/CHANGELOG.md) |
-| gnx | 0.1.0 | [gnx/CHANGELOG.md](../gnx/CHANGELOG.md) |
+| dao | 0.1.1 | [dao/CHANGELOG.md](../dao/CHANGELOG.md) |
+| gnx | 0.2.0 | [gnx/CHANGELOG.md](../gnx/CHANGELOG.md) |
