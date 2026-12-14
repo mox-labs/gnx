@@ -7,6 +7,7 @@ metadata on ``sys.path``, so gnx finds them through the real entry-point machine
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -97,7 +98,11 @@ def test_gnx_recon_reaches_recons_own_command() -> None:
 
 def test_the_installed_script_runs_a_component_under_its_gnx_name() -> None:
     script = Path(sys.executable).with_name("gnx")
-    done = subprocess.run([script, "recon", "--help"], capture_output=True, text=True)
+    # NO_COLOR and a dumb terminal: under GitHub Actions the help is styled, piped or not.
+    plain = {**os.environ, "NO_COLOR": "1", "TERM": "dumb"}
+    plain.pop("GITHUB_ACTIONS", None)
+    plain.pop("FORCE_COLOR", None)
+    done = subprocess.run([script, "recon", "--help"], capture_output=True, text=True, env=plain)
     assert done.returncode == 0, done.stderr
     assert "Usage: gnx recon" in done.stdout
 
