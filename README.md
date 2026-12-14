@@ -83,7 +83,7 @@ uv add gnx-sdk              # the libraries, in a project
 `gnx-sdk` cannot share an environment with the unrelated PyPI projects named `matrix`, `ix`,
 `recon`, `hardline`, `dao` or `gnx`: they install modules of the same names.
 
-Releases before `gnx-sdk` install from this repository at each package's tag:
+Each package also installs alone, from this repository at its own tag:
 
 ```
 uv tool install "git+https://github.com/mox-labs/gnx@ix-v0.10.0#subdirectory=components/capabilities/ix"
