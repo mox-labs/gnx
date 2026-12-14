@@ -179,7 +179,8 @@ def figures_cmd(project: str, corpus: Path | None) -> None:
     if not catalog:
         console.print(
             f"[yellow]no catalog found[/]: {corpus / CATALOG_REL} is missing or lists no "
-            "domains. --corpus takes the root of a corpus, the directory that holds corpora/."
+            "domains. --corpus takes the root of a corpus, the directory that holds corpora/.",
+            soft_wrap=True,
         )
         raise SystemExit(1)
 
