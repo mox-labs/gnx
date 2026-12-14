@@ -136,7 +136,7 @@ PREREQUISITES: dict[str, str] = {
     "`matrix.model_runtimes` (its `runtime_options.model_runtime`) and makes every model call "
     "on it; `mock` needs nothing and calls no model. `ix plan` lists one that cannot start "
     "under `Runnable: no`",
-    "model-call": "runs on one of matrix's model runtimes: `matrix-hardline.v1.model-runtime` "
+    "model-call": "runs on one of matrix's model runtimes: `hardline` "
     "needs a hardline model (its `runtime_options.models`, or hardline's tiers); `mock` needs "
     "nothing and calls "
     "no model. `ix plan` lists a runtime that cannot start, or "
@@ -610,8 +610,7 @@ def _install(version: str, kinds: Kinds) -> str:
             "",
             "ix is on no package index: it is installed from its repository at the release's "
             "tag, and uv takes matrix, which ix runs on, from the same repository. Every agent "
-            "and model runtime comes with it (`claude-sdk`, `pydantic-ai`, and "
-            "`matrix-hardline.v1.model-runtime` from the matrix-hardline bridge), and the "
+            "and model runtime comes with it (`claude-sdk`, `pydantic-ai`, `hardline`), and the "
             "OpenTelemetry SDK that exports spans over OTLP: there are no extras.",
             "",
             "What the runnable kinds need on the host:",
@@ -1407,7 +1406,7 @@ probes and a metric. What makes it one is the kinds.
   config does not declare is `option_unknown`; `plugins` on a runtime that takes none are
   `option_inapplicable`.
 - **To measure a model rather than an agent, the subject is `model-call`.** Each trial is one call
-  on the matrix model runtime its `runtime` names (`matrix-hardline.v1.model-runtime`, `mock`, or
+  on the matrix model runtime its `runtime` names (`hardline`, `mock`, or
   any installed): no turns, no tools, no working directory. Options: `model` (a name the runtime
   resolves, checked by `ix plan`), `system_prompt` and `runtime_options` (the runtime's
   config: `matrix describe <its type URL>` lists its keys). The `prompt` probe applies,
@@ -1544,11 +1543,11 @@ have written it anyway. Two things show more.
 
 `judge` asks a model to score a reply against your `rubric` from 0 to 1. It names its
 runtime with one of two options, and has no default: `model_runtime` (one model call per
-reading: the hardline bridge's calls a model provider, `mock` does not) or `agent_runtime`
+reading: `hardline` calls a model provider, `mock` does not) or `agent_runtime`
 (a one-turn session with no tools per reading: `claude-sdk` calls a model provider, `mock`
 does not).
 Validate refuses a judge that names neither, or both:
-`{{kind: judge, model_runtime: matrix-hardline.v1.model-runtime, rubric: rubric.md}}`. Its readings
+`{{kind: judge, model_runtime: hardline, rubric: rubric.md}}`. Its readings
 are judged: they are reported and **never decide** a verdict. `repeats: 3` asks it three
 times per reply: `judge_agreement` is how often it agreed with itself. Two flags are
 printed whenever a trial raises one: `judge_inconsistent` (its repeats split on pass or

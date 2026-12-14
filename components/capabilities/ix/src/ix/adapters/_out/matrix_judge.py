@@ -18,7 +18,7 @@ The judge runs on one of matrix's two runtime ports, named by one of two options
 no default, because a runtime may call a model provider, which is never implicit, and there
 is no adapter between the ports:
 
-* ``model_runtime`` (``matrix-hardline.v1.model-runtime``, ``mock``, or any model runtime
+* ``model_runtime`` (``hardline``, ``mock``, or any model runtime
   installed): each reading is one model call, the rubric's task as its prompt.
 * ``agent_runtime`` (``claude-sdk``, ``mock``, or any agent runtime installed): each reading
   is a one-turn session with no tools, in a fresh temporary directory, removed after. It is
@@ -167,7 +167,7 @@ class JudgeSensor:
                 kind="option_missing",
                 message="the judge names no runtime, and there is no default: a model "
                 "provider is never called implicitly",
-                fix="add model_runtime (matrix-hardline.v1.model-runtime: one model call; mock: "
+                fix="add model_runtime (hardline: one model call; mock: "
                 "canned, calls no model) or agent_runtime (claude-sdk: a one-turn session with no "
                 "tools; mock: canned, calls no model)",
             )

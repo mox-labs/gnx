@@ -88,6 +88,16 @@
       }
     },
     {
+      "name": "matrix_extension",
+      "files": ["src/hardline/_matrix.py"],
+      "allow": ["__future__", "typing", "hardline.domain.types"],
+      "forbid": ["matrix"],
+      "why": {
+        "hardline.domain.types": "the one document it registers: CALL_TYPE_URL and CallRecord",
+        "forbid": "hardline imports nothing of matrix; the registry is the argument matrix passes"
+      }
+    },
+    {
       "name": "root",
       "files": ["src/hardline/__init__.py", "src/hardline/composition/**/*.py"],
       "allow": ["*", "hardline"],

@@ -6,7 +6,8 @@ change to one of them must keep. `tests/test_hardline_contract.py` pins the surf
 **pinned**.
 
 hardline imports nothing of matrix and is usable on its own: as a library, and as the `hardline`
-command (`uvx hardline`). A host that wraps it (matrix's model runtime, through its own adapter)
+command (`uvx hardline`). It declares one registration at matrix's `payload-type` point, for the
+schema of its own record (`hardline.v1.call`), which only an installed matrix reads. A host that wraps it (matrix's model runtime, through its own adapter)
 is a consumer of these surfaces like any other.
 
 Stability is one of four words:

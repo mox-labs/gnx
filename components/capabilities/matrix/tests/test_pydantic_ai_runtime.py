@@ -4,8 +4,8 @@ port.
 Every model here is :class:`Scripted`, a model runtime written against the port alone: it
 answers from a script, asks for tools, fails as told, and keeps each request it was sent. That
 pydantic-ai's whole loop runs on it, tools and refusals included, is the port's claim that an
-agent framework needs no model runtime but the port (hardline's, through the bridge, is
-``matrix-hardline/tests``). Nothing leaves the process.
+agent framework needs no model runtime but the port (on the ``hardline`` runtime it is
+``test_hardline_model_runtime.py``). Nothing leaves the process.
 """
 
 from __future__ import annotations
@@ -577,8 +577,8 @@ async def test_matrix_counts_no_token_of_a_session_made_on_a_model_runtime() -> 
     """Changed requirement: the runtime declared ``usage_counted_by = "hardline"``, read by
     name. Its calls are now made on a matrix model runtime, which counts its own; composition
     knows (the runtime needs ``model_runtimes``), so matrix's agent-session counters count
-    none of the session's tokens, and still time it. The bridge's tests show hardline counting
-    them, once."""
+    none of the session's tokens, and still time it. ``test_hardline_model_runtime.py`` shows
+    hardline counting them, once."""
     reader = InMemoryMetricReader()
     observer = OtelObserver(
         tracer_provider=TracerProvider(), meter_provider=MeterProvider(metric_readers=[reader])

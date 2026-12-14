@@ -34,3 +34,4 @@ Start with the [README](../README.md): install, terms, a first run and a first c
 |----------|----------------|
 | [Design record, 2026-10-19](design/2026-10-19-record.md) | The judgments behind 0.6.0 and 0.7.0, with matrix's claims: the one loader, the store as a registry point, telemetry on the standard variables, plan and run, the agent and model runtime ports, and what an agent's first drive from the skill changed (`--only`, the record); each with its test and evidence |
 | [Design record, 2026-11-06](design/2026-11-06-record.md) | The judgments behind 0.10.0: the model-runtime seam, the bridge that carries hardline across it, extension discovery, and a deadline that terminates |
+| [Design record, 2026-12-14](design/2026-12-14-record.md) | The judgment behind 0.11.0: the hardline model runtime is matrix's own, which reverses the separate bridge of 0.10.0 and keeps its seam |

@@ -778,7 +778,7 @@ class TestGenresAndKindsCommands:
         assert set(runtime["choices"]) == {"claude-sdk", "pydantic-ai", "mock"}
         runtime = document["kinds"]["ix.v1.subject.model-call"]["options"]["runtime"]
         assert runtime["required"] and set(runtime["choices"]) == {
-            "matrix-hardline.v1.model-runtime",
+            "hardline",
             "mock",
         }
         assert load["options"]["rate"]["required_when"] == {"load_model": "open"}

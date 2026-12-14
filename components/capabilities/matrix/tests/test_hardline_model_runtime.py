@@ -1,10 +1,9 @@
-"""The bridge: hardline as a matrix model runtime, through matrix's port and its registry.
+"""The hardline model runtime: hardline through matrix's port and its registry.
 
 Every model is a hardline row on its mock backend, or on its OpenAI-compatible backend handed
 an httpx2 ``MockTransport`` that answers as a server would. Nothing leaves the process. These
-are the tests matrix's own suite held of its hardline adapter before matrix 0.10 (its design
-record's "rearrangements a caller must not notice"), now read through the neutral reply and
-hardline's record in ``provenance``.
+are the tests of the adapter's "rearrangements a caller must not notice" (the design record),
+read through the neutral reply and hardline's record in ``provenance``.
 """
 
 from __future__ import annotations
@@ -18,8 +17,14 @@ import hardline
 import httpx2
 import pytest
 from hardline import CALL_TYPE_URL, BackendError, CallRecord
+from hardline._matrix import register as register_call
 from hardline.adapters._out.mock import MockBackend
 from hardline.adapters._out.openai_compat import OpenAICompatBackend
+from opentelemetry.sdk.metrics import MeterProvider
+from opentelemetry.sdk.metrics.export import InMemoryMetricReader
+from opentelemetry.sdk.trace import TracerProvider
+from pydantic import BaseModel
+
 from matrix import (
     MODEL_CALL,
     MODEL_STEP,
@@ -28,9 +33,9 @@ from matrix import (
     AgentDefinition,
     ConfigError,
     Executor,
+    Extension,
     MatrixConfig,
     ModelRequest,
-    ModelRuntime,
     ModelRuntimeError,
     ModelStep,
     ModelStepConfig,
@@ -45,27 +50,21 @@ from matrix import (
     wire,
 )
 from matrix.adapters._out.observers.otel import OtelObserver
-from matrix.adapters._out.runtime.pydantic_ai import PydanticAiRuntime, PydanticAiRuntimeConfig
-from matrix.domain.agent import BoundAgent
-from matrix.domain.session import CURRENT_SESSIONS
-from matrix.testing import ModelRuntimeConformance
-from opentelemetry.sdk.metrics import MeterProvider
-from opentelemetry.sdk.metrics.export import InMemoryMetricReader
-from opentelemetry.sdk.trace import TracerProvider
-from pydantic import BaseModel
-
-from matrix_hardline import (
+from matrix.adapters._out.runtime.hardline import (
     FAILED_CALL_TYPE_URL,
-    TYPE_URL,
+    REGISTRY_LABEL,
     FailedCall,
     HardlineModelRuntime,
-    HardlineModelRuntimeConfig,
-    register,
 )
-from matrix_hardline.runtime import REGISTRY_LABEL
+from matrix.adapters._out.runtime.pydantic_ai import PydanticAiRuntime, PydanticAiRuntimeConfig
+from matrix.composition.builtins import HardlineModelRuntimeConfig, model_runtime_type_url
+from matrix.domain.agent import BoundAgent
+from matrix.domain.session import CURRENT_SESSIONS
 
 if TYPE_CHECKING:
     from pathlib import Path
+
+TYPE_URL = "matrix.v1.model-runtime.hardline"
 
 MODELS: dict[str, Any] = {
     "default": "q",
@@ -107,8 +106,12 @@ class Review(BaseModel):
     verdict: str
 
 
-def _bridge(**config: Any) -> HardlineModelRuntime:
-    return HardlineModelRuntime.from_config(HardlineModelRuntimeConfig(models=MODELS, **config))
+def _runtime(**config: Any) -> HardlineModelRuntime:
+    """The runtime as the registry builds it from its config, on ``MODELS``."""
+    built: HardlineModelRuntime = _registry().create(
+        "model-runtime", TYPE_URL, {"models": MODELS, **config}
+    )
+    return built
 
 
 def _record(call: Any) -> CallRecord:
@@ -117,15 +120,10 @@ def _record(call: Any) -> CallRecord:
 
 
 def _registry() -> Registry:
-    """matrix's built-ins and this bridge, registered as its entry point registers it."""
-    registry = default_registry(discover=False)
-    register(registry)
-    return registry
-
-
-class TestTheBridgeKeepsThePort(ModelRuntimeConformance):
-    def runtime(self) -> ModelRuntime:
-        return _bridge()
+    """matrix's built-ins, the hardline runtime among them, and hardline's own registration
+    of its record, as an install loads the two."""
+    own = Extension(name="hardline._matrix:register", origin="hardline", register=register_call)
+    return default_registry(discover=False).load([own])
 
 
 async def test_a_reply_is_the_neutral_record_and_hardline_s_record_travels_whole() -> None:
@@ -133,7 +131,7 @@ async def test_a_reply_is_the_neutral_record_and_hardline_s_record_travels_whole
     hardline reported. The reply is matrix's neutral record, and everything only hardline
     knows (its backend, attempts, retries, what it sent, the row and where each of its values
     came from) is hardline's own record, whole, under ``hardline.v1.call``."""
-    call = await _bridge().call(ModelRequest.from_prompt("hello", system="be brief"))
+    call = await _runtime().call(ModelRequest.from_prompt("hello", system="be brief"))
     assert call.text == "mock:qwen-8b:hello"
     assert (call.name, call.model, call.family, call.provider) == ("q", "qwen-8b", "qwen", "mock")
     assert call.usage == TokenUsage(input_tokens=3, output_tokens=1)
@@ -154,7 +152,7 @@ async def test_a_reply_is_the_neutral_record_and_hardline_s_record_travels_whole
 
 
 async def test_a_fallback_is_recorded_as_the_model_that_answered() -> None:
-    call = await _bridge().call(ModelRequest.from_prompt("hello", model="down"))
+    call = await _runtime().call(ModelRequest.from_prompt("hello", model="down"))
     assert (call.name, call.model, call.family) == ("h", "haiku", "claude")
     record = _record(call)
     assert record.fallback_from == "down"
@@ -187,32 +185,32 @@ async def test_the_provider_is_the_row_s_or_else_its_backend_s_on_the_call_and_i
 async def test_a_reply_that_is_not_a_whole_answer_says_why() -> None:
     """A reply cut at max_tokens, or a refusal, is reported for what it is (hardline's
     promise), never as a finished answer."""
-    cut = await _bridge().call(ModelRequest.from_prompt("x", model="cut"))
+    cut = await _runtime().call(ModelRequest.from_prompt("x", model="cut"))
     assert (cut.text, cut.finish_reason, cut.native_finish_reason) == (
         "The answer is",
         "length",
         "length",
     )
-    refused = await _bridge().call(ModelRequest.from_prompt("x", model="no"))
+    refused = await _runtime().call(ModelRequest.from_prompt("x", model="no"))
     assert (refused.finish_reason, refused.refusal) == ("refusal", "I can't help.")
 
 
 async def test_the_default_model_is_the_runtime_s_then_the_registry_s() -> None:
-    assert (await _bridge(default_model="h").call(ModelRequest.from_prompt("x"))).name == "h"
-    assert (await _bridge().call(ModelRequest.from_prompt("x"))).name == "q"
+    assert (await _runtime(default_model="h").call(ModelRequest.from_prompt("x"))).name == "h"
+    assert (await _runtime().call(ModelRequest.from_prompt("x"))).name == "q"
 
 
 async def test_the_overrides_are_the_request_s_then_the_runtime_s_then_the_row_s() -> None:
     plain = ModelRequest.from_prompt("x")
-    assert _record(await _bridge().call(plain)).params.max_tokens == 1024
-    assert _record(await _bridge(max_tokens=64).call(plain)).params.max_tokens == 64
+    assert _record(await _runtime().call(plain)).params.max_tokens == 1024
+    assert _record(await _runtime(max_tokens=64).call(plain)).params.max_tokens == 64
     given = ModelRequest.from_prompt("x", max_tokens=8, temperature=0.5)
-    params = _record(await _bridge(max_tokens=64, temperature=0.0).call(given)).params
+    params = _record(await _runtime(max_tokens=64, temperature=0.0).call(given)).params
     assert (params.max_tokens, params.temperature) == (8, 0.5)
 
 
 async def test_a_structured_reply_is_validated_and_repaired_by_hardline() -> None:
-    call = await _bridge().call(ModelRequest.from_prompt("review", model="fixer", output=Review))
+    call = await _runtime().call(ModelRequest.from_prompt("review", model="fixer", output=Review))
     assert call.value == {"verdict": "ship"}
     assert _record(call).attempts == 2  # the first reply was not JSON, and hardline asked again
 
@@ -221,7 +219,7 @@ def test_check_refuses_what_a_call_could_not_carry() -> None:
     """M-6: an unknown model (naming the known ones), tools on a row whose backend cannot call
     them, and tools with an output structure, which hardline's ``extract`` cannot offer, are
     each a ``config`` problem at binding, not a failure mid-run."""
-    runtime = _bridge()
+    runtime = _runtime()
     with pytest.raises(ConfigError, match="no-such-model") as unknown:
         runtime.check("no-such-model")
     assert unknown.value.exit_code == 3 and "q" in (unknown.value.fix or "")
@@ -279,7 +277,7 @@ async def test_one_mapping_says_whose_problem_each_hardline_failure_is(
 
 
 class _Raises:
-    """hardline's runtime, as the bridge sees it, raising what it is given."""
+    """hardline's runtime, as the adapter sees it, raising what it is given."""
 
     def __init__(self, error: Exception) -> None:
         self._error = error
@@ -300,7 +298,7 @@ async def test_a_rate_limit_keeps_its_hint_and_anything_unclassified_fails() -> 
         3.0,
     )
     with pytest.raises(ModelRuntimeError) as e:
-        await _bridge().call(ModelRequest.from_prompt("x", model="ghost"))
+        await _runtime().call(ModelRequest.from_prompt("x", model="ghost"))
     assert (e.value.reason, e.value.kind) == ("incapable", "config")
     with pytest.raises(ModelRuntimeError) as e:
         await HardlineModelRuntime(_Raises(ValueError("odd"))).call(ModelRequest.from_prompt("x"))  # type: ignore[arg-type]
@@ -341,9 +339,10 @@ async def test_a_failed_call_is_a_session_row_with_what_each_attempt_cost() -> N
 
 
 def test_it_registers_its_runtime_and_the_schemas_of_what_it_records() -> None:
-    """The bridge registers as a third party does: its runtime under its own namespace, no
-    stand-in, driving hardline, and the schemas of the documents it puts in ``provenance``, so
-    matrix validates each when a row is recorded and ``matrix describe`` prints it."""
+    """The runtime is one of matrix's built-ins, under matrix's namespace: no stand-in,
+    driving hardline, with the schemas of the documents it puts in ``provenance``, so matrix
+    validates each when a row is recorded and ``matrix describe`` prints it. Each document is
+    registered by the package whose namespace it is in: hardline's record by hardline."""
     registry = _registry()
     entry = registry.entry("model-runtime", TYPE_URL)
     assert (entry.drives, entry.stand_in, entry.config) == (
@@ -353,6 +352,8 @@ def test_it_registers_its_runtime_and_the_schemas_of_what_it_records() -> None:
     )
     schemas = registry.payload_schemas()
     assert (schemas[CALL_TYPE_URL], schemas[FAILED_CALL_TYPE_URL]) == (CallRecord, FailedCall)
+    origins = [registry.entry("payload-type", url).origin for url in schemas if "hardline" in url]
+    assert origins == ["hardline", "matrix"]
     assert registry.failures == []
 
 
@@ -382,7 +383,7 @@ def test_hardline_s_warnings_are_in_the_plan(tmp_path: Path) -> None:
     config.write_text(
         json.dumps({"matrix": {"model_runtimes": {"m": {"type": TYPE_URL, "models": shared}}}})
     )
-    plan = plan_config("matrix", str(config), only=True)  # the bridge as installed: discovered
+    plan = plan_config("matrix", str(config), only=True)  # as installed: discovered
     (warning,) = [w for w in plan.warnings if w.kind == "shared_fate"]
     assert warning.path == "matrix.model_runtimes.m.models.models.a.fallbacks"
 
@@ -422,7 +423,7 @@ def test_a_model_step_closes_hardline_s_connections_in_the_loop_that_made_them(
 ) -> None:
     """Regression (matrix 0.7): hardline keeps a client per event loop and closes it only in
     that loop. Nothing closed it, so the next loop to use the runtime logged that the last one
-    had ended with it open. The bridge closes hardline's clients (``SupportsAclose``), and a
+    had ended with it open. The runtime closes hardline's clients (``SupportsAclose``), and a
     model step defers that to the end of the run that made the calls."""
     row = {"backend": "openai-compat", "model": "q-1", "family": "q", "base_url": "http://q/v1"}
     runtime = HardlineModelRuntime(
@@ -539,9 +540,7 @@ async def test_a_row_that_fails_over_is_answered_by_its_fallback_and_says_so() -
     """A fallback is the registry row's, not matrix's: a session on a row whose model is down
     is answered by the fallback and names the model that answered, and each call the
     pydantic-ai model makes is a row naming the fallback and the row it stood in for."""
-    runtime = HardlineModelRuntime.from_config(
-        HardlineModelRuntimeConfig(models=MODELS, default_model="down")
-    )
+    runtime = _runtime(default_model="down")
     session = PydanticAiRuntime(runtime, PydanticAiRuntimeConfig(model_runtime="m"))
     response = await session.run(_agent(), "Define ossify.")
     assert (response.model, response.family) == ("haiku", "claude")
@@ -605,20 +604,16 @@ async def test_a_session_s_tokens_on_hardline_are_counted_once() -> None:
 
 
 def test_the_published_surface_is_pinned() -> None:
-    """G6: what the bridge publishes (its names, its config, the documents it records and the
-    points its entry points declare), so that a change to any of them is deliberate."""
+    """G6: what the runtime publishes (its type URL and short name, its config, the documents
+    it records and the points matrix's entry points declare for it), so that a change to any of
+    them is deliberate."""
     from importlib.metadata import entry_points
 
-    import matrix_hardline
-
-    assert set(matrix_hardline.__all__) == {
-        "FAILED_CALL_TYPE_URL", "TYPE_URL", "FailedCall", "HardlineModelRuntime",
-        "HardlineModelRuntimeConfig", "__version__", "reason", "register",
-    }  # fmt: skip
     assert (TYPE_URL, FAILED_CALL_TYPE_URL) == (
-        "matrix-hardline.v1.model-runtime",
-        "matrix-hardline.v1.failed-call",
+        "matrix.v1.model-runtime.hardline",
+        "matrix.v1.model-runtime.hardline.failed-call",
     )
+    assert model_runtime_type_url("hardline") == TYPE_URL  # the short name a config gives
     assert set(HardlineModelRuntimeConfig.model_fields) == {
         "models", "default_model", "temperature", "max_tokens",
     }  # fmt: skip
@@ -626,9 +621,8 @@ def test_the_published_surface_is_pinned() -> None:
     declared = {
         point.name: point.value
         for point in entry_points(group="matrix.extensions")
-        if point.dist is not None and point.dist.name == "matrix-hardline"
+        if point.name in ("matrix.model-runtime", "matrix.payload-type")
     }
     assert declared == dict.fromkeys(
-        ("matrix_hardline.model-runtime", "matrix_hardline.payload-type"),
-        "matrix_hardline.runtime:register",
+        ("matrix.model-runtime", "matrix.payload-type"), "matrix.composition.builtins:register"
     )

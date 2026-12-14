@@ -378,7 +378,7 @@ class EvaluatorSensor:
                     message=f"{name} calls a model, and names no model runtime: there is no "
                     "default, and pydantic-evals' own default model is never used",
                     fix="add model_runtime: a matrix model runtime "
-                    "(matrix-hardline.v1.model-runtime: calls a model provider; mock: calls no "
+                    "(hardline: calls a model provider; mock: calls no "
                     "model), and model",
                 )
             )

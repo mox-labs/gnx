@@ -506,7 +506,7 @@ class TestOptions:
         fixture that named none started paid Claude sessions. A model is never called
         implicitly."""
         agents = ("claude-sdk (", "pydantic-ai (", "mock (")
-        models = ("matrix-hardline.v1.model-runtime (", "mock (")
+        models = ("hardline (", "mock (")
         for label, choices in [("agent-session", agents), ("model-call", models)]:
             session = builtin_kinds.get("subject", label)
             assert session is not None and session.options["runtime"].required
@@ -529,7 +529,7 @@ class TestOptions:
         judge = builtin_kinds.get("sensor", "judge")
         assert judge is not None and "runtime" not in judge.options
         agents = {"claude-sdk", "pydantic-ai", "mock"}
-        for option, choices in [("model_runtime", {"matrix-hardline.v1.model-runtime", "mock"}),
+        for option, choices in [("model_runtime", {"hardline", "mock"}),
                                 ("agent_runtime", agents)]:  # fmt: skip
             assert set(judge.options[option].choices) == choices
             assert not judge.options[option].required

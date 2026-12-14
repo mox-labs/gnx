@@ -77,8 +77,8 @@ payloads:
 # Lint the capability packages (the puma/x.uma house set: + B, SIM, TC) and check their
 # formatting, the Python blocks in their Markdown included.
 capabilities-lint:
-    uv --directory components/capabilities run ruff check hardline matrix matrix-hardline ix ix-cosmic-ray recon dao gnx _testing conftest.py _sdk/sdk.py
-    uv --directory components/capabilities run ruff format --check hardline matrix matrix-hardline ix ix-cosmic-ray recon dao gnx _testing conftest.py _sdk/sdk.py
+    uv --directory components/capabilities run ruff check hardline matrix ix ix-cosmic-ray recon dao gnx _testing conftest.py _sdk/sdk.py
+    uv --directory components/capabilities run ruff format --check hardline matrix ix ix-cosmic-ray recon dao gnx _testing conftest.py _sdk/sdk.py
 
 # Typecheck each capability FROM ITS OWN DIRECTORY. mypy resolves config from the
 # invocation rootdir, so running it from the workspace root silently applies the root
@@ -98,9 +98,9 @@ capabilities-typecheck:
     #!/usr/bin/env bash
     set -uo pipefail
     fail=0
-    for p in hardline matrix matrix-hardline ix ix-cosmic-ray recon dao gnx; do
+    for p in hardline matrix ix ix-cosmic-ray recon dao gnx; do
       paths=(src/${p//-/_})
-      case " hardline matrix matrix-hardline ix ix-cosmic-ray recon dao gnx " in *" $p "*) paths+=(tests) ;; esac
+      case " hardline matrix ix ix-cosmic-ray recon dao gnx " in *" $p "*) paths+=(tests) ;; esac
       ( cd components/capabilities/$p && \
         MYPYPATH=.. ../.venv/bin/mypy --strict "${paths[@]}" ) || fail=1
     done
@@ -116,7 +116,7 @@ capabilities-typecheck:
 # The capability packages' tests, each skip listed with its reason.
 capabilities-test:
     uv --directory components/capabilities run --group dev \
-        python -m pytest hardline/tests matrix/tests matrix-hardline/tests ix/tests ix-cosmic-ray/tests \
+        python -m pytest hardline/tests matrix/tests ix/tests ix-cosmic-ray/tests \
         recon/tests dao/tests gnx/tests _testing \
         -q -rs --strict-skips
 
@@ -183,31 +183,30 @@ lab:
 #   matrix    `check` and `plan` of a config with a mock agent and an agent step; `check` of
 #             one with every runtime it ships (claude-sdk, pydantic-ai on the mock model
 #             runtime), asked for OTLP export; a `run` of a model step on the mock model
-#             runtime, read back from the store
-#   matrix-hardline  `check` of a config naming its runtime, asked for OTLP export; a `run`
-#             of a model step on hardline's mock backend, its record read back from the store
+#             runtime, read back from the store; `check` of a config naming its hardline
+#             runtime, asked for OTLP export, and a `run` of a model step on hardline's mock
+#             backend, its record read back from the store
 #   ix        `validate`, `plan` and a dry run of examples/harness-integrity; `plan` of an
 #             agent session on claude-sdk, asked for console export; an exploratory `run` of a
-#             model-call experiment on a hardline row of the mock backend, through the bridge
+#             model-call experiment on a hardline row of the mock backend
 #   recon     a survey of a cli collector, then a query of the timestamp it collected, as
 #             a TIMESTAMP WITH TIME ZONE (which needs pytz)
 #   gnx, dao  `--help`: their commands read this repository
 #
 # ix depends on this repository's matrix, never PyPI's unrelated `matrix`: its venv is given
-# matrix's wheel beside its own, so that dependency is this repository's and ix's other
-# imports are still held to what ix declares. Each venv is Python 3.12, the floor the packages
+# matrix's wheel and hardline's beside its own, so those dependencies are this repository's and
+# ix's other imports are still held to what ix declares. Each venv is Python 3.12, the floor the packages
 # declare, and HOME is a fresh directory, so no user config reaches a command.
 #
 # Every capability installed alone from its wheel, then driven through a smoke test.
-# recon depends on matrix, matrix-hardline on matrix and hardline, and ix on matrix and
-# matrix-hardline: PyPI has unrelated packages of those names, so each is installed with this
-# repository's wheels of what it depends on.
+# matrix depends on hardline, and recon and ix on matrix: PyPI has unrelated packages of
+# those names, so each is installed with this repository's wheels of what it depends on.
 capabilities-standalone:
     #!/usr/bin/env bash
     set -uo pipefail
     tmp="$(mktemp -d)"; trap 'rip "$tmp" 2>/dev/null || true' EXIT
     source harness/smoke.sh
-    packages=(hardline matrix matrix-hardline ix ix-cosmic-ray recon gnx dao)
+    packages=(hardline matrix ix ix-cosmic-ray recon gnx dao)
     for p in "${packages[@]}"; do
       uv build --quiet --directory components/capabilities --package "$p" --wheel --out-dir "$tmp/dist" \
         || { echo "  the $p wheel did not build"; exit 1; }
@@ -216,15 +215,12 @@ capabilities-standalone:
     for p in "${packages[@]}"; do
       work="$tmp/$p"; mkdir -p "$work/home"
       wheels=("$tmp/dist/${p//-/_}"-*.whl)
-      if [ "$p" = matrix-hardline ]; then wheels+=("$tmp/dist"/matrix-*.whl "$tmp/dist"/hardline-*.whl); fi
-      if [ "$p" = recon ]; then wheels+=("$tmp/dist"/matrix-*.whl); fi
-      if [ "$p" = ix ]; then
-        wheels+=("$tmp/dist"/matrix-*.whl "$tmp/dist"/matrix_hardline-*.whl "$tmp/dist"/hardline-*.whl)
-      fi
-      if [ "$p" = ix-cosmic-ray ]; then
-        wheels+=("$tmp/dist"/ix-*.whl "$tmp/dist"/matrix-*.whl "$tmp/dist"/matrix_hardline-*.whl \
-          "$tmp/dist"/hardline-*.whl)
-      fi
+      case "$p" in
+        matrix) wheels+=("$tmp/dist"/hardline-*.whl) ;;
+        recon | ix) wheels+=("$tmp/dist"/matrix-*.whl "$tmp/dist"/hardline-*.whl) ;;
+        ix-cosmic-ray)
+          wheels+=("$tmp/dist"/ix-*.whl "$tmp/dist"/matrix-*.whl "$tmp/dist"/hardline-*.whl) ;;
+      esac
       # Not under `if`: there bash ignores the subshell's `set -e`, and a failed step goes on.
       ( set -euo pipefail
         uv venv --quiet --python 3.12 "$work/venv"

@@ -10,7 +10,7 @@ the reply's text, your own graders, and a judge.
 ## What you need
 
 ```bash
-uv tool install "git+https://github.com/mox-labs/gnx@ix-v0.9.0#subdirectory=components/capabilities/ix"
+uv tool install "git+https://github.com/mox-labs/gnx@ix-v0.10.0#subdirectory=components/capabilities/ix"
 ```
 
 ix comes with the `claude-sdk` agent runtime, which runs each session through the Claude
@@ -518,7 +518,7 @@ subject's own model family (`judge_in_family`).
 
 The judge names its runtime with one of two options, and there is no default:
 
-- `model_runtime`: a matrix model runtime, one call per reading. `matrix-hardline.v1.model-runtime` calls a
+- `model_runtime`: a matrix model runtime, one call per reading. `hardline` calls a
   model provider through hardline's registry (its `runtime_options.models`, or hardline's own
   tiers); `mock` does not.
 - `agent_runtime`: a matrix agent runtime, a one-turn session with no tools per reading, in
@@ -533,7 +533,7 @@ model.
 
 ```yaml
 sensors:
-  - {kind: judge, model_runtime: matrix-hardline.v1.model-runtime, rubric: Does the reply name the bug and where it is?}
+  - {kind: judge, model_runtime: hardline, rubric: Does the reply name the bug and where it is?}
 metrics: [judged_score]
 ```
 
@@ -614,13 +614,13 @@ the subject a `model-call`:
 subjects:
   fast:
     kind: model-call
-    runtime: matrix-hardline.v1.model-runtime
+    runtime: hardline
     model: fast
     system_prompt: Answer with code only.
     runtime_options: {temperature: 0}
 ```
 
-Its `runtime` is a matrix model runtime (`matrix-hardline.v1.model-runtime`, `mock`, or any installed), with no
+Its `runtime` is a matrix model runtime (`hardline`, `mock`, or any installed), with no
 default; `model` is a name the runtime resolves, which `ix plan` checks before anything
 starts; `runtime_options` is the runtime's own config, as for a session. Each trial is one
 call: no turns, no tools, no working directory. The `prompt` probe applies as it does to a

@@ -20,7 +20,6 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import matrix
-import matrix_hardline
 import pytest
 import yaml
 from _testing.installed import (
@@ -66,8 +65,8 @@ def commands_on() -> Iterator[CommandsOn]:
         yield lambda root: stack.enter_context(using(root))
 
 
-#: The model runtime that calls a model, as an experiment names it: the bridge's type URL.
-HARDLINE = matrix_hardline.TYPE_URL
+#: The model runtime that calls a model, as an experiment names it: matrix's short name.
+HARDLINE = "hardline"
 
 
 def _settings(**fields: Any) -> matrix.Config[IxSettings]:
@@ -581,7 +580,9 @@ class TestAVerdictIsTiedToWhatItJudged:
         assert dirty.checkout() == f"commit {commit[:12]} (dirty)"
         # Changed requirement (I-3): ix named hardline among the versions it records; it now
         # records its own, matrix's, and those each installed runtime declares it drives.
-        assert set(dirty.versions) == {"ix", "matrix", "claude-agent-sdk", "pydantic-ai-slim"}
+        assert set(dirty.versions) == {
+            "ix", "matrix", "claude-agent-sdk", "pydantic-ai-slim", "hardline",
+        }  # fmt: skip
         assert dirty.versions["matrix"] == importlib.metadata.version("matrix")
         assert MOUNTING in {runtime.type_url for runtime in dirty.runtimes}
 
@@ -1228,14 +1229,13 @@ class TestASecondRealAgentRuntime:
     """matrix's ``pydantic-ai`` runtime is the second agent runtime that runs a model's loop,
     and ix names it in an ``agent-session`` subject as it names ``claude-sdk``: by
     its registered name, its options declared by its config. Its calls are made on a model
-    runtime matrix's config names (``matrix.model_runtimes``), here hardline through the bridge
+    runtime matrix's config names (``matrix.model_runtimes``), here matrix's hardline runtime
     on its mock backend, a stand-in row, and its tool a function in this module: no model is
     called, and the session's loop, tool call included, runs for real."""
 
     def test_an_agent_session_runs_on_it_with_its_tools_and_its_facts(self, tmp_path: Path) -> None:
         registry = matrix.default_registry(discover=False)
         register(registry)
-        matrix_hardline.register(registry)
         asks = {"tool_calls": [{"name": "lookup", "arguments": '{"word": "banana"}'}]}
         row = {"backend": "mock", "model": "m-1", "family": "stand",
                "options": {"script": [asks, "BANANA, a long yellow fruit"]}}  # fmt: skip

@@ -30,7 +30,7 @@ optional one is a protocol of its own, checked where it is read (:mod:`matrix.do
 runtime's ``capabilities``); facts about a built instance come from the instance.
 
 **An extension's origin is its top-level package**, the one its ``register`` is in, by its
-normalized name (``matrix_hardline.runtime:register``: ``matrix-hardline``), once discovery
+normalized name (``ix_cosmic_ray.source:register``: ``ix-cosmic-ray``), once discovery
 has checked that the distribution declaring the entry point alone installs that package
 (:mod:`matrix.installed`). A wheel holding several packages so gives each its
 own origin, and a failure quarantines one package's entries, not the wheel's.
@@ -185,7 +185,7 @@ class _UnknownPointError(ConfigError):
 
 def normalized(name: str) -> str:
     """A package's or a distribution's name as origins and namespaces compare it: lowercase,
-    ``_`` and ``.`` as ``-`` (``matrix_hardline``: ``matrix-hardline``)."""
+    ``_`` and ``.`` as ``-`` (``ix_cosmic_ray``: ``ix-cosmic-ray``)."""
     return name.lower().replace("_", "-").replace(".", "-")
 
 

@@ -1,6 +1,6 @@
 """The mock runtimes, and what an agent runtime declares: what each port's runtimes honour,
-refuse and record. The model runtime that calls a model is the bridge's, and its tests are
-``matrix-hardline/tests``."""
+refuse and record. The model runtime that calls a model is ``hardline``, and its tests are
+``test_hardline_model_runtime.py``."""
 
 from __future__ import annotations
 

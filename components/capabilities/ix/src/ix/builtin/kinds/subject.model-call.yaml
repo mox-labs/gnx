@@ -8,7 +8,7 @@ options:
     required: true
     description: "the matrix model runtime that makes the call: one of the choices, or any model runtime installed. There is no default, so a model provider is never called implicitly"
     choices:
-      matrix-hardline.v1.model-runtime: one call through hardline's model registry; calls a model provider
+      hardline: one call through hardline's model registry; calls a model provider
       mock: canned replies; calls no model
   model: {type: string, default_from: [runtime], description: "the model the runtime resolves (on hardline's, a registry name); left out, the runtime's own"}
   system_prompt: {type: string, text: true, description: the system prompt}

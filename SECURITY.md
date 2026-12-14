@@ -37,6 +37,5 @@ already fixed.
 | `recon` | [components/capabilities/recon/SECURITY.md](components/capabilities/recon/SECURITY.md) |
 | `matrix` | [components/capabilities/matrix/SECURITY.md](components/capabilities/matrix/SECURITY.md) |
 | `hardline` | [components/capabilities/hardline/SECURITY.md](components/capabilities/hardline/SECURITY.md) |
-| `matrix-hardline` | [components/capabilities/matrix-hardline/SECURITY.md](components/capabilities/matrix-hardline/SECURITY.md) |
 | `dao` | [components/capabilities/dao/SECURITY.md](components/capabilities/dao/SECURITY.md) |
 | `gnx` | [components/capabilities/gnx/SECURITY.md](components/capabilities/gnx/SECURITY.md) |

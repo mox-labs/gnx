@@ -20,7 +20,6 @@ members = [
     "ix",
     "ix-cosmic-ray",
     "matrix",
-    "matrix-hardline",
     "recon",
 ]
 
@@ -32,7 +31,6 @@ dev = [
     { name = "ix", editable = "ix" },
     { name = "ix-cosmic-ray", editable = "ix-cosmic-ray" },
     { name = "matrix", editable = "matrix" },
-    { name = "matrix-hardline", editable = "matrix-hardline" },
     { name = "mypy", specifier = ">=2.4.1" },
     { name = "pytest", specifier = ">=9.2.0" },
     { name = "pytest-asyncio", specifier = ">=1.5.0" },
@@ -1301,12 +1299,11 @@ wheels = [
 
 [[package]]
 name = "ix"
-version = "0.9.0"
+version = "0.10.0"
 source = { editable = "ix" }
 dependencies = [
     { name = "httpx2" },
     { name = "matrix" },
-    { name = "matrix-hardline" },
     { name = "opentelemetry-api" },
     { name = "opentelemetry-sdk" },
     { name = "pydantic" },
@@ -1319,7 +1316,6 @@ dependencies = [
 requires-dist = [
     { name = "httpx2", specifier = ">=2.12,<3" },
     { name = "matrix", editable = "matrix" },
-    { name = "matrix-hardline", editable = "matrix-hardline" },
     { name = "opentelemetry-api", specifier = ">=1.45.1" },
     { name = "opentelemetry-sdk", specifier = ">=1.20" },
     { name = "pydantic", specifier = ">=2.0" },
@@ -1674,10 +1670,11 @@ xlsx = [
 
 [[package]]
 name = "matrix"
-version = "0.10.0"
+version = "0.11.0"
 source = { editable = "matrix" }
 dependencies = [
     { name = "claude-agent-sdk" },
+    { name = "hardline" },
     { name = "opentelemetry-api" },
     { name = "opentelemetry-exporter-otlp-proto-http" },
     { name = "opentelemetry-sdk" },
@@ -1691,6 +1688,7 @@ dependencies = [
 [package.metadata]
 requires-dist = [
     { name = "claude-agent-sdk", specifier = ">=0.1.51" },
+    { name = "hardline", editable = "hardline" },
     { name = "opentelemetry-api", specifier = ">=1.45.1" },
     { name = "opentelemetry-exporter-otlp-proto-http", specifier = ">=1.23" },
     { name = "opentelemetry-sdk", specifier = ">=1.23" },
@@ -1699,23 +1697,6 @@ requires-dist = [
     { name = "pyyaml", specifier = ">=6.0" },
     { name = "rich", specifier = ">=15.0.0" },
     { name = "rich-click", specifier = ">=1.9.9" },
-]
-
-[[package]]
-name = "matrix-hardline"
-version = "0.1.0"
-source = { editable = "matrix-hardline" }
-dependencies = [
-    { name = "hardline" },
-    { name = "matrix" },
-    { name = "pydantic" },
-]
-
-[package.metadata]
-requires-dist = [
-    { name = "hardline", editable = "hardline" },
-    { name = "matrix", editable = "matrix" },
-    { name = "pydantic", specifier = ">=2.14.3" },
 ]
 
 [[package]]

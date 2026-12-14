@@ -27,7 +27,6 @@ recon = { workspace = true }
 gnx = { workspace = true }
 dao = { workspace = true }
 hardline = { workspace = true }
-matrix-hardline = { workspace = true }
 ix-cosmic-ray = { workspace = true }
 
 [dependency-groups]
@@ -52,7 +51,6 @@ dev = [
     "gnx",
     "dao",
     "hardline",
-    "matrix-hardline",
     "ix-cosmic-ray",
 ]
 

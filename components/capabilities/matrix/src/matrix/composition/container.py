@@ -625,7 +625,7 @@ def installed_extensions(group: str = ENTRY_POINT_GROUP) -> list[Extension]:
     distribution that name one ``register`` are one extension.
 
     An entry point's name is its ``register``'s top-level package, a dot, and a point
-    (``matrix_hardline.model-runtime``), and the extension's origin is that package, by its
+    (``ix_cosmic_ray.ix.mutant-source``), and the extension's origin is that package, by its
     normalized name. An extension whose entry points are named otherwise, or whose package is
     not installed by the declaring distribution alone (:mod:`~matrix.installed`), is refused
     without being imported, under an origin that names its distribution: its ``register``
@@ -733,7 +733,8 @@ def build_runtimes(
                     f"{at}.type",
                     "name_unknown",
                     f"{spec.type!r} is not a registered {point}",
-                    fix=_install_fix(point, registry),
+                    fix=f"use one of the registered {point}s, or install the package "
+                    "providing it; a third party's is named by its full type URL",
                     allowed=legal,
                     got=spec.type,
                 )
@@ -746,33 +747,6 @@ def build_runtimes(
     if problems is None and found.found:
         raise invalid(f"the {point}s cannot be built", found.found)
     return built
-
-
-#: What to install for a model runtime that calls a model, which matrix does not ship: matrix
-#: privileges none, and this is a pointer, not a default (owner ruling HO1, 2026-11-06).
-MODEL_RUNTIME_PACKAGE = "matrix-hardline"
-#: Where it is installed from: the name on a package index is not this project's.
-MODEL_RUNTIME_SOURCE = (
-    "https://github.com/mox-labs/gnx (components/capabilities/matrix-hardline, whose README "
-    "has the install line)"
-)
-
-
-def _install_fix(point: str, registry: Registry) -> str:
-    """The fix for a type nothing registered at ``point``: install the package that registers
-    it, and, where only stand-ins are installed at the model-runtime point, which one does."""
-    fix = (
-        f"use one of the registered {point}s, or install the package providing it; a "
-        "third party's is named by its full type URL"
-    )
-    if point == MODEL_RUNTIME and all(e.stand_in for e in registry.entries(point)):
-        fix += (
-            f". No model runtime that calls a model is installed: matrix ships only `mock`. "
-            f"Install one, as `{MODEL_RUNTIME_PACKAGE}`, which registers "
-            "`matrix-hardline.v1.model-runtime`, into the environment matrix runs in. It is on "
-            f"no package index: install it from {MODEL_RUNTIME_SOURCE}"
-        )
-    return fix
 
 
 def build_observers(

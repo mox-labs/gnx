@@ -20,8 +20,8 @@ skills shipped as Claude Code plugins. Stewarded by yzavyas, built mostly by Cla
 | change which components ship as plugins | `gnx` | `gnx --help` |
 
 Read the `--skill` text before writing a config: it matches the installed version, where a
-README may be ahead of it. `matrix-hardline` and `ix-cosmic-ray` are libraries with no command;
-their READMEs say when they are needed.
+README may be ahead of it. `ix-cosmic-ray` is a library with no command; its README says when
+it is needed.
 
 Each tool also runs as a subcommand of `gnx`: `gnx ix ...` is `ix ...`, and `gnx --skill` lists
 what is installed. `gnx-sdk` installs `gnx` and each tool's own command.

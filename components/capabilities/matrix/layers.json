@@ -135,7 +135,7 @@
         "matrix.domain": "the port it implements and the domain types it speaks in",
         "not matrix.adapters or matrix.composition": "an adapter reaches no other adapter and does no wiring: one place chooses adapters",
         "forbid opentelemetry": "the OpenTelemetry API is spoken by the otel observer alone, and the SDK is installed by the root's telemetry module alone",
-        "forbid hardline, pydantic_ai": "matrix depends on no model runtime, so no module of it names hardline; pydantic-ai is spoken by its agent runtime alone (adapter_pydantic_ai)"
+        "forbid hardline, pydantic_ai": "hardline is spoken by its model runtime alone (adapter_hardline); pydantic-ai is spoken by its agent runtime alone (adapter_pydantic_ai)"
       }
     },
     {
@@ -156,6 +156,33 @@
         "matrix.domain": "the agent-runtime port it implements, and the model-runtime port every model call it makes goes through",
         "forbid hardline": "its model calls are made on whatever model runtime its config names, through the port: it names none",
         "forbid opentelemetry": "the model runtime traces its own calls; the agent runtime names no telemetry"
+      }
+    },
+    {
+      "name": "adapter_hardline",
+      "files": [
+        "src/matrix/adapters/_out/runtime/hardline.py"
+      ],
+      "allow": [
+        "__future__",
+        "collections",
+        "typing",
+        "pydantic",
+        "hardline",
+        "matrix.domain"
+      ],
+      "forbid": [
+        "opentelemetry",
+        "pydantic_ai",
+        "claude_agent_sdk",
+        "os",
+        "open"
+      ],
+      "why": {
+        "hardline": "the model library this model runtime calls, through its published names (tests/test_architecture.py holds it to hardline.__all__; confined to this file by single_importer)",
+        "matrix.domain": "the model-runtime port it implements and the neutral reply it maps hardline's onto",
+        "pydantic": "the failed call's record is a pydantic model, as hardline's record is",
+        "forbid": "hardline traces its own calls, an agent framework runs over the port, and the adapter reads no environment and no file: hardline finds its own tiers"
       }
     },
     {
@@ -217,6 +244,7 @@
         "PydanticAiRuntime",
         "MockAgentRuntime",
         "MockModelRuntime",
+        "HardlineModelRuntime",
         "JsonlConstructStore",
         "MemoryConstructStore",
         "FileSource",
@@ -316,7 +344,7 @@
       "why": {
         "*, matrix": "the composition root chooses adapters, wires ports and holds configuration; the package __init__ re-exports the public surface",
         "forbid opentelemetry": "the root installs telemetry through composition/telemetry.py alone",
-        "forbid hardline, pydantic_ai": "matrix depends on no model runtime; the root builds the pydantic-ai runtime through its adapter, and imports pydantic-ai nowhere"
+        "forbid hardline, pydantic_ai": "the root builds the hardline and pydantic-ai runtimes through their adapters, each imported when it is built, and imports neither library"
       }
     },
     {
@@ -349,6 +377,10 @@
       "only": "src/matrix/adapters/_out/runtime/pydantic_ai.py"
     },
     {
+      "name": "hardline",
+      "only": "src/matrix/adapters/_out/runtime/hardline.py"
+    },
+    {
       "name": "yaml",
       "only": "src/matrix/adapters/_out/documents/files.py"
     },
@@ -357,5 +389,5 @@
       "only": "src/matrix/adapters/_in/cli.py"
     }
   ],
-  "single_importer_why": "one file per technology: the Claude Agent SDK behind the agent runtime port, pydantic-ai behind it too, YAML behind the document source (FileSource hides the file formats), rich-click behind the command. OpenTelemetry is two files by design (the API in the otel observer, the SDK in the root's telemetry module), so it is confined by 'forbid' in every other layer rather than by a single_importer rule. hardline is forbidden in every layer: matrix depends on no model runtime (owner ruling HO1, 2026-11-06), and a model runtime arrives as an extension, as matrix-hardline's does"
+  "single_importer_why": "one file per technology: the Claude Agent SDK behind the agent runtime port, pydantic-ai behind it too, hardline behind the model runtime port, YAML behind the document source (FileSource hides the file formats), rich-click behind the command. OpenTelemetry is two files by design (the API in the otel observer, the SDK in the root's telemetry module), so it is confined by 'forbid' in every other layer rather than by a single_importer rule."
 }

@@ -13,22 +13,22 @@ no slower than the old one; do my tests fail when the code is wrong.
 
 ```bash
 # the ix command
-uv tool install "git+https://github.com/mox-labs/gnx@ix-v0.9.0#subdirectory=components/capabilities/ix"
+uv tool install "git+https://github.com/mox-labs/gnx@ix-v0.10.0#subdirectory=components/capabilities/ix"
 # the library, in a project
-uv add "ix @ git+https://github.com/mox-labs/gnx@ix-v0.9.0#subdirectory=components/capabilities/ix"
+uv add "ix @ git+https://github.com/mox-labs/gnx@ix-v0.10.0#subdirectory=components/capabilities/ix"
 ```
 
 ix is installed from this repository at its release's tag. It is on no package index, and
 the project named `ix` on PyPI is another one. uv takes matrix, which ix runs on, from the
 same repository, and every runtime comes with it: `claude-sdk` and `pydantic-ai` agent
-sessions, hardline's model calls through the `matrix-hardline` bridge, and the
+sessions, hardline's model calls through matrix's `hardline` model runtime, and the
 OpenTelemetry SDK. There are no extras.
 
 From a clone, run it in the capabilities workspace, with nothing installed globally:
 
 ```bash
 git clone https://github.com/mox-labs/gnx && cd gnx
-uv --project components/capabilities run ix --version     # ix, version 0.9.0
+uv --project components/capabilities run ix --version     # ix, version 0.10.0
 ```
 
 The first `uv --project` builds the workspace's environment in

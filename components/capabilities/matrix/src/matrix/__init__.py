@@ -8,8 +8,7 @@
 * **Model calls**: one call on a :class:`ModelRuntime` (turns, tools offered, an output type;
   no loop), recorded as a :class:`ModelCall`. ``matrix.v1.model-step`` makes one an ordinary
   component, and :func:`pydantic_ai_model` makes any model runtime a pydantic-ai ``Model``.
-  matrix ships no model runtime that calls a model: one is installed with the package that
-  registers it (``matrix-hardline``).
+  The ``hardline`` model runtime calls any model family hardline has a registry row for.
 * **Composition**: ``load_config`` reads the shared config tiers, ``compose`` builds runtimes,
   agents, observers and the store from them, and the registry finds every extension
   (built-ins too) through the ``matrix.extensions`` entry point. ``plan_config`` says what a

@@ -10,9 +10,9 @@ Install it from this repository:
 
 ```bash
 # the matrix command, at the release's tag
-uv tool install "git+https://github.com/mox-labs/gnx@matrix-v0.10.0#subdirectory=components/capabilities/matrix"
+uv tool install "git+https://github.com/mox-labs/gnx@matrix-v0.11.0#subdirectory=components/capabilities/matrix"
 # the library, in a uv project
-uv add "matrix @ git+https://github.com/mox-labs/gnx@matrix-v0.10.0#subdirectory=components/capabilities/matrix"
+uv add "matrix @ git+https://github.com/mox-labs/gnx@matrix-v0.11.0#subdirectory=components/capabilities/matrix"
 ```
 
 From a clone:
@@ -22,9 +22,9 @@ git clone https://github.com/mox-labs/gnx && cd gnx
 uv tool install ./components/capabilities/matrix
 ```
 
-Every agent runtime and the telemetry come with it; there are no extras. matrix makes no
-model call by itself: to call models through hardline, install
-[matrix-hardline](../matrix-hardline/README.md#install) beside it.
+Every runtime and the telemetry come with it; there are no extras. Its `hardline` model
+runtime calls any model family [hardline](../hardline/README.md) has a registry row for
+([model calls](docs/guide.md#model-calls)).
 
 ## Terms
 
@@ -33,7 +33,7 @@ model call by itself: to call models through hardline, install
 | **kind** | the type of some data, named by a type URL: `acme.v1.review` |
 | **component** | a class that declares the kinds it `requires` and `provides`, and does its work in an async `run` |
 | **run**, **Construct** | one execution of wired components; its record, one table of rows per kind, written as the run goes |
-| **model runtime** | where one model call is made: one request, one reply, no loop. matrix's own is the `mock` |
+| **model runtime** | where one model call is made: one request, one reply, no loop. matrix's own: `hardline` (any model family hardline has a registry row for), `mock` |
 | **agent runtime** | where an agent session runs: a loop of model calls and tool calls. matrix's own: `claude-sdk` (the Claude Agent SDK), `pydantic-ai` (the pydantic-ai library's agent loop, its calls made on a model runtime), `mock` |
 | **extension** | an installed package that registers components, runtimes, stores or observers through the `matrix.extensions` entry point |
 | **config tier** | one of the config files matrix reads, lowest first: `~/.matrix/config.yaml`, then `./matrix.yaml`, and others ([the list](docs/reference/api.md#tiers)) |

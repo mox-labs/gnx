@@ -32,7 +32,7 @@ provides and does its work; matrix decides when, keeps what it hands over, and s
 | kinds | `<namespace>.v<N>.<name>`, checked by `check_type_url`; each kind has exactly one provider, or is a run input |
 | `Registry.register` | `(point, type_url, build, *, config=None, needs=(), summary="", stability="beta", stand_in=False, drives=(), capabilities=None)`; `capabilities` only for an agent runtime with a config |
 | `Registry.register_payload` | `(type_url, model, summary="")`: the schema rows of a kind validate against |
-| `matrix.extensions` | the entry-point group: an entry point's name is its extension's top-level package, a dot, and a point it registers at or declares (`acme.component`, `acme.ix.sensor`), and its value the extension's `register(registry) -> None`; one line per point, all naming one `register`. A session loads only the extensions that declare a point it reads. An extension's origin is that package (normalized: `matrix-hardline`), accepted only when the distribution declaring the entry point alone installs it: its installed record lists the file Python imports as the package, or, editable, its `.pth` lists the directory holding it; any other is refused unimported and listed among the failures under the origin `distribution:<name>` |
+| `matrix.extensions` | the entry-point group: an entry point's name is its extension's top-level package, a dot, and a point it registers at or declares (`acme.component`, `acme.ix.sensor`), and its value the extension's `register(registry) -> None`; one line per point, all naming one `register`. A session loads only the extensions that declare a point it reads. An extension's origin is that package (normalized: `ix-cosmic-ray`), accepted only when the distribution declaring the entry point alone installs it: its installed record lists the file Python imports as the package, or, editable, its `.pth` lists the directory holding it; any other is refused unimported and listed among the failures under the origin `distribution:<name>` |
 | `NEEDS` | the shared needs, each a `Need` with its type, all stable: `agents`, `model_runtimes`, `schemas`, `cwd`, `name`. `model_runtimes` is a `ModelRuntimes`, a read-only mapping of each model runtime by name with `type_url(name)` and `drives(name)`, what each was built as, which a session row made on it names; a host that hands it itself hands one. An agent runtime that declares `model_runtimes` makes its sessions' model calls on them |
 | the stop protocol | `ctx.stopping` is set; the component has `grace_s` to return; then it is cancelled. Every `ctx.defer` release is called once at the end of the run, last first |
 | `ContractError` | what breaking the contract raises (kind `contract`) |
@@ -116,8 +116,8 @@ counts none of its sessions' tokens (the model runtime counts its calls).
 
 ## The model call: `ModelRequest`, `ModelCall`, `ModelRuntime`, `pydantic_ai_model`
 
-**Stability: public.** Every implementor is in this repository (matrix's mock, the bridge's
-hardline runtime, the tests' stand-ins), so the port is not frozen; it is the last cheap
+**Stability: public.** Every implementor is in this repository (matrix's mock and hardline
+runtimes, the tests' stand-ins), so the port is not frozen; it is the last cheap
 moment to change it, and a change is said in the changelog with every implementor migrated.
 
 **The decision it hides.** Who makes a model call, and how: the provider, the endpoint, the
@@ -149,10 +149,70 @@ type URL of its own (`hardline.v1.call`), never a column of `ModelCall` or `Sess
 fact a runtime records grows its own document, not matrix's record. The runtime's package
 registers the document's schema (`register_payload`), and matrix validates against it.
 
-**matrix privileges no model runtime** (owner ruling HO1, 2026-11-06). It depends on none,
-ships only the `mock` stand-in, and names none in its code (`tests/test_architecture.py`). A
-config that names a model runtime nobody registered is refused when it is composed, and the
-fix says what to install.
+## The hardline model runtime: `matrix.v1.model-runtime.hardline`
+
+**Stability: public.** Short name `hardline`. One of matrix's built-ins, registered at the
+`model-runtime` point; its adapter is the one file of matrix that imports hardline, through
+`hardline.__all__` alone (`tests/test_architecture.py`), and `tests/test_hardline_model_runtime.py`
+holds what follows. The domain, the ports and every other adapter name no model runtime.
+
+**The decision it hides.** How the model-runtime port is met by hardline: how turns, tools and
+overrides become one `complete` or `extract`, and how hardline's reply, record and failures
+read in matrix's vocabulary. A caller of the port learns nothing of hardline.
+
+**Members.** The `ModelRuntime` port, and the optional members `SupportsWarnings`,
+`SupportsResolved`, `SupportsAclose`.
+
+| Member | What |
+|---|---|
+| `check(model, *, uses=frozenset())` | refuses, as a `ConfigError`: a name the registry does not resolve; `"tools"` on a row, or any fallback of it, whose backend cannot call them; `"tools"` and `"output"` together |
+| `call(request)` | one `complete` (no `output`) or one `extract` (an `output` type), the request's turns sent as hardline's messages |
+| `warnings` | hardline's registry warnings (`shared_fate`), as `Problem`s at `models.<path>` when the registry is the config's |
+| `resolved` | the registry it resolved, `{default, models}`, each row without its `api_key` |
+| `aclose()` | closes the connections hardline opened in the running event loop |
+
+**Config** (`extra="forbid"`): `models`, `default_model`, `max_tokens`, `temperature`.
+
+**Defaults.** `models` unset: hardline discovers its own tiers (`~/.hardline/config.yaml`,
+`./hardline.yaml`, `$HARDLINE_CONFIG`). `default_model` unset: the registry's default.
+`max_tokens` and `temperature` unset: the request's, else the row's (an unset temperature is
+the provider's). Every value is in `matrix plan`'s settings, with where it came from.
+
+**Failure behaviour.** A registry hardline refuses fails composition as a `ConfigError` with
+one problem per bad key, at `models.<path>` for the config's registry, in its file for a
+tier's. A call raises `ModelRuntimeError`, its `reason` from one mapping:
+
+| hardline | reason |
+|---|---|
+| `BackendError` `rate_limit`, `timeout`, `unavailable`, `auth`, `bad_request` | `rate_limited`, `timeout`, `unavailable`, `auth`, `incapable` |
+| `BackendError` `unknown` | `failed` |
+| `SecretError` | `auth` |
+| `UnknownModelError`, `ConfigError` | `incapable` |
+| `SchemaError`, `ContractError`, anything else | `failed` |
+
+A backend error keeps its `Retry-After` (`retry_after_s`). A request with tools and an output
+type is refused at the call as `incapable`, before anything is sent, as `check` refuses it at
+binding. A reply that is not a whole answer (cut, refused, withheld) is returned and said for
+what it is, as hardline returns it.
+
+**Provenance. Stability: versioned.** Both schemas are registered at the `payload-type` point,
+each by the package whose namespace it is in (`hardline.v1.call` by hardline, from its own
+`matrix.extensions` entry point), so each document is validated when a session row is recorded. A key the reader does not know
+is ignored in both (`extra="ignore"`). A failed call that sent nothing (a refused name, a key
+that does not resolve) carries no document.
+
+| Key | When | Document |
+|---|---|---|
+| `hardline.v1.call` | a call that replied | hardline's `CallRecord`, whole, as `model_dump(mode="json")`. hardline's document: its fields and major are hardline's (hardline's CONTRACT.md, "The record") |
+| `matrix.v1.model-runtime.hardline.failed-call` | a call that failed after it sent something | `attempts` (an `extract`'s schema attempts, else null), `attempt_log` (hardline's `Attempt`s), `limit` (the `limits` key that stopped it, else null). The call's usage is the `ModelCall`'s `usage` |
+
+**When hardline is imported.** Never by `import matrix`. The runtime is registered by its
+config alone; hardline's types (pydantic models, no HTTP client) are imported when the two
+schemas above are registered (matrix's built-ins and hardline's extension each register one),
+which a registry that reads the `payload-type` point does; its
+registry is read when the runtime is built, and its HTTP client is imported when a call
+needs one. An install where hardline cannot be imported still composes: matrix's schema is left
+out, and building the runtime is a `dependency_missing` problem.
 
 ## Conformance suites: `matrix.testing`
 

@@ -222,8 +222,8 @@ def test_two_model_steps_each_name_the_kind_of_their_reply() -> None:
 
 def test_the_mock_model_runtime_is_a_stand_in() -> None:
     """Changed requirement (owner ruling 2026-10-22): effects are removed. A stand-in is declared,
-    never read from a runtime's effects. (That the bridge's hardline runtime is not one is the
-    bridge's test.)"""
+    never read from a runtime's effects. (That the hardline runtime is not one is
+    ``test_hardline_model_runtime.py``'s.)"""
     box = container()
     box.wire(_step({}), inputs=[PROMPT])
     assert box.registry.entry("model-runtime", "matrix.v1.model-runtime.mock").stand_in

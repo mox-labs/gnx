@@ -4,8 +4,10 @@
 
 ### Changed (breaking)
 
+- **recon depends on `matrix>=0.11,<0.12`**, which brings `hardline` as a dependency of matrix.
+  recon's registry reads recon's points alone, and so registers none of matrix's built-ins.
 - **recon's `matrix.extensions` entry points are named `recon.<point>`** (`recon.recon.collector`,
-  `recon.component`), as matrix 0.10.1 requires: an extension of recon's points names its own
+  `recon.component`), as matrix 0.11.0 requires: an extension of recon's points names its own
   the same way (`"my_package.recon.collector" = "my_package.recon_sqlite:register"`).
 - **The default User-Agent names the distribution that installs recon**
   (`gnx-sdk/<version> (+...)` from the one wheel; `recon/<version>` installed apart), and

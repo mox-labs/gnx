@@ -847,9 +847,8 @@ get JSON, and so is one that fails the kind's schema.
 
 A model call is one request to one model: the turns of a conversation, the tools offered and
 an output type, with no loop. The reply may ask for tools; the call runs none. It has its own
-port, record and step, beside the agent's. matrix ships no model runtime that calls a model
-and depends on none: one arrives as an extension (`matrix-hardline` registers
-`matrix-hardline.v1.model-runtime`).
+port, record and step, beside the agent's. matrix's `hardline` model runtime makes the call
+through hardline; the port names no runtime.
 
 ### `ModelRequest`
 
@@ -935,14 +934,16 @@ runtime's connections, when it holds any. Imports pydantic-ai only when called.
 
 Registered at the `model-runtime` point. In config, under `matrix.model_runtimes`, `type:`
 takes the short name. A model runtime another package registers is named by its full type URL
-(`matrix-hardline.v1.model-runtime`); a type nothing registered is a `config` problem whose
-fix names what to install.
+(`acme.v1.model-runtime.x`); a type nothing registered is a `config` problem that lists the
+registered ones.
 
 | `type` | Type URL | Config fields | Needs | Notes |
 |--------|----------|---------------|-------|-------|
 | `mock` | `matrix.v1.model-runtime.mock` | `responses` (the whole prompt as sent, to a reply; a conversation's last user turn), `by_model` (model name to a reply), `default` (reply for an unmatched prompt and model; `None` echoes `mock:<model>:<prompt>`), `family` (default `mock`) | | A stand-in (`stand_in`). Offline. Accepts every model name, and tools (it asks for none). Validates a reply against the request's `output` as a real runtime does. A call reports no tokens, its latency and `finish_reason: stop`, no cost and no `provenance`. Records `calls`, each `(model, prompt)` |
+| `hardline` | `matrix.v1.model-runtime.hardline` | `models` (a hardline registry section, `{default?, models: {...}}`; `None`: hardline's own tiers), `default_model` (`None`: the registry's default), `max_tokens`, `temperature` (each used where a request gives none; `None`: the row's) | | Drives `hardline`. One `complete`, or one `extract` for a request with an `output` type. Its `provenance` is `hardline.v1.call`, and `matrix.v1.model-runtime.hardline.failed-call` for a call that failed after it sent something ([CONTRACT.md](../../CONTRACT.md#the-hardline-model-runtime-matrixv1model-runtimehardline)) |
 
-Class: `matrix.adapters._out.runtime.mock.MockModelRuntime`.
+Classes: `matrix.adapters._out.runtime.mock.MockModelRuntime`,
+`matrix.adapters._out.runtime.hardline.HardlineModelRuntime`.
 
 ### `matrix.v1.model-step`
 
@@ -1006,9 +1007,9 @@ declare their own with `add_point`, named under their own root (ix declares `ix.
 | `needs` | `frozenset[str]` | shared things composition must hand it: [the needs](#needs-and-need), and keys of `compose(context=...)` |
 | `summary` | `str` | |
 | `stability` | `"stable" \| "beta" \| "experimental"` | default `beta` |
-| `origin` | `str` | the top-level package that registered it, by its normalized name (`matrix-hardline`); `(direct)` for a direct call |
+| `origin` | `str` | the top-level package that registered it, by its normalized name (`ix-cosmic-ray`); `(direct)` for a direct call |
 | `stand_in` | `bool` | whether it stands in for the real thing (the mock runtimes): its answers are canned, not a model's. Declared, never inferred. Default `False` |
-| `drives` | `tuple[str, ...]` | the distributions it drives, by their installed names: `claude-sdk` drives `claude-agent-sdk`, `pydantic-ai` drives `pydantic-ai-slim`, and `matrix-hardline`'s model runtime `hardline`. What a record of the versions behind a run reads, rather than a table of runtime names. Default `()` |
+| `drives` | `tuple[str, ...]` | the distributions it drives, by their installed names: `claude-sdk` drives `claude-agent-sdk`, `pydantic-ai` drives `pydantic-ai-slim`, and the `hardline` model runtime `hardline`. What a record of the versions behind a run reads, rather than a table of runtime names. Default `()` |
 | `capabilities_of` | `Callable[[Any], AgentCapabilities] \| None` | for an agent runtime, what it registered as `capabilities=`. Default `None` |
 
 `entry.describe()` returns all of it but `capabilities_of` as a JSON-ready dict, with
@@ -1117,11 +1118,13 @@ Matrix's own entries:
 | `agent-runtime` | `matrix.v1.agent-runtime.claude-sdk` | `cwd` |
 | `agent-runtime` | `matrix.v1.agent-runtime.pydantic-ai` | `model_runtimes` |
 | `agent-runtime` | `matrix.v1.agent-runtime.mock` (stand-in) | |
+| `model-runtime` | `matrix.v1.model-runtime.hardline` | |
 | `model-runtime` | `matrix.v1.model-runtime.mock` (stand-in) | |
 | `component` | `matrix.v1.agent-step` | `agents` |
 | `component` | `matrix.v1.model-step` | `model_runtimes`, `schemas` |
 | `payload-type` | `matrix.v1.agent-response` | |
 | `payload-type` | `matrix.v1.model-call` | |
+| `payload-type` | `matrix.v1.model-runtime.hardline.failed-call` | |
 | `payload-type` | `matrix.v1.task` | |
 | `payload-type` | `matrix.v1.prompt` | |
 | `payload-type` | `matrix.v1.ledger` | |
@@ -1131,6 +1134,9 @@ Matrix's own entries:
 | `observer` | `matrix.v1.observer.otel` | |
 | `store` | `matrix.v1.store.jsonl` | |
 | `store` | `matrix.v1.store.memory` | |
+
+hardline registers its own record of a call, `hardline.v1.call`, at the `payload-type` point
+from its own entry point (origin `hardline`).
 
 A third-party extension, whole: its `pyproject.toml`, its `register`, installed and named in
 a config, is the guide's [your own component in a config](../guide.md#your-own-component-in-a-config).
@@ -1525,9 +1531,9 @@ matrix:
   definitions: [agents/]
   agent_runtimes:
     sdk:   {type: claude-sdk, permission_mode: default, setting_sources: []}
-  model_runtimes:                                 # matrix-hardline installed
+  model_runtimes:
     local:
-      type: matrix-hardline.v1.model-runtime
+      type: hardline
       models:
         default: qwen3-8b
         models:

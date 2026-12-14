@@ -1,11 +1,21 @@
 # Changelog — ix
 
-## 0.9.1 — unreleased
+## 0.10.0 — unreleased
 
 ### Changed (breaking)
 
+- **The hardline model runtime is named `hardline`**, matrix 0.11's short name for
+  `matrix.v1.model-runtime.hardline`: `runtime: hardline` (a `model-call` subject),
+  `model_runtime: hardline` (a judge, a judge evaluator), where each was
+  `matrix-hardline.v1.model-runtime`. The old id is no alias: `ix validate` passes it as an
+  installed runtime's name might be, and `ix plan` says `Runnable: no`, naming the registered
+  ones. A run's rows record the type URL, so rows from before name the old one. The kinds'
+  `choices` list the new name.
+- **ix depends on `matrix>=0.11,<0.12`, and no longer on `matrix-hardline`**, which matrix 0.11
+  folds in. A run's recorded `versions` now always include `hardline`: matrix's built-in
+  runtime declares it drives it.
 - **ix's `matrix.extensions` entry points are named `ix.<point>`** (`ix.ix.sensor`,
-  `ix.component`), as matrix 0.10.1 requires: an extension of ix's points names its own the same
+  `ix.component`), as matrix 0.11.0 requires: an extension of ix's points names its own the same
   way (`"acme.ix.sensor" = "acme.ix_ext:register"`).
 
 ### Fixed

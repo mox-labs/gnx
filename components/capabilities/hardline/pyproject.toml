@@ -44,6 +44,12 @@ hardline = "hardline.adapters._in.cli:main"
 [project.entry-points."gnx.commands"]
 hardline = "hardline.adapters._in.cli:main"
 
+# matrix reads this group. hardline registers the schema of its own document, `hardline.v1.call`,
+# at matrix's payload-type point, and imports nothing of matrix; with no matrix installed,
+# nothing reads it.
+[project.entry-points."matrix.extensions"]
+"hardline.payload-type" = "hardline._matrix:register"
+
 # Every backend registers here, hardline's own included, and is discovered at composition
 # time: a third-party backend needs no edit to hardline. The entry-point name is the short name
 # a registry row puts in `backend:`. The value is a zero-argument callable returning a
