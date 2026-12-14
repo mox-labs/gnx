@@ -30,8 +30,6 @@ import time
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
-from importlib.metadata import PackageNotFoundError
-from importlib.metadata import version as _installed_version
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -121,10 +119,9 @@ if TYPE_CHECKING:
     from ix.domain.report import RunSummary
     from ix.domain.run import Reading, RunManifest, RunRecord
 
-try:
-    VERSION = _installed_version("ix")
-except PackageNotFoundError:  # running from a source tree that was never installed
-    VERSION = "0+unknown"
+#: The version of the distribution that installs ix (``gnx-sdk``'s, from its wheel);
+#: ``0+unknown`` from a source tree that was never installed.
+VERSION: str = getattr(matrix.distribution_of("ix"), "version", "0+unknown")
 
 
 #: Where an experiment's runs are kept, relative to the experiment's directory, unless the
@@ -136,9 +133,18 @@ RUNS_DIRECTORY = ".ix/runs"
 #: directory>`` and ``ix runs`` read.
 RUN_STORE = store_type_url("jsonl")
 
-#: The distributions whose installed versions each run records, besides those each installed
+#: The packages whose distributions' installed versions each run records, by the
+#: distribution's name (``gnx-sdk`` when one wheel installs both), besides those each installed
 #: runtime declares it drives (its registry entry's ``drives``): ix names no runtime here.
 RECORDED_VERSIONS = ("ix", "matrix")
+
+
+def _distribution(package: str) -> tuple[str, str]:
+    """The distribution that installs ``package`` and its version; ``package`` and ``not
+    installed`` when no one distribution does."""
+    found = matrix.distribution_of(package)
+    return (found.name, found.version) if found is not None else (package, "not installed")
+
 
 #: The settings a run reads, whose rungs it records: where runs are kept, the observers of a
 #: run, and the named model runtimes an agent runtime that needs them is handed.
@@ -677,21 +683,21 @@ class Root:
         runtimes = tuple(
             RuntimeOrigin(
                 type_url=entry.type_url,
-                distribution=entry.origin,
-                version="" if entry.origin == "(direct)" else installed(entry.origin),
+                distribution=distribution,
+                version=version,
                 drives=self._runtimes.drives(point, entry.type_url),
             )
             for point in (AGENT_RUNTIME, MODEL_RUNTIME)
             for entry in self._registry.entries(point)
+            for distribution, version in [
+                (entry.origin, "") if entry.origin == "(direct)" else _distribution(entry.origin)
+            ]
         )
+        versions = dict(_distribution(package) for package in RECORDED_VERSIONS)
+        driven = {d for r in runtimes for d in r.drives}
         return checkout(directory).model_copy(
             update={
-                "versions": {
-                    name: installed(name)
-                    for name in sorted(
-                        {*RECORDED_VERSIONS, *(d for r in runtimes for d in r.drives)}
-                    )
-                },
+                "versions": dict(sorted((versions | {d: installed(d) for d in driven}).items())),
                 "runtimes": runtimes,
                 "settings": _rungs(self._settings()),
             }
@@ -1310,6 +1316,7 @@ class Root:
                     source_name=chosen,
                     source_drives=self._mutant_sources.drives(chosen),
                     settings=mutant_sample.Settings.of(n=n, seed=seed, timeout_s=timeout_s),
+                    ix_version=VERSION,
                     exclude=None if exclude is None else Path(os.fspath(exclude)).resolve(),
                 )
             )
@@ -1324,7 +1331,9 @@ class Root:
         settings = mutant_sample.Settings.of(n=None, seed=None, timeout_s=timeout_s)
         try:
             return asyncio.run(
-                mutant_sample.map_suites(self._launcher, subjects, settings=settings)
+                mutant_sample.map_suites(
+                    self._launcher, subjects, settings=settings, ix_version=VERSION
+                )
             )
         except mutant_sample.SampleRefusedError as refused:
             raise ConfigError(str(refused), fix=refused.fix) from refused

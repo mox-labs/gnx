@@ -165,7 +165,8 @@
       ],
       "allow": [
         "*",
-        "matrix.domain.observer"
+        "matrix.domain.observer",
+        "matrix.installed"
       ],
       "forbid": [
         "hardline",
@@ -173,7 +174,8 @@
       ],
       "why": {
         "*": "the OpenTelemetry API, and importlib.metadata for the instrumentation scope's version",
-        "matrix.domain.observer": "an observer needs only the Event type and the event names; nothing else of matrix"
+        "matrix.domain.observer": "an observer needs only the Event type and the event names; nothing else of matrix",
+        "matrix.installed": "the version of the distribution that installs matrix, for the instrumentation scope: gnx-sdk's when one wheel installs matrix"
       }
     },
     {
@@ -243,6 +245,25 @@
       ],
       "why": {
         "*": "matrix.process is a public helper a component calls (start, kill_group): process technology, reaching no part of matrix"
+      }
+    },
+    {
+      "name": "installed",
+      "files": [
+        "src/matrix/installed.py"
+      ],
+      "allow": [
+        "*",
+        "matrix.domain.registry"
+      ],
+      "forbid": [
+        "opentelemetry",
+        "hardline",
+        "pydantic_ai"
+      ],
+      "why": {
+        "*": "importlib.metadata, csv and pathlib: which installed distribution installs each top-level package, read from installed records and .pth files, importing nothing",
+        "matrix.domain.registry": "names are compared normalized as origins and namespaces are, by the one function that does it"
       }
     },
     {

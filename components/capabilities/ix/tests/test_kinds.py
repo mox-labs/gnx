@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 import yaml
+from _testing.installed import Dist, installed_as
 from pydantic import ValidationError
 
 import ix
@@ -943,6 +944,30 @@ class TestKindExtensionPoint:
         assert process is not None and "command" in process.options
         (refused,) = found.rejected["ix.v1.subject.process"]
         assert refused.kind == "name_taken" and "aaa_ix/process.yaml" in str(refused.source)
+
+    @pytest.mark.parametrize(
+        ("declaring", "installed", "owned"),
+        [
+            ("ix", [Dist("ix", ["ix/__init__.py"])], True),
+            ("gnx-sdk", [Dist("gnx-sdk", ["ix/__init__.py", "matrix/__init__.py"])], True),
+            ("evil", [Dist("gnx-sdk", ["ix/__init__.py"]), Dist("evil", ["evil/x.py"])], False),
+        ],
+        ids=["separate", "gnx-sdk", "pointed-into-another-s-package"],
+    )
+    def test_installed_kinds_are_owned_only_from_the_distribution_that_installs_their_package(
+        self, monkeypatch: pytest.MonkeyPatch, declaring: str, installed: list[Dist], owned: bool
+    ) -> None:
+        """ix's kinds own ``ix.*`` when the distribution declaring the entry point installs
+        ``ix``, whatever it is named; pointed into ``ix`` from another, they own nothing."""
+
+        class _Point:
+            name, value, module = "ix", "ix.builtin.kinds", "ix.builtin.kinds"
+            dist = next(found for found in installed if found.name == declaring)
+
+        monkeypatch.setattr(metadata, "entry_points", lambda group: [_Point()])
+        installed_as(monkeypatch, installed)
+        files = KindFiles().files()
+        assert files and {file.owned for file in files} == {owned}
 
     def test_a_lab_file_that_redeclares_an_installed_kind_is_refused_alone(
         self, compare_data: dict[str, Any], write_experiment: Write

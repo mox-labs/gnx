@@ -1,5 +1,16 @@
 # Changelog — hardline
 
+## Unreleased
+
+### Changed
+
+- `__version__` and the telemetry scope version are the version of the distribution that
+  installs the `hardline` package when the metadata names exactly one (`gnx-sdk`'s from its
+  wheel), else of the one named `hardline`, read on first use rather than on import;
+  `hardline --version` reads it only when asked. Design record `2026-10-22-record.md`, §15.
+- **`gnx hardline` runs this command line** (2026-12-11): hardline declares it in the
+  `gnx.commands` entry-point group, with the `hardline` script's value; `hardline` is unchanged.
+
 ## 0.3.1 — 2026-11-07
 
 ### Security

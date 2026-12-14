@@ -4,6 +4,42 @@ All notable changes to matrix. Versions follow semver; before 1.0 a minor may br
 
 ## 0.10.1 — unreleased
 
+### Changed (breaking)
+
+- **An extension's entry-point name is `<its top-level package>.<point>`** (`"acme.component" =
+  "acme.matrix_ext:register"`, `"acme.ix.sensor"` for ix's point), where it was the point alone.
+  One wheel cannot hold two entry points of one name, and four points were declared by several
+  members. An entry point named otherwise, or after another package than its value's, is refused
+  without being imported and listed among the failures. There is no shim for the old names.
+- **An extension's origin is its top-level package**, by its normalized name
+  (`matrix_hardline.runtime:register`: `matrix-hardline`), where it was its distribution. It is
+  accepted only when the installed metadata shows the distribution declaring the entry point alone
+  installs that package: the file Python would import as the package sits directly where the
+  distribution is installed and its installed record lists that file, or, installed editable,
+  sits directly in a directory its `.pth` file lists (plain absolute directory paths only). The
+  check is bound to what an import would run, so a record that lists some other file under the
+  package's name claims nothing, and no other distribution's metadata can get a package refused
+  short of recording the same file. Otherwise the extension is refused unimported, under the
+  origin `distribution:<name>`: an entry point pointed into another distribution's package, a
+  package two distributions record the same file of, or one no record accounts for (a namespace
+  package, a package shadowed on the path, an installer whose `.pth` runs an import hook). A
+  package whose name is not lowercase is refused, since its origin would be another's. A
+  malformed entry point, unreadable entry points or an unreadable record refuse that one
+  distribution and stop no other. For separate distributions every origin is as
+  before; inside one wheel (`gnx-sdk`) each package has its own, so a quarantine drops one
+  package's entries and the owner of a namespace is still told from an impostor. Design record
+  `2026-11-06-record.md`, §6.
+
+### Added
+
+- `distribution_of(module)`: the one installed distribution that installs a module's top-level
+  package, by the rule above, importing nothing.
+
+### Changed
+
+- **`__version__` and the otel observer's scope version are the owning distribution's**
+  (`gnx-sdk`'s from its wheel), where they read the distribution named `matrix`.
+
 ### Security
 
 - pydantic-ai-slim >= 2.68, past three advisories fixed in 2.66: GHSA-5fj9-5pjw-vpwc,
@@ -12,6 +48,7 @@ All notable changes to matrix. Versions follow semver; before 1.0 a minor may br
 
 ### Changed
 
+- **`gnx matrix` runs this command line** (2026-12-11): matrix declares it in the `gnx.commands` entry-point group, with the `matrix` script's value; `matrix` is unchanged.
 - **A system message from later in a conversation is sent where it was.** pydantic-ai gives
   it to the port as a `<system>` block in a user turn, and its system prompt says what such a
   block is. Before, it reached the port as a system turn, which hardline's Anthropic backend

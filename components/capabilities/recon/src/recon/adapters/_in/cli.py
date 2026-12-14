@@ -176,13 +176,28 @@ class _Group(click.RichGroup):
         sys.exit(code if isinstance(code, int) else 0)
 
 
+def _version(ctx: click.Context, _: click.Parameter, value: bool) -> None:
+    """``--version``, reading the installed metadata only when asked: it takes a tenth of a
+    second, which every other command would pay if the version were read on import."""
+    if value and not ctx.resilient_parsing:
+        click.echo(f"recon, version {recon.__version__}")
+        ctx.exit()
+
+
 @click.group(
     cls=_Group,
     invoke_without_command=True,
     context_settings={"help_option_names": ["-h", "--help"]},
     epilog=EXIT_CODES,
 )
-@click.version_option(recon.__version__, prog_name="recon")
+@click.option(
+    "--version",
+    is_flag=True,
+    expose_value=False,
+    is_eager=True,
+    callback=_version,
+    help="Show the version and exit.",
+)
 @click.option("--skill", is_flag=True, help="Print how to use recon (for an agent), then exit")
 @click.option(
     "-r",

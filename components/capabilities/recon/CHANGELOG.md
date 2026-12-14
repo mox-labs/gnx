@@ -1,5 +1,23 @@
 # Changelog — recon
 
+## Unreleased
+
+### Changed (breaking)
+
+- **recon's `matrix.extensions` entry points are named `recon.<point>`** (`recon.recon.collector`,
+  `recon.component`), as matrix 0.10.1 requires: an extension of recon's points names its own
+  the same way (`"my_package.recon.collector" = "my_package.recon_sqlite:register"`).
+- **The default User-Agent names the distribution that installs recon**
+  (`gnx-sdk/<version> (+...)` from the one wheel; `recon/<version>` installed apart), and
+  `recon.__version__` is that distribution's version, both read on first use rather than on
+  `import recon`. `DEFAULT_USER_AGENT` is now `default_user_agent()` in
+  `recon.adapters._out.user_agent`; `recon --version` reads the version only when asked.
+
+### Changed
+
+- **`gnx recon` runs this command line** (2026-12-11): recon declares it in the `gnx.commands`
+  entry-point group, with the `recon` script's value; `recon` is unchanged.
+
 ## 0.19.1 — 2026-11-07
 
 On matrix 0.10. Nothing of recon's own surface changes.

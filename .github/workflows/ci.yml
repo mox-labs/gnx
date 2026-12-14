@@ -64,8 +64,9 @@ jobs:
           # Nothing here pushes, so the token is not left in .git/config for the steps after.
           persist-credentials: false
 
-      # Cached on the pinned versions, so a bump is a cache miss by construction and a
-      # tampered cache entry cannot survive the checksum step below.
+      # Cached on the pinned versions, so a bump is a cache miss by construction. A tool found
+      # in the cache is not downloaded or checksummed again: the cache is trusted as the
+      # repository's own. release.yml uses no cache.
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         id: toolcache
         with:

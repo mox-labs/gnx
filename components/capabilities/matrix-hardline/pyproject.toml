@@ -38,8 +38,8 @@ Changelog = "https://github.com/mox-labs/gnx/blob/main/components/capabilities/m
 # Registered as every matrix extension is: one line per point it registers at, so a session
 # that reads neither loads none of it.
 [project.entry-points."matrix.extensions"]
-model-runtime = "matrix_hardline.runtime:register"
-payload-type = "matrix_hardline.runtime:register"
+"matrix_hardline.model-runtime" = "matrix_hardline.runtime:register"
+"matrix_hardline.payload-type" = "matrix_hardline.runtime:register"
 
 [build-system]
 requires = ["hatchling"]

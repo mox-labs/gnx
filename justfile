@@ -11,14 +11,14 @@ set shell := ["bash", "-uc"]
 # commits and their `Docs-Unchanged:` trailers, and the commit this hook checks has none yet.
 #
 # Everything a commit must pass.
-check: docs-check (docs-sync "--tree") secrets grammar payloads projection capabilities-lint
+check: docs-check (docs-sync "--tree") secrets grammar payloads projection capabilities-lint sdk-check
 
 # The hook's gates, the secret scan over all of history, and the slow ones. The capability
 # tests need k6 on PATH and a docker daemon with alpine:3.20 pulled; without them, the tests
 # that use them skip and the run fails.
 #
 # The CI gate: CI runs this recipe as it stands.
-ci: docs-check docs-sync harness-test secrets-all audit workflows-lint grammar payloads projection recon-skill capabilities-test capabilities-lint capabilities-typecheck capabilities-standalone lab
+ci: docs-check docs-sync harness-test secrets-all audit workflows-lint grammar payloads projection recon-skill capabilities-test capabilities-lint capabilities-typecheck capabilities-standalone sdk-check sdk-build sdk-standalone lab
 
 # `--project` not `--directory`: build reads ./components from the CWD, and
 # --directory would move the CWD into the workspace.
@@ -77,8 +77,8 @@ payloads:
 # Lint the capability packages (the puma/x.uma house set: + B, SIM, TC) and check their
 # formatting, the Python blocks in their Markdown included.
 capabilities-lint:
-    uv --directory components/capabilities run ruff check hardline matrix matrix-hardline ix ix-cosmic-ray recon dao gnx _testing conftest.py
-    uv --directory components/capabilities run ruff format --check hardline matrix matrix-hardline ix ix-cosmic-ray recon dao gnx _testing conftest.py
+    uv --directory components/capabilities run ruff check hardline matrix matrix-hardline ix ix-cosmic-ray recon dao gnx _testing conftest.py _sdk/sdk.py
+    uv --directory components/capabilities run ruff format --check hardline matrix matrix-hardline ix ix-cosmic-ray recon dao gnx _testing conftest.py _sdk/sdk.py
 
 # Typecheck each capability FROM ITS OWN DIRECTORY. mypy resolves config from the
 # invocation rootdir, so running it from the workspace root silently applies the root
@@ -100,14 +100,14 @@ capabilities-typecheck:
     fail=0
     for p in hardline matrix matrix-hardline ix ix-cosmic-ray recon dao gnx; do
       paths=(src/${p//-/_})
-      case " hardline matrix matrix-hardline ix ix-cosmic-ray recon dao " in *" $p "*) paths+=(tests) ;; esac
+      case " hardline matrix matrix-hardline ix ix-cosmic-ray recon dao gnx " in *" $p "*) paths+=(tests) ;; esac
       ( cd components/capabilities/$p && \
         MYPYPATH=.. ../.venv/bin/mypy --strict "${paths[@]}" ) || fail=1
     done
-    ( cd components/capabilities && .venv/bin/mypy --strict _testing conftest.py ) || fail=1
+    ( cd components/capabilities && .venv/bin/mypy --strict _testing conftest.py _sdk/sdk.py ) || fail=1
     exit $fail
 
-# Every package's but the gnx CLI's, which has none, and the workspace guard's own (_testing).
+# Every package's, and the workspace guard's own (_testing).
 # A skip components/capabilities/conftest.py does not expect fails the run, and every test is
 # bounded in time (pytest-timeout). conftest.py refuses a live model session, a socket or a name
 # lookup in the test process to any host but this machine, and k6 started against one; its
@@ -117,7 +117,7 @@ capabilities-typecheck:
 capabilities-test:
     uv --directory components/capabilities run --group dev \
         python -m pytest hardline/tests matrix/tests matrix-hardline/tests ix/tests ix-cosmic-ray/tests \
-        recon/tests dao/tests _testing \
+        recon/tests dao/tests gnx/tests _testing \
         -q -rs --strict-skips
 
 # The docsite: svelte-kit sync + svelte-check + tsc --noEmit.
@@ -206,121 +206,8 @@ capabilities-standalone:
     #!/usr/bin/env bash
     set -uo pipefail
     tmp="$(mktemp -d)"; trap 'rip "$tmp" 2>/dev/null || true' EXIT
-    examples="$PWD/components/capabilities/ix/examples"
+    source harness/smoke.sh
     packages=(hardline matrix matrix-hardline ix ix-cosmic-ray recon gnx dao)
-    # expect EXPRESSION: the JSON document on stdin makes EXPRESSION (over `d`) true.
-    expect() { python -c 'import json, sys; d = json.load(sys.stdin); assert eval(sys.argv[1]), d' "$1"; }
-    smoke_hardline() {
-      printf '%s\n' 'default: local' 'models:' \
-        '  local: {backend: openai-compat, base_url: "http://127.0.0.1:9/v1", model: m, family: qwen}' \
-        '  hosted: {backend: anthropic, model: claude-haiku-4-5, family: claude, api_key: "env:SMOKE_KEY"}' \
-        > hardline.yaml
-      SMOKE_KEY=unused hardline models --json | expect '{m["name"] for m in d["models"]} == {"local", "hosted"}'
-      SMOKE_KEY=unused hardline check --json | expect 'd["ok"]'
-      printf '%s\n' 'models:' '  echo: {backend: mock, model: m, family: mock, options: {default: hello}}' \
-        > hardline.yaml
-      hardline complete echo "Say hello." --json \
-        | expect 'd["text"] == "hello" and d["answered"] and d["record"]["backend"] == "mock"'
-    }
-    smoke_matrix() {
-      printf '%s\n' 'matrix:' '  agent_runtimes: {offline: {type: mock}}' \
-        '  agents: {greeter: {runtime: offline, system_prompt: "Say hello."}}' \
-        '  inputs: [smoke.v1.name]' '  components:' \
-        '    - {name: greet, type: matrix.v1.agent-step,' \
-        '       config: {agent: greeter, inputs: {name: smoke.v1.name}, output: smoke.v1.greeting}}' \
-        > matrix.yaml
-      matrix check --only matrix.yaml --json | expect 'd["ok"]'
-      matrix plan --only matrix.yaml --json | expect 'd["ok"] and d["stages"] == [["greet"]]'
-      printf '%s\n' 'matrix:' \
-        '  agent_runtimes: {claude: {type: claude-sdk}, loop: {type: pydantic-ai, model_runtime: calls}}' \
-        '  model_runtimes: {calls: {type: mock}}' \
-        > runtimes.yaml
-      OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:9 matrix check --only runtimes.yaml --json \
-        | expect 'd["ok"] and d["warnings"] == [] and d["agent_runtimes"] == ["claude", "loop"]'
-      printf '%s\n' 'matrix:' '  model_runtimes: {calls: {type: mock, default: hello}}' \
-        '  inputs: [smoke.v1.name]' '  components:' \
-        '    - {name: greet, type: matrix.v1.model-step,' \
-        '       config: {runtime: calls, inputs: {name: smoke.v1.name}, prompt: "Greet {name}."}}' \
-        > model.yaml
-      echo '"Ada"' > names.jsonl
-      matrix run --only model.yaml --input smoke.v1.name=names.jsonl --json > run.json
-      expect 'd["status"] == "completed" and d["tables"]["matrix.v1.model-call"]["rows"] == 1' < run.json
-      # The row the step recorded, read back from the run's store.
-      expect '[json.loads(row)["text"] for row in open(d["location"] + "/matrix.v1.model-call.jsonl")] == ["hello"]' < run.json
-    }
-    smoke_matrix-hardline() {
-      printf '%s\n' 'matrix:' '  model_runtimes:' '    calls:' \
-        '      type: matrix-hardline.v1.model-runtime' \
-        '      models: {models: {local: {backend: openai-compat, base_url: "http://127.0.0.1:9/v1", model: m, family: qwen}}}' \
-        > runtimes.yaml
-      OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:9 matrix check --only runtimes.yaml --json \
-        | expect 'd["ok"] and d["warnings"] == [] and d["model_runtimes"] == ["calls"]'
-      printf '%s\n' 'matrix:' '  model_runtimes:' '    calls:' \
-        '      type: matrix-hardline.v1.model-runtime' \
-        '      models: {models: {echo: {backend: mock, model: m, family: mock, options: {default: hello}}}}' \
-        '  inputs: [smoke.v1.name]' '  components:' \
-        '    - {name: greet, type: matrix.v1.model-step,' \
-        '       config: {runtime: calls, model: echo, inputs: {name: smoke.v1.name}, prompt: "Greet {name}."}}' \
-        > model.yaml
-      echo '"Ada"' > names.jsonl
-      matrix run --only model.yaml --input smoke.v1.name=names.jsonl --json > run.json
-      expect 'd["status"] == "completed" and d["tables"]["matrix.v1.model-call"]["rows"] == 1' < run.json
-      # hardline's own record of the call, in the session row the step recorded.
-      expect '[json.loads(row)["provenance"]["hardline.v1.call"]["backend"] for row in open(d["location"] + "/matrix.v1.session.jsonl")] == ["mock"]' < run.json
-    }
-    smoke_ix() {
-      cp -R "$examples/harness-integrity" .
-      ix validate harness-integrity --json | expect 'd["valid"]'
-      ix plan harness-integrity --json | expect 'd["runnable"]'
-      ix run harness-integrity --dry-run --json | expect 'd["status"] == "completed"'
-      mkdir on-claude
-      printf '%s\n' 'name: on-claude' 'question: Does the agent name a fruit?' 'genre: evaluate' \
-        'subjects:' '  agent: {kind: agent-session, runtime: claude-sdk, runtime_options: {setting_sources: []}}' \
-        'probes:' '  - {id: ask, kind: prompt, prompt: "Name a fruit."}' \
-        'sensors:' '  - {kind: text-match, contains: banana}' \
-        'primary: {metric: text_matched}' 'threshold: {op: ">=", value: 0.5}' > on-claude/experiment.yaml
-      OTEL_TRACES_EXPORTER=console OTEL_METRICS_EXPORTER=none ix plan on-claude --json \
-        | expect 'd["runnable"] and d["warnings"] == []'
-      printf '%s\n' 'models:' '  echo: {backend: mock, model: m, family: mock, options: {default: hello}}' \
-        > hardline.yaml
-      mkdir on-model
-      printf '%s\n' 'name: on-model' 'question: Does the model say hello?' 'genre: evaluate' \
-        'subjects:' '  it: {kind: model-call, runtime: matrix-hardline.v1.model-runtime, model: echo}' \
-        'probes:' '  - {id: ask, kind: prompt, prompt: "Say hello."}' \
-        'sensors:' '  - {kind: text-match, contains: hello}' \
-        'primary: {metric: text_matched}' 'threshold: {op: ">=", value: 0.5}' > on-model/experiment.yaml
-      ix run on-model --exploratory --json | expect 'd["status"] == "completed" and d["simulated"] == "none" and [(e["metric"], e["value"]) for e in d["analysis"]["estimates"]] == [("text_matched", 1.0)]'
-    }
-    smoke_ix-cosmic-ray() {
-      mkdir -p tree/src/calc tree/tests experiment
-      : > tree/src/calc/__init__.py
-      printf '%s\n' 'def small(x):' '    return x < 3' > tree/src/calc/core.py
-      printf '%s\n' 'from calc.core import small' '' '' 'def test_small():' \
-        '    assert small(2) and not small(3)' > tree/tests/test_core.py
-      printf '%s\n' 'name: calc' 'question: Do the tests catch a wrong comparison?' \
-        'genre: mutation-score' 'subjects:' '  suite:' '    kind: test-suite' '    root: ../tree' \
-        "    command: [\"$PWD/venv/bin/python\", -m, pytest, tests, -q, -p, no:cacheprovider]" \
-        '    tests: [../tree/tests]' '    scope: [../tree/src/calc/core.py]' \
-        '    map: mutation/suite.map.json' 'primary: {metric: killed}' > experiment/experiment.yaml
-      # The suite's environment, not ix's, carries pytest and pytest-cov: ix depends on neither.
-      uv pip install --quiet --python "$PWD/venv/bin/python" pytest pytest-cov
-      ix mutants sample experiment --json \
-        | expect 'd["source"]["type_url"] == "ix-cosmic-ray.v1.mutant-source" and d["census"] and d["population"] > 0'
-      ix run experiment --exploratory --json | expect 'd["status"] == "completed"'
-      ix mutants read experiment --json | expect 'd["subjects"][0]["killed"] > 0'
-    }
-    smoke_recon() {
-      printf '%s\n' 'collectors:' '  - name: releases' '    type: cli' '    run: |' \
-        "      echo '{\"tag\": \"v1\", \"published\": \"2026-03-15T18:42:31Z\"}'" > mission.yaml
-      recon init smoke -c mission.yaml --json | expect 'd["outcome"] == "created"'
-      recon survey smoke --json | expect 'd["status"] == "complete" and d["tables"][0]["records"] == 1'
-      # A TIMESTAMP WITH TIME ZONE's value, which DuckDB returns through pytz: typeof()
-      # alone would pass without it.
-      recon query smoke "SELECT published::TIMESTAMPTZ AS t FROM releases" --json \
-        | expect 'd["rows"][0]["t"].startswith("2026-03-15T")'
-    }
-    smoke_gnx() { gnx --help >/dev/null; }
-    smoke_dao() { dao --help >/dev/null; }
     for p in "${packages[@]}"; do
       uv build --quiet --directory components/capabilities --package "$p" --wheel --out-dir "$tmp/dist" \
         || { echo "  the $p wheel did not build"; exit 1; }
@@ -349,6 +236,70 @@ capabilities-standalone:
       else
         cat "$work/log"
         echo "  $p standalone FAIL: installed alone from its wheel, it does not work (above)"; fail=1
+      fi
+    done
+    exit $fail
+
+# gnx-sdk, the one distribution gnx publishes (components/capabilities/_sdk/README.md): every
+# member's modules, scripts and entry points in one wheel. Its pyproject.toml, LICENSE and src/
+# links are written by _sdk/sdk.py from the members' pyproject.toml files.
+#
+# Write gnx-sdk's files from the members as they are now.
+sdk-write:
+    uv --directory components/capabilities run python _sdk/sdk.py write
+
+# gnx-sdk's files are what sdk.py writes from the members as they are now.
+sdk-check:
+    uv --directory components/capabilities run python _sdk/sdk.py check
+
+# gnx-sdk's wheel is built from its sdist (`uv build`, the release's path), and every member's
+# as `capabilities-standalone` builds it. The gnx-sdk wheel must hold exactly the members'
+# files, byte for byte, outside .dist-info, and exactly their entry points, scripts included.
+# With DIST, the gnx-sdk wheel checked is the one there (the release's), not a fresh one.
+#
+# gnx-sdk's wheel is the union of the members' wheels.
+sdk-build dist="":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    tmp="$(mktemp -d)"; trap 'rip "$tmp" 2>/dev/null || true' EXIT
+    dist='{{dist}}'
+    uv build --quiet --directory components/capabilities --all-packages --wheel --out-dir "$tmp/all"
+    if [ -z "$dist" ]; then uv build --quiet --directory components/capabilities/_sdk --out-dir "$tmp/sdk"; fi
+    cp "${dist:-$tmp/sdk}"/gnx_sdk-*.whl "$tmp/all/"
+    uv --directory components/capabilities run python _sdk/sdk.py compare "$tmp/all"
+
+# The gnx-sdk wheel installed alone into a fresh Python 3.12 venv, from its own declared
+# dependencies, as `uv tool install gnx-sdk` would: each module it installs comes from it and
+# from no other distribution, matrix's registry loads every installed extension without a
+# failure, and each command is driven through the smoke test `capabilities-standalone` drives
+# it through (harness/smoke.sh), every one in a directory and a HOME of its own. With DIST,
+# the wheel is the one there (the release's), not a fresh one.
+#
+# gnx-sdk installed alone from its wheel, then every command driven through a smoke test.
+sdk-standalone dist="":
+    #!/usr/bin/env bash
+    set -uo pipefail
+    tmp="$(mktemp -d)"; trap 'rip "$tmp" 2>/dev/null || true' EXIT
+    source harness/smoke.sh
+    dist='{{dist}}'
+    if [ -z "$dist" ]; then dist="$tmp/dist"; uv build --quiet --directory components/capabilities/_sdk --out-dir "$dist" || exit 1; fi
+    wheel=("$dist"/gnx_sdk-*.whl)
+    uv venv --quiet --python 3.12 "$tmp/venv" && uv pip install --quiet --python "$tmp/venv/bin/python" "${wheel[@]}" || exit 1
+    "$tmp/venv/bin/python" -I components/capabilities/_sdk/sdk.py installed || exit 1
+    fail=0
+    # ix-cosmic-ray's smoke installs pytest into the one venv, so it runs last: no other
+    # component's smoke then passes on a dependency gnx-sdk does not declare.
+    smokes="$(compgen -A function smoke_ | grep -vx smoke_ix-cosmic-ray) smoke_ix-cosmic-ray"
+    for smoke in $smokes; do
+      p="${smoke#smoke_}"; work="$tmp/$p"; mkdir -p "$work/home"; ln -s "$tmp/venv" "$work/venv"
+      # Not under `if`: there bash ignores the subshell's `set -e`, and a failed step goes on.
+      ( set -euo pipefail
+        cd "$work"; export HOME="$work/home" PATH="$work/venv/bin:$PATH"
+        "$smoke" ) > "$work/log" 2>&1
+      if [ $? -eq 0 ]; then
+        echo "  $p from gnx-sdk OK"
+      else
+        cat "$work/log"; echo "  $p from gnx-sdk FAIL (above)"; fail=1
       fi
     done
     exit $fail

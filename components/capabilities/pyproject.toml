@@ -11,8 +11,9 @@
 members = ["*"]
 # pytest writes __pycache__ beside conftest.py here, and it is no member. _testing holds
 # helpers the members' tests share (the layer check) and the tests of conftest.py's guard, and
-# is no member either.
-exclude = ["__pycache__", "_testing"]
+# is no member either. Nor is _sdk, the one distribution published from the members, which
+# installs every member's modules and so is never installed beside them (_sdk/README.md).
+exclude = ["__pycache__", "_testing", "_sdk"]
 
 # uv 0.9+ REQUIRES an explicit source entry for a workspace-internal dependency.
 # A member that declares a bare `matrix` dep fails to resolve without this, with

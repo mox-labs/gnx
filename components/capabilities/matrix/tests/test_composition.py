@@ -9,6 +9,7 @@ from importlib.metadata import version
 from typing import TYPE_CHECKING
 
 import pytest
+from _testing.installed import Dist, installed_as
 
 from matrix import (
     AgentDefinition,
@@ -399,11 +400,11 @@ def test_a_host_cannot_hand_over_a_need_composition_supplies(taken: str) -> None
 def test_extension_runtime_registers_by_entry_point(monkeypatch: pytest.MonkeyPatch) -> None:
     """A third party's runtime arrives the way matrix's own do, under its own namespace."""
 
-    class _Dist:
-        name = "acme-strands"
+    installed = Dist("acme-strands", ["acme_strands/__init__.py"])
 
     class _EP:
-        name, value, dist = "agent-runtime", "pkg:register", _Dist()
+        name, value, module = "acme_strands.agent-runtime", "acme_strands:register", "acme_strands"
+        dist = installed
 
         @staticmethod
         def load():  # type: ignore[no-untyped-def]
@@ -415,6 +416,7 @@ def test_extension_runtime_registers_by_entry_point(monkeypatch: pytest.MonkeyPa
             return register
 
     monkeypatch.setattr("matrix.composition.container.entry_points", lambda group: [_EP()])
+    installed_as(monkeypatch, [installed])
     container = compose(_config(agent_runtimes={"s": {"type": "acme.v1.agent-runtime.strands"}}))
     assert isinstance(container.agent_runtime("s"), MockAgentRuntime)
     entry = container.registry.entry("agent-runtime", "acme.v1.agent-runtime.strands")

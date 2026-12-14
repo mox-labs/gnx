@@ -40,6 +40,10 @@ Changelog = "https://github.com/mox-labs/gnx/blob/main/components/capabilities/h
 [project.scripts]
 hardline = "hardline.adapters._in.cli:main"
 
+# `gnx hardline`: gnx runs this entry as the script above runs (gnx/docs/design).
+[project.entry-points."gnx.commands"]
+hardline = "hardline.adapters._in.cli:main"
+
 # Every backend registers here, hardline's own included, and is discovered at composition
 # time: a third-party backend needs no edit to hardline. The entry-point name is the short name
 # a registry row puts in `backend:`. The value is a zero-argument callable returning a

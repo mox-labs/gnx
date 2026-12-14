@@ -24,7 +24,7 @@ from recon.adapters._out.credentials import Credentials
 from recon.adapters._out.http_requester import HttpRequester
 from recon.adapters._out.mission_layout import STATE
 from recon.adapters._out.system_clock import SystemClock
-from recon.adapters._out.user_agent import DEFAULT_USER_AGENT
+from recon.adapters._out.user_agent import default_user_agent
 from recon.composition import load_plugins
 from recon.core.application.collectors import ActCollectors, converters_of
 from recon.core.application.survey import Survey
@@ -65,13 +65,15 @@ def _collectors() -> ActCollectors:
     req = HttpRequester(RateLimiter(clock), clock)
     return _built(
         cli=CliCollector(shell=PopenRunner()),
-        api=ApiCollector(requester=req, credentials=Credentials({}), user_agent=DEFAULT_USER_AGENT),
+        api=ApiCollector(
+            requester=req, credentials=Credentials({}), user_agent=default_user_agent()
+        ),
     )
 
 
 def _api(requester: Any) -> ActCollectors:
     return _built(api=ApiCollector(requester=requester, credentials=Credentials({}),
-                                   user_agent=DEFAULT_USER_AGENT))  # fmt: skip
+                                   user_agent=default_user_agent()))  # fmt: skip
 
 
 class TestSubstitute:

@@ -14,6 +14,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 from contextlib import ExitStack
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -22,6 +23,16 @@ import matrix
 import matrix_hardline
 import pytest
 import yaml
+from _testing.installed import (
+    VERSION,
+    Dist,
+    editable,
+    installed_as,
+    one_wheel,
+    reloaded,
+    separate,
+    versions_as,
+)
 from click.testing import CliRunner
 from matrix.adapters._out.observers.otel import OtelObserver
 from matrix.testing import AgentRuntimeConformance
@@ -583,6 +594,34 @@ class TestAVerdictIsTiedToWhatItJudged:
         assert provenance is not None
         mock = next(r for r in provenance.runtimes if r.type_url == "matrix.v1.agent-runtime.mock")
         assert (mock.distribution, mock.version) == ("matrix", importlib.metadata.version("matrix"))
+
+    @pytest.mark.parametrize(
+        ("shape", "recorded"),
+        [(separate("ix", "matrix"), {"ix", "matrix"}), (one_wheel("ix", "matrix"), {"gnx-sdk"})],
+        ids=["separate", "gnx-sdk"],
+    )
+    def test_a_run_records_the_distributions_that_install_ix_and_matrix_by_name(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, shape: list[Dist], recorded: set[str]
+    ) -> None:
+        """Inside one wheel the provenance reads ``gnx-sdk 9.9.9``, never a member's name
+        with ``not installed``."""
+        lab = tmp_path / "harness-integrity"
+        shutil.copytree(EXAMPLE, lab, ignore=_RECORDS)
+        installed_as(monkeypatch, shape)
+        # The extensions are still the workspace's, each declared by its own distribution:
+        # only the versions are read from the shape.
+        monkeypatch.setattr(
+            "matrix.composition.container.installers",
+            lambda package: frozenset({package.replace("_", "-")}),
+        )
+        provenance = Root(settings=_settings()).run(lab, exploratory=True).provenance
+        assert provenance is not None
+        assert {name: provenance.versions[name] for name in recorded} == dict.fromkeys(
+            recorded, VERSION
+        )
+        assert not {"ix", "matrix"} - recorded & set(provenance.versions)
+        mock = next(r for r in provenance.runtimes if r.type_url == "matrix.v1.agent-runtime.mock")
+        assert (mock.distribution, mock.version) == (shape[-1].name, VERSION)
 
     def test_a_runtime_is_recorded_with_the_version_of_what_it_drives(self, tmp_path: Path) -> None:
         """A runtime declares the distributions it drives (matrix's ``Entry.drives``): the
@@ -2535,3 +2574,37 @@ class TestTheStandInAgentRuntimes(AgentRuntimeConformance):
 
     def runtime(self) -> matrix.AgentRuntime:
         return self.made
+
+
+@pytest.mark.parametrize("shape", ["separate", "gnx-sdk", "editable"])
+def test_ix_s_version_and_the_one_it_records_agree_in_every_installed_shape(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, shape: str
+) -> None:
+    """``ix.__version__`` (ix's own rule) and what a registration, a manifest and a selection
+    map record (``composition.VERSION``, through matrix's lookup) both name the distribution
+    that installs ix: under one wheel gnx-sdk's, never "0+unknown" for a member no distribution
+    is named after; installed editable, the one named ``ix``."""
+    import ix.composition
+
+    found = {
+        "separate": lambda: separate("ix", "matrix"),
+        "gnx-sdk": lambda: one_wheel("ix", "matrix"),
+        "editable": lambda: editable(tmp_path, "ix", "matrix"),
+    }[shape]()
+    versions_as(monkeypatch, ix, found)
+    installed_as(monkeypatch, found)
+    with reloaded(monkeypatch, ix.composition) as fresh:
+        assert ix.__version__ == fresh.VERSION == VERSION
+
+
+def test_importing_ix_and_its_command_line_reads_no_metadata() -> None:
+    code = (
+        "import importlib.metadata as metadata\n"
+        "def refused():\n"
+        "    raise AssertionError('read on import')\n"
+        "metadata.packages_distributions = refused\n"
+        "import ix\n"
+        "import ix.adapters._in.cli\n"
+    )
+    result = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
+    assert result.returncode == 0, result.stderr

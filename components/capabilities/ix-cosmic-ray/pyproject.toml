@@ -43,7 +43,7 @@ Changelog = "https://github.com/mox-labs/gnx/blob/main/components/capabilities/i
 # Registered as every matrix extension is: one line per point it registers at, so a session
 # that reads no mutant source loads none of it.
 [project.entry-points."matrix.extensions"]
-"ix.mutant-source" = "ix_cosmic_ray.source:register"
+"ix_cosmic_ray.ix.mutant-source" = "ix_cosmic_ray.source:register"
 
 [build-system]
 requires = ["hatchling"]

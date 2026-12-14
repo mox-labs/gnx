@@ -29,16 +29,22 @@ optional one is a protocol of its own, checked where it is read (:mod:`matrix.do
 **Facts about a type are declared when it registers** (``stand_in``, ``drives``, an agent
 runtime's ``capabilities``); facts about a built instance come from the instance.
 
-**Points have owners.** A point is owned by the distribution that declared it
-(:meth:`Registry.add_point`), and matrix owns its own (:attr:`Registry.owners`). Another
-distribution that declares a point already owned, or gives it a port, is refused and
-quarantined whole; the owner may declare it again. Code registering directly (not through
-discovery) is trusted, as for type URLs.
+**An extension's origin is its top-level package**, the one its ``register`` is in, by its
+normalized name (``matrix_hardline.runtime:register``: ``matrix-hardline``), once discovery
+has checked that the distribution declaring the entry point alone installs that package
+(:mod:`matrix.installed`). A wheel holding several packages so gives each its
+own origin, and a failure quarantines one package's entries, not the wheel's.
 
-**Namespaces have owners.** A distribution owns the type URLs whose root segment is its own
-name (``matrix`` owns ``matrix.*``). When two extensions register one type URL, the owner
-keeps it whichever loads first, and the other is quarantined whole. Between two non-owners
-the first in name order keeps it and the second is refused, naming both.
+**Points have owners.** A point is owned by the origin that declared it
+(:meth:`Registry.add_point`), and matrix owns its own (:attr:`Registry.owners`). Another
+origin that declares a point already owned, or gives it a port, is refused and quarantined
+whole; the owner may declare it again. Code registering directly (not through discovery) is
+trusted, as for type URLs.
+
+**Namespaces have owners.** An origin owns the type URLs whose root segment is its own name
+(``matrix`` owns ``matrix.*``). When two extensions register one type URL, the owner keeps it
+whichever loads first, and the other is quarantined whole. Between two non-owners the first
+in name order keeps it and the second is refused, naming both.
 """
 
 from __future__ import annotations
@@ -177,21 +183,27 @@ class _UnknownPointError(ConfigError):
     """A registration at a point nobody has declared (yet)."""
 
 
+def normalized(name: str) -> str:
+    """A package's or a distribution's name as origins and namespaces compare it: lowercase,
+    ``_`` and ``.`` as ``-`` (``matrix_hardline``: ``matrix-hardline``)."""
+    return name.lower().replace("_", "-").replace(".", "-")
+
+
 def _owns(origin: str, type_url: str) -> bool:
-    """Whether ``origin`` owns ``type_url``'s namespace: its root is the distribution's name.
+    """Whether ``origin`` owns ``type_url``'s namespace: its root is the origin's name.
 
     Code registering directly (not through discovery) is trusted as the owner.
     """
     if origin == _DIRECT:
         return True
-    name = origin.lower().replace("_", "-").replace(".", "-")
-    return type_url.split(".", 1)[0] == name
+    return type_url.split(".", 1)[0] == normalized(origin)
 
 
 @dataclass(frozen=True, kw_only=True)
 class Failure:
     """An extension that could not be loaded, or a registration that was refused.
-    ``extension`` is its entry point's name; ``origin`` the distribution it came from."""
+    ``extension`` is its entry point's value; ``origin`` the top-level package it came from,
+    or, for one refused before it was loaded, the distribution that declared it."""
 
     extension: str
     origin: str
@@ -200,8 +212,8 @@ class Failure:
 
 @dataclass(frozen=True, kw_only=True)
 class Extension:
-    """One extension to load: its entry point's name, the distribution it comes from, and
-    its ``register(registry)``. Anything ``register`` raises, importing included,
+    """One extension to load: its entry point's value, the top-level package it comes from
+    (its origin), and its ``register(registry)``. Anything ``register`` raises, importing included,
     quarantines the extension."""
 
     name: str
@@ -217,8 +229,8 @@ class Registry:
     points: set[str] = field(default_factory=lambda: set(MATRIX_POINTS))
     #: The port a point holds its entries to, for the points that have one.
     ports: dict[str, type] = field(default_factory=lambda: dict(MATRIX_PORTS))
-    #: The distribution that declared each point; ``(direct)`` for one declared by the code
-    #: composing the registry.
+    #: The origin that declared each point; ``(direct)`` for one declared by the code composing
+    #: the registry.
     owners: dict[str, str] = field(default_factory=lambda: dict.fromkeys(MATRIX_POINTS, "matrix"))
     failures: list[Failure] = field(default_factory=list)
     #: The points the session it serves reads; None: every point. A registration at any other
@@ -228,18 +240,18 @@ class Registry:
     _origin: str = _DIRECT
     #: The points the extension loading now declared; None when nothing declared any.
     _declared: frozenset[str] | None = None
-    #: The entry point name of each distribution loaded so far.
+    #: The extension (its entry point's value) of each origin loaded so far.
     _extensions: dict[str, str] = field(default_factory=dict)
 
     def add_point(self, point: str, *, port: type | None = None) -> Registry:
         """Declare an extension point owned by the caller; with ``port``, a Protocol that
-        whatever is registered there must keep. Raises ConfigError when another distribution
-        owns the point already, or when the extension loading did not declare it."""
+        whatever is registered there must keep. Raises ConfigError when another origin owns
+        the point already, or when the extension loading did not declare it."""
         self._held_to_declaration(point, "declares")
         owner = self.owners.get(point)
         if owner is not None and owner not in (_DIRECT, self._origin) and self._origin != _DIRECT:
             if _owns(self._origin, point) and not _owns(owner, point):
-                # The point is under this distribution's name, and an impostor declared it
+                # The point is under this origin's name, and an impostor declared it
                 # first: the owner keeps it, and the impostor is quarantined whole.
                 self._quarantine(
                     owner,
@@ -346,13 +358,15 @@ class Registry:
         if self._declared is None or point in self._declared:
             return
         name = self._extensions.get(self._origin, self._origin)
-        line = f'"{point}" = "{name}"'
+        package = name.split(":", 1)[0].split(".", 1)[0]
+        line = f'"{package}.{point}" = "{name}"'
         raise ConfigError(
             f"{self._origin} {does} {point!r}, which its entry points do not declare "
             f"(they declare {', '.join(sorted(self._declared)) or 'none'}): add {line} to its "
             '[project.entry-points."matrix.extensions"]',
-            fix=f'add {line} to [project.entry-points."matrix.extensions"] in {self._origin}\'s '
-            "pyproject.toml: an entry point's name is a point its extension registers at",
+            fix=f'add {line} to [project.entry-points."matrix.extensions"] in the '
+            f"pyproject.toml that installs {package}: an entry point's name is its extension's "
+            "package, a dot, and a point the extension registers at",
         )
 
     def _quarantine(self, origin: str, why: str) -> None:

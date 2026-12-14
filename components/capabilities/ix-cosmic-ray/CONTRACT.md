@@ -13,7 +13,7 @@ does not depend on it.
 ## The mutant source: `ix-cosmic-ray.v1.mutant-source`
 
 **Stability: public**, and provisional while ix's `ix.mutant-source` point is (ix's CONTRACT.md).
-Registered at that point from this distribution's `matrix.extensions` entry point (`"ix.mutant-source"
+Registered at that point from this distribution's `matrix.extensions` entry point (`"ix_cosmic_ray.ix.mutant-source"
 = "ix_cosmic_ray.source:register"`), as any third party's source is, with `drives: [cosmic-ray]`, so a
 population records cosmic-ray's installed version.
 

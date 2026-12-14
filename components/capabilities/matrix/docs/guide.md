@@ -71,10 +71,11 @@ version = "0.1.0"
 requires-python = ">=3.12"
 dependencies = ["pydantic>=2"]
 
-# One line per point the extension registers at, each naming its register function.
+# One line per point the extension registers at, named <its top-level package>.<point>,
+# each naming its register function.
 [project.entry-points."matrix.extensions"]
-component = "acme.matrix_ext:register"
-payload-type = "acme.matrix_ext:register"
+"acme.component" = "acme.matrix_ext:register"
+"acme.payload-type" = "acme.matrix_ext:register"
 
 [build-system]
 requires = ["hatchling"]
@@ -194,9 +195,14 @@ What the names must be:
 - A package owns the type URLs under its own name: `acme` owns `acme.*`. When two extensions
   register the same type URL, the owner keeps it and the other is quarantined, so nothing can
   replace a built-in by loading first.
-- An entry point's name is a point its extension registers at: `component`, `payload-type`,
-  `agent-runtime`, `model-runtime`, `observer`, `store`. A session loads only the extensions
-  that declare a point it reads.
+- An entry point's name is the extension's top-level package, a dot, and a point it registers
+  at: `acme.component`, `acme.payload-type`; matrix's points are `agent-runtime`,
+  `model-runtime`, `component`, `payload-type`, `observer` and `store`. A session loads only
+  the extensions that declare a point it reads.
+- The package is the extension's origin, which owns the namespace: matrix accepts it only when
+  the distribution declaring the entry point alone installs that package. An entry point
+  pointed into another distribution's package, or into a package two distributions install, is
+  refused and never imported.
 
 An extension that fails to import or register is quarantined: its entries are dropped, the
 failure is recorded (`matrix catalog` lists it as `FAILED`), and the others load. So is one

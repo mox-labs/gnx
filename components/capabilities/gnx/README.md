@@ -1,18 +1,31 @@
 # gnx
 
-The catalog CLI. It lists the components in this repository and projects them into the Claude
-Code plugins the marketplace serves. A contributor's tool: it runs inside a clone of this
-repository.
+One command line for the gnx components installed beside it, and the catalog CLI.
 
-gnx installs nothing on a user's machine. Users install plugins with Claude Code's
-`/plugin install`; gnx builds what that command finds.
+Each installed component that declares a command adds `gnx <command>`: `gnx ix ...`,
+`gnx recon ...`, and so on. `gnx <command> ...` runs exactly what the component's own
+executable runs, with the same arguments, output and exit codes, so `gnx recon survey x` and
+`recon survey x` are one command. `gnx --help` lists what is installed, and
+`gnx <command> --skill` prints a component's guide for an agent.
+
+gnx's own commands, `list` and `build`, are a contributor's tools: they run inside a clone of
+this repository, list its components and project them into the Claude Code plugins the
+marketplace serves. gnx installs nothing on a user's machine. Users install plugins with Claude
+Code's `/plugin install`; gnx builds what that command finds.
 
 ## Run it
+
+```bash
+gnx --help               # gnx's own commands and every installed component's
+gnx --skill              # gnx's guide for an agent, with the commands installed here
+gnx recon --skill        # a component's own guide
+```
 
 From the root of a clone:
 
 ```bash
 uv --project components/capabilities run gnx list            # the components, by kind and type URL
+uv --project components/capabilities run gnx list --json     # the same, as one JSON document
 uv --project components/capabilities run gnx build --check   # exits 1 if plugins/ has drifted from components/
 uv --project components/capabilities run gnx build           # write plugins/ and .claude-plugin/marketplace.json
 ```
@@ -25,11 +38,33 @@ To install the command on its own:
 uv tool install "git+https://github.com/mox-labs/gnx@gnx-v0.1.0#subdirectory=components/capabilities/gnx"
 ```
 
-It reads `./components` from the directory it runs in, so run it from the repository root.
+Installed on its own, gnx has only `list` and `build`: a component's command appears when the
+component is installed in the same environment.
+
+## Add a command to gnx
+
+A distribution declares its command line in the `gnx.commands` entry-point group, under the
+name it is to have, with the same value as its console script:
+
+```toml
+[project.scripts]
+acme = "acme.cli:main"
+
+[project.entry-points."gnx.commands"]
+acme = "acme.cli:main"
+```
+
+gnx reads the group from metadata and imports the command only when `gnx acme` is invoked. A
+name two distributions declare is refused for both. The names of gnx's own commands (`list`,
+`build`) are reserved: a declaration of one is refused and listed as refused in `gnx --help`.
+A declaration that does not import is reported with its distribution. The rest of gnx works
+in every case.
+[docs/design/2026-12-11-record.md](docs/design/2026-12-11-record.md) says why it is built so.
 
 ## Next
 
 - [docs/explanation/overview.md](docs/explanation/overview.md): why the projection is committed,
   and a worked run.
-- [SECURITY.md](SECURITY.md): `bundles.yaml` decides what a stranger installs.
+- [SECURITY.md](SECURITY.md): `bundles.yaml` decides what a stranger installs, and an installed
+  package can add a gnx command.
 - [CHANGELOG.md](CHANGELOG.md): what changed.

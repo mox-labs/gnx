@@ -121,10 +121,17 @@ def live_docs(paths: Iterable[str]) -> Iterator[str]:
             yield path
 
 
+def capabilities(root: Path) -> list[Path]:
+    """Each capability package's pyproject.toml. A directory named `_...` beside them builds or
+    tests the packages (_sdk publishes them as one distribution) and is none."""
+    found = (root / "components" / "capabilities").glob("*/pyproject.toml")
+    return sorted(p for p in found if not p.parent.name.startswith("_"))
+
+
 def packages(root: Path) -> dict[str, tuple[str, str]]:
     """Each capability package: its name -> (its directory, its version)."""
     found: dict[str, tuple[str, str]] = {}
-    for pyproject in sorted((root / "components" / "capabilities").glob("*/pyproject.toml")):
+    for pyproject in capabilities(root):
         project = tomllib.loads(pyproject.read_text()).get("project", {})
         if "name" in project:
             directory = pyproject.parent.relative_to(root).as_posix()
@@ -164,7 +171,7 @@ def components(root: Path) -> list[tuple[str, Path]]:
     """Each catalog component's name and where its overview lives. incubator/ is not read."""
     found: list[tuple[str, Path]] = []
     base = root / "components"
-    for pyproject in sorted((base / "capabilities").glob("*/pyproject.toml")):
+    for pyproject in capabilities(root):
         found.append((pyproject.parent.name, pyproject.parent / "docs/explanation/overview.md"))
     for marker in ("skills/*/SKILL.md", "agents/*/agent.md"):
         for payload in sorted(base.glob(marker)):

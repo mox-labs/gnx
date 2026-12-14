@@ -1,7 +1,7 @@
 [project]
 name = "gnx"
 version = "0.1.0"
-description = "The gnx catalog CLI: list the components and project them into Claude Code plugins"
+description = "The gnx command line: the installed components' commands as one, and the catalog CLI that projects components into Claude Code plugins"
 readme = "README.md"
 requires-python = ">=3.12"
 license = "MIT"
@@ -18,7 +18,7 @@ dependencies = [
 ]
 
 [project.scripts]
-gnx = "gnx.cli:main"
+gnx = "gnx.adapters._in.cli:main"
 
 [build-system]
 requires = ["hatchling"]
@@ -47,4 +47,5 @@ warn_unused_configs = true
 include = [
     "src/gnx/**/*.py",
     "src/gnx/py.typed",
+    "src/gnx/assets/SKILL.md",
 ]

@@ -29,7 +29,6 @@ import json
 import tempfile
 from collections import Counter
 from dataclasses import dataclass, field
-from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -129,13 +128,6 @@ class _Population:
     digests: dict[str, str] = field(default_factory=dict)
 
 
-def _ix_version() -> str:
-    try:
-        return version("ix")
-    except PackageNotFoundError:
-        return "0+unknown"
-
-
 def _population(suite: Suite, source: MutantSource) -> _Population:
     found = _Population()
     for file in suite.scope:
@@ -189,9 +181,15 @@ def _excluded(experiment: Path | None) -> set[str]:
 
 
 async def _baseline(
-    launcher: Launcher, sampled: Sampled, digests: Mapping[str, str], *, timeout_s: float
+    launcher: Launcher,
+    sampled: Sampled,
+    digests: Mapping[str, str],
+    *,
+    timeout_s: float,
+    ix_version: str,
 ) -> dict[str, Any]:
-    """The suite run once, unmutated, under per-test contexts: its selection map."""
+    """The suite run once, unmutated, under per-test contexts: its selection map, naming
+    ``ix_version``, the version of the distribution that installs ix."""
     suite = sampled.suite
     missing = coverage_installed(suite.python, suite.root)
     if missing is not None:
@@ -265,7 +263,7 @@ async def _baseline(
     return {
         "schema": MAP_SCHEMA,
         "python": read.get("python", ""),
-        "ix_version": _ix_version(),
+        "ix_version": ix_version,
         "coverage": read.get("coverage", ""),
         "scope": dict(digests),
         "baseline": {
@@ -322,7 +320,7 @@ def _scope_digests(suite: Suite) -> dict[str, str]:
 
 
 async def _maps(
-    launcher: Launcher, subjects: Sequence[Sampled], *, timeout_s: float
+    launcher: Launcher, subjects: Sequence[Sampled], *, timeout_s: float, ix_version: str
 ) -> tuple[dict[str, dict[str, Any]], dict[Path, list[str]]]:
     """Each subject's selection map, made and not yet written, and the subjects each map file
     serves. A map is the suite's (its tree, command and scope), not the subject's: two
@@ -335,7 +333,7 @@ async def _maps(
         key = (suite.root, suite.argv, suite.scope, suite.exclude)
         if key not in made:
             made[key] = await _baseline(
-                launcher, subject, _scope_digests(suite), timeout_s=timeout_s
+                launcher, subject, _scope_digests(suite), timeout_s=timeout_s, ix_version=ix_version
             )
         maps[subject.name] = made[key]
     serves: dict[Path, list[str]] = {}
@@ -357,7 +355,7 @@ def _write(maps: Mapping[str, dict[str, Any]], serves: Mapping[Path, list[str]])
 
 
 async def map_suites(
-    launcher: Launcher, subjects: Sequence[Sampled], *, settings: Settings
+    launcher: Launcher, subjects: Sequence[Sampled], *, settings: Settings, ix_version: str
 ) -> dict[str, Any]:
     """Make each subject's selection map and nothing else: for mutant probe files another
     tool wrote, which need a map and no mutant source. The ``ix.v1.mutation-maps`` document.
@@ -371,7 +369,9 @@ async def map_suites(
         raise SampleRefusedError(
             f"--timeout {settings.timeout_s:g} leaves the baseline no time", fix="--timeout 3600"
         )
-    maps, serves = await _maps(launcher, subjects, timeout_s=settings.timeout_s)
+    maps, serves = await _maps(
+        launcher, subjects, timeout_s=settings.timeout_s, ix_version=ix_version
+    )
     _write(maps, serves)
     return {
         "schema": MAPS_SCHEMA,
@@ -396,6 +396,7 @@ async def sample(
     source_name: str,
     source_drives: Mapping[str, str],
     settings: Settings,
+    ix_version: str,
     exclude: Path | None = None,
 ) -> dict[str, Any]:
     """Sample the mutants of the subjects' scope into ``experiment``: see the module
@@ -439,7 +440,7 @@ async def sample(
         raise SampleRefusedError(
             "every candidate was excluded", fix="exclude a smaller earlier sample"
         )
-    maps, serves = await _maps(launcher, subjects, timeout_s=timeout_s)
+    maps, serves = await _maps(launcher, subjects, timeout_s=timeout_s, ix_version=ix_version)
 
     probes.mkdir(parents=True, exist_ok=True)
     for mutant in drawn:

@@ -13,7 +13,7 @@ from recon.adapters._out.api_collector import ApiCollector
 from recon.adapters._out.capture_files import FilesystemCaptureLog
 from recon.adapters._out.credentials import Credentials
 from recon.adapters._out.system_clock import SystemClock
-from recon.adapters._out.user_agent import DEFAULT_USER_AGENT
+from recon.adapters._out.user_agent import default_user_agent
 from recon.core.domain.capture import REDACTED
 from recon.core.domain.errors import NoRecordsError
 from recon.core.domain.http import HttpResponse
@@ -25,7 +25,9 @@ from tests.recon_fakes import collector_entry, run_for
 
 
 def _api(req: Any, env: dict[str, str]) -> ApiCollector:
-    return ApiCollector(requester=req, credentials=Credentials(env), user_agent=DEFAULT_USER_AGENT)
+    return ApiCollector(
+        requester=req, credentials=Credentials(env), user_agent=default_user_agent()
+    )
 
 
 def _run(

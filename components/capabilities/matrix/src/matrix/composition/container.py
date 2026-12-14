@@ -39,7 +39,7 @@ import hashlib
 import json
 import secrets
 from datetime import UTC, datetime
-from importlib.metadata import entry_points
+from importlib.metadata import distributions, entry_points
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -74,7 +74,8 @@ from matrix.domain.needs import NEEDS, ModelRuntimes, model_runtime_named
 from matrix.domain.optional import SupportsResolved, SupportsWarnings
 from matrix.domain.ports._out.construct_store import location_of
 from matrix.domain.problems import problem, sourced
-from matrix.domain.registry import MATRIX_POINTS, Extension, Registry
+from matrix.domain.registry import MATRIX_POINTS, Extension, Registry, normalized
+from matrix.installed import installers
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
@@ -548,23 +549,113 @@ def _registers(point: EntryPoint) -> Callable[[Registry], None]:
     return register
 
 
+def _refused(why: str) -> Callable[[Registry], None]:
+    """A ``register`` that raises ``why``, for an extension refused unimported."""
+
+    def register(registry: Registry) -> None:
+        raise ConfigError(
+            why,
+            fix="name each entry point <package>.<point>, after the top-level package its "
+            "value is in, and install that package from the one distribution that declares it",
+        )
+
+    return register
+
+
+def _refusal(dist: str, points: list[EntryPoint]) -> str | None:
+    """Why the extension ``dist`` declares at ``points`` (one ``register``) is refused; None
+    when its entry points are named after its ``register``'s top-level package and ``dist``
+    alone installs that package (:mod:`~matrix.installed`)."""
+    value = points[0].value
+    package = _package(points[0])
+    named = sorted({point.name.split(".", 1)[0] for point in points if "." in point.name})
+    if named != [package] or any("." not in point.name for point in points):
+        names = ", ".join(sorted(point.name for point in points))
+        return (
+            f"{dist}'s entry points {names} must be named {package}.<point>, after {value}'s "
+            "package"
+        )
+    if package != package.lower():
+        return (
+            f"{dist}'s {value} is in the package {package!r}: a package's origin is its name "
+            f"in lowercase, which is another package's ({package.lower()!r})"
+        )
+    found = installers(package)
+    if found == {dist}:
+        return None
+    if not found:
+        return (
+            f"no installed distribution's record lists the file Python imports as "
+            f"{package!r}, which {dist}'s {value} is in"
+        )
+    return f"{package!r}, which {dist}'s {value} is in, is installed by {', '.join(sorted(found))}"
+
+
+def _package(point: EntryPoint) -> str:
+    """The top-level package ``point``'s value names, read as text: a value that is no module
+    path is refused like any other, not raised on."""
+    return point.value.partition(":")[0].split(".", 1)[0].strip()
+
+
+def _readable(group: str, refused: list[Extension]) -> list[EntryPoint]:
+    """The ``group`` entry points of each distribution whose entry points can be read, the
+    first of a name on the path as ``entry_points`` takes them; each that cannot is added to
+    ``refused``, as an extension that raises why."""
+    points: list[EntryPoint] = []
+    seen: set[str] = set()
+    for dist in distributions():
+        name = "(no distribution)"
+        try:
+            name = dist.name or name
+            if normalized(name) not in seen:
+                points += dist.entry_points.select(group=group)
+        except Exception as error:  # noqa: BLE001 - one distribution's metadata stops no other
+            why = f"{name}'s entry points cannot be read: {type(error).__name__}: {error}"
+            origin = f"distribution:{normalized(name)}"
+            refused.append(
+                Extension(name=name, origin=origin, register=_refused(why), points=frozenset())
+            )
+        seen.add(normalized(name))
+    return points
+
+
 def installed_extensions(group: str = ENTRY_POINT_GROUP) -> list[Extension]:
     """Every extension installed at the ``group`` entry point, with the points it declares,
     read from the installed metadata: nothing is imported. The entry points of one
-    distribution that name one ``register`` are one extension."""
+    distribution that name one ``register`` are one extension.
+
+    An entry point's name is its ``register``'s top-level package, a dot, and a point
+    (``matrix_hardline.model-runtime``), and the extension's origin is that package, by its
+    normalized name. An extension whose entry points are named otherwise, or whose package is
+    not installed by the declaring distribution alone (:mod:`~matrix.installed`), is refused
+    without being imported, under an origin that names its distribution: its ``register``
+    raises why, which quarantines it."""
     declared: dict[tuple[str, str], list[EntryPoint]] = {}
-    for point in entry_points(group=group):
-        origin = point.dist.name if point.dist is not None else point.value
-        declared.setdefault((origin, point.value), []).append(point)
-    return [
-        Extension(
-            name=value,
-            origin=origin,
-            register=_registers(points[0]),
-            points=frozenset(point.name for point in points),
+    found: list[Extension] = []
+    try:
+        points = list(entry_points(group=group))
+    except Exception:  # noqa: BLE001 - some distribution's entry points cannot be read
+        points = _readable(group, found)
+    for point in points:
+        dist = (point.dist.name if point.dist is not None else None) or "(no distribution)"
+        declared.setdefault((dist, point.value), []).append(point)
+    for (dist, value), points in declared.items():
+        try:
+            why = _refusal(dist, points)
+        except Exception as error:  # noqa: BLE001 - one distribution's metadata stops no other
+            why = f"{dist}'s {value} could not be checked: {type(error).__name__}: {error}"
+        found.append(
+            Extension(
+                name=value,
+                # A refused extension is named for its distribution, apart from any package.
+                origin=f"distribution:{normalized(dist)}"
+                if why
+                else normalized(_package(points[0])),
+                register=_refused(why) if why else _registers(points[0]),
+                points=frozenset(point.name.split(".", 1)[-1] for point in points),
+            )
         )
-        for (origin, value), points in declared.items()
-    ]
+    return found
 
 
 def load_extensions(registry: Registry, group: str = ENTRY_POINT_GROUP) -> Registry:

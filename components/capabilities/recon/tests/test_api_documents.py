@@ -17,7 +17,7 @@ import pytest
 from recon.adapters._out.api_collector import ApiCollector
 from recon.adapters._out.credentials import Credentials
 from recon.adapters._out.markitdown_converter import MAX_CONTENT_CHARS, MarkitdownConverter
-from recon.adapters._out.user_agent import DEFAULT_USER_AGENT
+from recon.adapters._out.user_agent import default_user_agent
 from recon.composition import load_plugins
 from recon.core.application.plan import build_plan
 from recon.core.domain.errors import CollectionError
@@ -102,7 +102,7 @@ def _document(
              "response_format": "document"}  # fmt: skip
     run = run_for(entry, {"name": "s", "url": "https://x"})
     api = ApiCollector(requester=requester, credentials=Credentials({}),
-                       user_agent=DEFAULT_USER_AGENT)  # fmt: skip
+                       user_agent=default_user_agent())  # fmt: skip
     return records(api, run, _with(documents))
 
 

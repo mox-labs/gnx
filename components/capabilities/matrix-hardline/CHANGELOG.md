@@ -1,5 +1,13 @@
 # Changelog — matrix-hardline
 
+## Unreleased
+
+### Changed
+
+- Its entry points are named `matrix_hardline.model-runtime` and `matrix_hardline.payload-type`,
+  as matrix 0.10.1 requires.
+- `__version__` is the version of the distribution that installs it (`gnx-sdk`'s from its wheel).
+
 ## 0.1.0 — 2026-11-07
 
 The first release: the hardline model runtime moves out of matrix, which depends on no model runtime

@@ -1,0 +1,4 @@
+# Not a capability: a `_` directory builds or tests the packages, and has no overview.
+[project]
+name = "demo-sdk"
+version = "0.1.0"

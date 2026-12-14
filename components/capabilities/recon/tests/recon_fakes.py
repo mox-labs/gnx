@@ -386,12 +386,12 @@ def installed(
     its ``needs``, and what it declares (``declared``, else what ``build`` makes with recon's
     stand-ins)."""
     from recon.adapters._out.system_clock import SystemClock
-    from recon.adapters._out.user_agent import DEFAULT_USER_AGENT
+    from recon.adapters._out.user_agent import default_user_agent
     from recon.core.application.collectors import stand_ins
 
     wanted = frozenset(needs)
     if declared is None:
-        given = stand_ins(SystemClock(), DEFAULT_USER_AGENT)
+        given = stand_ins(SystemClock(), default_user_agent())
         declared = build(**{need: given[need] for need in wanted})
     return InstalledType(name, build, wanted, declared, settings, package=package)
 

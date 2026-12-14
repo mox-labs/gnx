@@ -7,13 +7,8 @@ distribution is one, over cosmic-ray (MIT), used as a generator library alone. I
 cosmic-ray's runner, its session database and its dependencies never reach ix itself.
 """
 
-from importlib.metadata import PackageNotFoundError, version
+from ix_cosmic_ray.source import TYPE_URL, VERSION, build, register
 
-from ix_cosmic_ray.source import TYPE_URL, build, register
-
-try:
-    __version__ = version("ix-cosmic-ray")
-except PackageNotFoundError:  # running from a source tree that was never installed
-    __version__ = "0+unknown"
+__version__ = VERSION
 
 __all__ = ["TYPE_URL", "__version__", "build", "register"]

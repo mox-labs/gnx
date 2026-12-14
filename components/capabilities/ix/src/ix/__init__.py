@@ -13,7 +13,8 @@ implements (``Subject``, ``Probe``, ``Sensor``, ``Environment``) is exported fro
 surface (``sample``, ``read``), provisional.
 """
 
-from importlib.metadata import PackageNotFoundError, version
+from importlib.metadata import PackageNotFoundError, packages_distributions, version
+from typing import TYPE_CHECKING
 
 from ix import mutants
 from ix.api import (
@@ -61,10 +62,31 @@ from ix.domain.problem import (
 from ix.domain.registration import Deviations, Registered, RegistrationConflictError
 from ix.domain.report import Report, Runs, Status
 
-try:
-    __version__ = version("ix")
-except PackageNotFoundError:  # running from a source tree that was never installed
-    __version__ = "0+unknown"
+
+def _version() -> str:
+    """The version of the distribution that installs the ``ix`` package when the installed
+    metadata names exactly one (``gnx-sdk``'s, from its wheel), else of the one named ``ix`` (an
+    editable install, which the metadata names nowhere). Reporting a version is no trust
+    decision, so this is not matrix's ownership check."""
+    named = set(packages_distributions().get("ix", ()))
+    try:
+        return version(named.pop() if len(named) == 1 else "ix")
+    except PackageNotFoundError:  # running from a source tree that was never installed
+        return "0+unknown"
+
+
+if TYPE_CHECKING:
+    #: The version of the distribution that installs ix (``gnx-sdk``'s, from its wheel).
+    __version__: str
+else:
+
+    def __getattr__(name: str) -> str:
+        """``__version__``, read on first use: the metadata takes a tenth of a second or more
+        to read, which ``import ix`` does not pay."""
+        if name == "__version__":
+            return _version()
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
 
 __all__ = [
     "ERROR_KINDS",
