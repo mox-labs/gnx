@@ -36,10 +36,9 @@ class RuntimeConfig(_Typed):
     ``type`` is a matrix built-in's short name or the full type URL of a runtime another
     package registered. Under ``agent_runtimes`` the built-ins are ``claude-sdk``,
     ``pydantic-ai`` and ``mock`` (``acme.v1.agent-runtime.strands`` names another's); under
-    ``model_runtimes`` the one built-in is ``mock``: a real one is installed with the package
-    that registers it (``matrix-hardline.v1.model-runtime``, from ``matrix-hardline``). A
-    model runtime's models are its own config's, as it declares them. Options are validated by the
-    runtime's own typed config, so an unknown option fails naming the runtime.
+    ``model_runtimes`` they are ``hardline`` and ``mock``. A model runtime's models are its
+    own config's, as it declares them. Options are validated by the runtime's own typed config,
+    so an unknown option fails naming the runtime.
     """
 
 

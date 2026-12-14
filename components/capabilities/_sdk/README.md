@@ -1,7 +1,7 @@
 # gnx-sdk
 
 Every gnx capability in one Python distribution: matrix, ix, recon, hardline, dao, the gnx
-catalog CLI, and the libraries matrix-hardline and ix-cosmic-ray.
+catalog CLI, and the library ix-cosmic-ray.
 
 ```
 uv tool install gnx-sdk      # the commands: matrix, ix, recon, hardline, dao, gnx

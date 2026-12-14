@@ -1,10 +1,10 @@
-"""hardline as a matrix model runtime: the one module that knows both.
+"""HardlineModelRuntime: hardline as a model runtime, the one file that imports hardline.
 
-matrix depends on no model runtime, and hardline imports nothing of matrix (owner ruling HO1,
-2026-11-06). This module is the bridge between them: it implements matrix's ``ModelRuntime``
-port on a hardline runtime, and registers it from this distribution's ``matrix.extensions``
-entry point, as any third party's model runtime registers. It is the only module that imports
-hardline and matrix both (``layers.json``).
+hardline imports nothing of matrix. This module implements the ``ModelRuntime`` port on a
+hardline runtime, through hardline's published names alone, and matrix's built-ins register it
+(``composition/builtins.py``, which holds its config so that registering imports no hardline).
+Importing this module imports hardline: the built-ins do so when the runtime is built, and to
+register the schemas of the two documents below.
 
 **The call.** A request's turns, tools and overrides become one hardline ``complete``; with an
 ``output`` type, one ``extract``, whose schema is stated to the model and whose reply is
@@ -19,7 +19,7 @@ provider, usage and request id, latency. Everything only hardline knows of the c
 backend, attempts, retries, fallback, what it sent and the row as configured) is hardline's
 own record, ``CallRecord``, carried whole in ``provenance`` under ``hardline.v1.call``, whose
 schema this module registers. A call that fails carries what hardline's error said of it,
-under ``matrix-hardline.v1.failed-call`` (:class:`FailedCall`), with its usage.
+under ``matrix.v1.model-runtime.hardline.failed-call`` (:class:`FailedCall`), with its usage.
 
 **One mapping of failures** (:func:`reason`): a provider's rate limit, timeout or outage, a
 bad key, a malformed request, a model name hardline cannot resolve, a part it cannot carry,
@@ -33,7 +33,7 @@ offers no tools.
 **Warnings** hardline finds in the registry it resolved (a fallback sharing its primary's fate)
 are the runtime's ``warnings``, so matrix's plan shows them.
 
-Type URL: ``matrix-hardline.v1.model-runtime``.
+Type URL: ``matrix.v1.model-runtime.hardline``.
 """
 
 from __future__ import annotations
@@ -42,50 +42,24 @@ from typing import TYPE_CHECKING, Any, Literal
 
 import hardline
 from hardline import CALL_TYPE_URL, Attempt, CallRecord
-from matrix import (
-    ConfigError,
-    ModelCall,
-    ModelRuntimeError,
-    Problem,
-    TokenUsage,
-    ToolCall,
-    distribution_of,
-)
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict
+
+from matrix.domain.errors import ConfigError, ModelRuntimeError
+from matrix.domain.model_call import ModelCall, TokenUsage, ToolCall
+from matrix.domain.problems import Problem
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
-    from matrix import FinishReason, ModelRequest, Registry, RuntimeReason, Turn, Use
+    from matrix.domain.errors import RuntimeReason
+    from matrix.domain.model_call import FinishReason, ModelRequest, Turn, Use
 
-#: This runtime's type URL, under this distribution's own namespace.
-TYPE_URL = "matrix-hardline.v1.model-runtime"
-
-#: The version of the distribution that installs this package (``gnx-sdk``'s, from its wheel);
-#: ``0+unknown`` from a source tree that was never installed.
-VERSION: str = getattr(distribution_of("matrix_hardline"), "version", "0+unknown")
 #: What a failed call's ``provenance`` holds: :class:`FailedCall`.
-FAILED_CALL_TYPE_URL: Literal["matrix-hardline.v1.failed-call"] = "matrix-hardline.v1.failed-call"
+FAILED_CALL_TYPE_URL: Literal["matrix.v1.model-runtime.hardline.failed-call"] = (
+    "matrix.v1.model-runtime.hardline.failed-call"
+)
 #: The label hardline gives the registry a config holds, the tier its rows' rungs name.
-REGISTRY_LABEL = "matrix-hardline models"
-
-
-class HardlineModelRuntimeConfig(BaseModel):
-    """One model call through hardline. A request's `model` on this runtime is a model name
-    in the hardline registry (`models`, else hardline's own tiers: `~/.hardline/config.yaml`,
-    `./hardline.yaml`, `$HARDLINE_CONFIG`); unset, `default_model`, then the registry's
-    default. `max_tokens` and `temperature` are used where a request gives none, and the row's
-    where neither does. Calls report tokens, not cost: bound a reply with `max_tokens`."""
-
-    model_config = ConfigDict(frozen=True, extra="forbid")
-
-    #: A hardline registry section (``{default?, models: {...}}``). ``None``: hardline
-    #: discovers its own tiers.
-    models: dict[str, Any] | None = None
-    #: Used when a request names no model. ``None`` = the registry's own default.
-    default_model: str | None = None
-    temperature: float | None = Field(default=None, ge=0)
-    max_tokens: int | None = Field(default=None, gt=0)
+REGISTRY_LABEL = "matrix models"
 
 
 class FailedCall(BaseModel):
@@ -95,7 +69,7 @@ class FailedCall(BaseModel):
 
     model_config = ConfigDict(frozen=True, extra="ignore")
 
-    type_url: Literal["matrix-hardline.v1.failed-call"] = FAILED_CALL_TYPE_URL
+    type_url: Literal["matrix.v1.model-runtime.hardline.failed-call"] = FAILED_CALL_TYPE_URL
     #: The schema attempts an ``extract`` made; None for a ``complete``.
     attempts: int | None = None
     attempt_log: tuple[Attempt, ...] = ()
@@ -107,17 +81,42 @@ class HardlineModelRuntime:
     """matrix's ``ModelRuntime`` port on a hardline runtime."""
 
     def __init__(
-        self, runtime: hardline.ModelRuntime, config: HardlineModelRuntimeConfig | None = None
+        self,
+        runtime: hardline.ModelRuntime,
+        *,
+        given: bool = False,
+        default_model: str | None = None,
+        temperature: float | None = None,
+        max_tokens: int | None = None,
     ) -> None:
+        """``given``: the registry is the config's own ``models``, so what hardline finds in
+        it is placed at ``models.<path>``."""
         self._runtime = runtime
-        self._config = config or HardlineModelRuntimeConfig()
+        self._given = given
+        self._default_model = default_model
+        self._temperature = temperature
+        self._max_tokens = max_tokens
 
     @classmethod
-    def from_config(cls, config: HardlineModelRuntimeConfig) -> HardlineModelRuntime:
-        """The runtime on the registry ``config.models`` holds, or on the tiers hardline
-        discovers. A ConfigError with each problem when hardline refuses the registry: one in
-        ``models`` at ``models.<path>``, one in a tier file with its path and the file."""
-        return cls(build(config.models), config)
+    def from_config(
+        cls,
+        *,
+        models: Mapping[str, Any] | None = None,
+        default_model: str | None = None,
+        temperature: float | None = None,
+        max_tokens: int | None = None,
+    ) -> HardlineModelRuntime:
+        """The runtime its config's fields describe (``HardlineModelRuntimeConfig``, in the
+        built-ins): on the registry ``models`` holds, or on the tiers hardline discovers. A
+        ConfigError with each problem when hardline refuses the registry: one in ``models`` at
+        ``models.<path>``, one in a tier file with its path and the file."""
+        return cls(
+            build(models),
+            given=models is not None,
+            default_model=default_model,
+            temperature=temperature,
+            max_tokens=max_tokens,
+        )
 
     @property
     def hardline(self) -> hardline.ModelRuntime:
@@ -127,8 +126,7 @@ class HardlineModelRuntime:
     def warnings(self) -> tuple[Problem, ...]:
         """What hardline found in the registry that is legal but likely unmeant (a fallback
         that shares its primary's fate), for the plan to show."""
-        given = self._config.models is not None
-        return tuple(_problem(found, given=given) for found in self._runtime.warnings)
+        return tuple(_problem(found, given=self._given) for found in self._runtime.warnings)
 
     @property
     def resolved(self) -> dict[str, Any]:
@@ -152,7 +150,7 @@ class HardlineModelRuntime:
         """Refuse a model name the registry does not resolve (an unknown one, or none where
         the registry has no default); tools on a row, or a fallback of it, whose backend
         cannot call them; and tools with an output structure together."""
-        name = model or self._config.default_model
+        name = model or self._default_model
         try:
             self._runtime.registry.get(name)
         except hardline.UnknownModelError as e:
@@ -180,7 +178,7 @@ class HardlineModelRuntime:
     async def call(self, request: ModelRequest) -> ModelCall:
         """One hardline call for ``request``: its reply, or a ``ModelRuntimeError`` with what
         hardline said of the failure."""
-        model = request.model or self._config.default_model
+        model = request.model or self._default_model
         if request.output is not None and "tools" in request.uses:
             raise ModelRuntimeError(
                 f"model {model or '(default)'!r}: hardline cannot offer tools and ask for an "
@@ -190,10 +188,8 @@ class HardlineModelRuntime:
                 model=model,
             )
         messages = [_message(turn) for turn in request.turns]
-        max_tokens = request.max_tokens or self._config.max_tokens
-        temperature = (
-            request.temperature if request.temperature is not None else self._config.temperature
-        )
+        max_tokens = request.max_tokens or self._max_tokens
+        temperature = request.temperature if request.temperature is not None else self._temperature
         value: Any = None
         try:
             if request.output is None:
@@ -388,20 +384,8 @@ def _finish(reason: hardline.FinishReason | None) -> FinishReason | None:
     return None if reason is None else _FINISH[reason]
 
 
-def _build(config: HardlineModelRuntimeConfig) -> HardlineModelRuntime:
-    return HardlineModelRuntime.from_config(config)
-
-
-def register(registry: Registry) -> None:
-    """This distribution's ``matrix.extensions`` entry point: the model runtime, hardline's
-    record of a call, and what a failed call carries."""
-    registry.register(
-        "model-runtime",
-        TYPE_URL,
-        _build,
-        config=HardlineModelRuntimeConfig,
-        summary="One model call through hardline, in any model family it has a registry row for",
-        drives=("hardline",),
-    )
-    registry.register_payload(CALL_TYPE_URL, CallRecord)
-    registry.register_payload(FAILED_CALL_TYPE_URL, FailedCall)
+#: The schema of each document this runtime puts in a call's ``provenance``, by type URL.
+PROVENANCE: dict[str, type[BaseModel]] = {
+    CALL_TYPE_URL: CallRecord,
+    FAILED_CALL_TYPE_URL: FailedCall,
+}

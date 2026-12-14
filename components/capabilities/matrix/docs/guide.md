@@ -163,10 +163,10 @@ Install the package into the environment matrix runs in, then run it:
 ```bash
 uv pip install -e ./acme           # into the venv that has matrix
 # or, for the matrix command installed as a uv tool:
-uv tool install --with-editable ./acme "git+https://github.com/mox-labs/gnx@matrix-v0.10.0#subdirectory=components/capabilities/matrix"
-# or, from a clone of gnx (C=gnx/components/capabilities), with the bridge for model calls:
-uv pip install $C/matrix $C/hardline $C/matrix-hardline -e ./acme                    # a venv
-uv tool install $C/matrix --with $C/hardline --with $C/matrix-hardline --with-editable ./acme
+uv tool install --with-editable ./acme "git+https://github.com/mox-labs/gnx@matrix-v0.11.0#subdirectory=components/capabilities/matrix"
+# or, from a clone of gnx (C=gnx/components/capabilities):
+uv pip install $C/matrix $C/hardline -e ./acme                    # a venv
+uv tool install $C/matrix --with $C/hardline --with-editable ./acme
 
 matrix catalog --point component   # the extension loaded
 matrix plan
@@ -227,16 +227,15 @@ dependencies = [
 
 # matrix is on no package index: resolve it from its repository, at its release tag
 [tool.uv.sources]
-matrix = { git = "https://github.com/mox-labs/gnx", rev = "matrix-v0.10.0", subdirectory = "components/capabilities/matrix" }
+matrix = { git = "https://github.com/mox-labs/gnx", rev = "matrix-v0.11.0", subdirectory = "components/capabilities/matrix" }
 ```
 
 Give the tag as `rev =`, so it matches the `@tag` of the install line below: written another
 way (`branch =`, tried) uv reports "conflicting URLs for package `matrix`". A user then
-installs matrix with your extension beside it (add the bridge's `--with` line for model
-calls):
+installs matrix with your extension beside it:
 
 ```bash
-uv tool install "git+https://github.com/mox-labs/gnx@matrix-v0.10.0#subdirectory=components/capabilities/matrix" \
+uv tool install "git+https://github.com/mox-labs/gnx@matrix-v0.11.0#subdirectory=components/capabilities/matrix" \
   --with "acme @ git+https://github.com/you/acme@v0.1.0"
 # or into a project or venv: matrix resolves through acme's [tool.uv.sources]
 uv pip install "acme @ git+https://github.com/you/acme@v0.1.0"
@@ -519,14 +518,26 @@ and no loop. It runs on a **model runtime**, and `matrix.v1.model-step` makes on
 component. The step records the model that answered, its usage, its request id and the
 runtime's own record of the call.
 
-matrix ships one model runtime, the `mock`, and depends on no runtime that calls a model.
-One that does is an extension: [matrix-hardline](../../matrix-hardline/README.md) makes
-hardline one, so a step can call any model family hardline has a row for.
+matrix ships two model runtimes: the `mock`, and `hardline`, which makes each call through
+[hardline](../../hardline/README.md), in any model family hardline has a registry row for.
 
 | you have | `type` under `model_runtimes` |
 |---|---|
 | nothing running: try the wiring, the plan, the record | `mock` (the README's [first config](../README.md#a-first-config)) |
-| a local model server (ollama, mlx_lm.server, vLLM, llama.cpp) or a hosted key | `matrix-hardline.v1.model-runtime`, with `matrix-hardline` installed |
+| a local model server (ollama, mlx_lm.server, vLLM, llama.cpp) or a hosted key | `hardline` |
+
+The `hardline` runtime's options (`matrix describe matrix.v1.model-runtime.hardline`):
+
+| key | default | what |
+|---|---|---|
+| `models` | none: hardline's own config files, its tiers (`~/.hardline/config.yaml`, `./hardline.yaml`, `$HARDLINE_CONFIG`) | a hardline registry section, `{default?, models: {...}}` |
+| `default_model` | none: the registry's default | the row a request that names none is sent to |
+| `max_tokens` | none: the row's | used where a request gives none |
+| `temperature` | none: the row's, else the provider's | used where a request gives none |
+
+A row on hardline's `mock` backend replies from its options, so the whole path runs with
+nothing listening and nothing paid for:
+`offline: {backend: mock, model: echo, family: mock, options: {default: "no"}}`.
 
 A local model on ollama, serving `qwen3:8b` on its default port:
 
@@ -534,7 +545,7 @@ A local model on ollama, serving `qwen3:8b` on its default port:
 matrix:
   model_runtimes:
     local:
-      type: matrix-hardline.v1.model-runtime
+      type: hardline
       models:                            # a hardline registry; unset, hardline's own config files
         default: qwen
         models:
@@ -575,6 +586,13 @@ What to know about model steps:
   withheld or empty fails the step, naming its `finish_reason`.
 - The `mock` model runtime replies by the whole prompt (`responses`), then by model name
   (`by_model`), then `default`; with none, it echoes `mock:<model>:<prompt>`.
+- The `hardline` model runtime refuses, when the step or agent is built: a model its registry
+  does not resolve; tools on a row (or a fallback of it) whose backend cannot call them; tools
+  and an output structure in one call. What hardline finds in the registry that is legal but
+  likely unmeant (a fallback that shares its primary's fate) is a warning in `matrix plan`.
+- What only hardline knows of a call (its backend, attempts, retries, fallback, the registry
+  row and where each of its values came from) is its own record, whole, in the session row:
+  `jq '.provenance["hardline.v1.call"]' .matrix/runs/*/matrix.v1.session.jsonl`.
 - `matrix.pydantic_ai_model(runtime)` makes any model runtime a pydantic-ai `Model`, for a
   caller that runs pydantic-ai itself.
 

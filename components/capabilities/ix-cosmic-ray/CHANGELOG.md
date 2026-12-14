@@ -4,9 +4,10 @@
 
 ### Changed
 
-- Its entry point is named `ix_cosmic_ray.ix.mutant-source`, as matrix 0.10.1 requires.
+- Its entry point is named `ix_cosmic_ray.ix.mutant-source`, as matrix 0.11.0 requires.
 - `__version__` is the version of the distribution that installs it (`gnx-sdk`'s from its wheel).
 - `CONTRACT.md` names the cosmic-ray minor the package pins, 8.9, where it said 8.7.
+- Depends on `ix>=0.10,<0.11`.
 
 ## 0.1.0 — 2026-11-07
 

@@ -683,7 +683,7 @@ def test_the_installed_workspace_keeps_the_origins_it_had() -> None:
     }
     found = {extension.name: extension.origin for extension in installed_extensions()}
     assert found == declared
-    assert set(found.values()) >= {"matrix", "matrix-hardline", "ix", "ix-cosmic-ray", "recon"}
+    assert set(found.values()) >= {"matrix", "ix", "ix-cosmic-ray", "recon"}
     assert default_registry().failures == []
 
 

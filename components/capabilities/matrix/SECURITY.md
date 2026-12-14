@@ -28,9 +28,26 @@ on the model runtime its `model_runtime` names, so where the conversation goes, 
 included, is decided by that runtime's config, as for a model call.
 
 A model runtime makes one model call and carries no local authority: it runs no tools and no
-agent can be bound to it. matrix ships none that calls a model; where an installed one's data
-goes is decided by its config (for `matrix-hardline`, its hardline registry; hardline's own
-security notes cover it).
+agent can be bound to it. Where its data goes is decided by its config. For `hardline`:
+
+- **`models` decides where prompts go.** It is a hardline registry: each row's `base_url`
+  receives every prompt a model step, a `pydantic-ai` session or a judge sends on it, tool
+  results included. A config that reaches matrix from a directory you did not write (the
+  config tiers, below) can name one. Review it like one.
+- **Unset, hardline reads its own tiers** (`~/.hardline/config.yaml`, `./hardline.yaml`,
+  `$HARDLINE_CONFIG`): the working directory's `hardline.yaml` is read unasked, as
+  `./matrix.yaml` is.
+- **Keys are references, never values.** A row's `api_key` is `env:` or `file:`, resolved by
+  hardline at the call. The runtime's `resolved` (in the reuse fingerprint) leaves it out; the
+  plan shows the reference as the config wrote it, never what it resolves to.
+- **What is recorded.** hardline's record of a call (`hardline.v1.call`) and what a failed call
+  carried (`matrix.v1.model-runtime.hardline.failed-call`) go into the session table:
+  attempts, the row's digest and where each of its values came from, the turns' digest. No
+  prompt or reply text is in either document.
+
+The adapter adds no network client and reads no credential: every call is a hardline call, and
+[hardline's security notes](../hardline/SECURITY.md) cover where a prompt goes and how a key
+is read.
 
 ## Trust boundaries
 

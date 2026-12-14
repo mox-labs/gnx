@@ -86,9 +86,9 @@ uv add gnx-sdk              # the libraries, in a project
 Releases before `gnx-sdk` install from this repository at each package's tag:
 
 ```
-uv tool install "git+https://github.com/mox-labs/gnx@ix-v0.9.0#subdirectory=components/capabilities/ix"
+uv tool install "git+https://github.com/mox-labs/gnx@ix-v0.10.0#subdirectory=components/capabilities/ix"
 uv tool install "git+https://github.com/mox-labs/gnx@recon-v0.19.1#subdirectory=components/capabilities/recon"
-uv tool install "git+https://github.com/mox-labs/gnx@matrix-v0.10.0#subdirectory=components/capabilities/matrix"
+uv tool install "git+https://github.com/mox-labs/gnx@matrix-v0.11.0#subdirectory=components/capabilities/matrix"
 uv tool install "git+https://github.com/mox-labs/gnx@hardline-v0.3.1#subdirectory=components/capabilities/hardline"
 uv tool install "git+https://github.com/mox-labs/gnx@dao-v0.1.0#subdirectory=components/capabilities/dao"
 ```
@@ -97,7 +97,7 @@ uv takes each package's dependencies from this repository too. Mutation testing 
 `ix-cosmic-ray` beside ix:
 
 ```
-uv tool install "git+https://github.com/mox-labs/gnx@ix-v0.9.0#subdirectory=components/capabilities/ix" --with "git+https://github.com/mox-labs/gnx@ix-cosmic-ray-v0.1.0#subdirectory=components/capabilities/ix-cosmic-ray"
+uv tool install "git+https://github.com/mox-labs/gnx@ix-v0.10.0#subdirectory=components/capabilities/ix" --with "git+https://github.com/mox-labs/gnx@ix-cosmic-ray-v0.1.0#subdirectory=components/capabilities/ix-cosmic-ray"
 ```
 
 Each README has the line for using the package as a library (`uv add`). Every version is
@@ -113,12 +113,11 @@ before you move.
 | `recon` | Collects from APIs, CLIs, web pages, documents and MCP servers into JSONL, queried with SQL. CLI, library, and a Claude Code skill. | [README](components/capabilities/recon/README.md) · [SECURITY](components/capabilities/recon/SECURITY.md) |
 | `matrix` | Runs components wired by the kinds of data they exchange, composes agents from a definition plus a runtime, and records every row as a run goes. CLI and library. | [README](components/capabilities/matrix/README.md) · [SECURITY](components/capabilities/matrix/SECURITY.md) |
 | `hardline` | One interface to every model family (local MLX or ollama, Gemini, Claude), each answer tagged with the family that gave it. CLI and library. | [README](components/capabilities/hardline/README.md) · [SECURITY](components/capabilities/hardline/SECURITY.md) |
-| `matrix-hardline` | The bridge that makes hardline a matrix model runtime. Library; ix depends on it. | [README](components/capabilities/matrix-hardline/README.md) · [SECURITY](components/capabilities/matrix-hardline/SECURITY.md) |
 | `dao` | Audits a project's agent organization: each of eleven parts present, partial or absent, never a score. CLI. | [README](components/capabilities/dao/README.md) · [SECURITY](components/capabilities/dao/SECURITY.md) |
 | `gnx` | Projects this repository's components into Claude Code plugins, and checks the committed projection. CLI, for contributors. | [README](components/capabilities/gnx/README.md) · [SECURITY](components/capabilities/gnx/SECURITY.md) |
 
-Dependencies: `ix` needs `matrix` and `matrix-hardline`; `matrix-hardline` needs `matrix` and
-`hardline`; `recon` needs `matrix`. `matrix` calls no model on its own.
+Dependencies: `ix` and `recon` need `matrix`; `matrix` needs `hardline`, which makes its model
+calls.
 
 ## Skills for Claude Code
 

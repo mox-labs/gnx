@@ -2,17 +2,44 @@
 
 All notable changes to matrix. Versions follow semver; before 1.0 a minor may break.
 
-## 0.10.1 — unreleased
+## 0.11.0 — unreleased
 
 ### Changed (breaking)
 
+- **The hardline model runtime is matrix's own, and `matrix-hardline` is gone.** matrix depends
+  on `hardline>=0.3.1,<0.4` and registers the runtime with its other built-ins; the separate
+  distribution `matrix-hardline` 0.1.0 and its import package `matrix_hardline` no longer exist.
+  This reverses the separate distribution of ruling HO1 (2026-11-06); the seam that ruling set
+  stays (the neutral `ModelCall`, `provenance` documents keyed by type URL, the widened port,
+  the conformance suite). Design record `2026-12-14-record.md`. To migrate:
+  - **`type: matrix-hardline.v1.model-runtime` becomes `type: hardline`**, the short name of
+    `matrix.v1.model-runtime.hardline`. There is no alias: a config naming the old id is refused
+    when it is composed (`name_unknown`, its `allowed` listing `hardline` and `mock`). The
+    runtime's options are unchanged.
+  - **A failed call's document is `provenance["matrix.v1.model-runtime.hardline.failed-call"]`**,
+    where it was `matrix-hardline.v1.failed-call`; its fields are unchanged.
+    `provenance["hardline.v1.call"]`, hardline's own record, keeps its name.
+  - **Session rows written by 0.10 keep the old ids** (`runtime`, and the failed-call key):
+    nothing reads one as the other, so a query over old and new rows names both.
+  - **A hardline registry given in the runtime's `models` is labelled `matrix models`** in a
+    row's `rungs`, where it was `matrix-hardline models`.
+  - **Code that imported `matrix_hardline`** imports nothing in its place: the runtime is built
+    by the registry from config, and `matrix.adapters._out.runtime.hardline` is not a published
+    surface.
+  - **The refusal of an unregistered model runtime no longer says what to install**: its fix
+    is the one an agent runtime's has.
+- **`import matrix` imports no hardline**, and registering the runtime imports none. hardline's
+  types (no HTTP client) are imported where the schemas of the two documents above are
+  registered: when matrix's built-ins load into a registry that reads the `payload-type` point.
+  With hardline not importable, matrix still composes, the two schemas are left out, and
+  building the runtime is a `dependency_missing` problem.
 - **An extension's entry-point name is `<its top-level package>.<point>`** (`"acme.component" =
   "acme.matrix_ext:register"`, `"acme.ix.sensor"` for ix's point), where it was the point alone.
   One wheel cannot hold two entry points of one name, and four points were declared by several
   members. An entry point named otherwise, or after another package than its value's, is refused
   without being imported and listed among the failures. There is no shim for the old names.
 - **An extension's origin is its top-level package**, by its normalized name
-  (`matrix_hardline.runtime:register`: `matrix-hardline`), where it was its distribution. It is
+  (`ix_cosmic_ray.source:register`: `ix-cosmic-ray`), where it was its distribution. It is
   accepted only when the installed metadata shows the distribution declaring the entry point alone
   installs that package: the file Python would import as the package sits directly where the
   distribution is installed and its installed record lists that file, or, installed editable,

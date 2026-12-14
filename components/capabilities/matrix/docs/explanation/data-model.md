@@ -105,7 +105,7 @@ a session.
 | `duration_ms`, `turns` | how long it took; an agent session's turns (a model call has none) |
 | `session_id`, `request_id` | the runtime's id for a session, the provider's for a call |
 | `trace_id`, `span_id` | the OpenTelemetry trace and span the session ended in, as hex, when one was current; matrix mints no id |
-| `provenance` | for a model call, what only the model runtime that made it knows, as documents keyed by type URL, each valid against the schema its package registered (`matrix describe <type URL>`): the `matrix-hardline` runtime's is `hardline.v1.call`, hardline's own record of its attempts, fallback, what it sent and the registry row that answered (`.provenance["hardline.v1.call"].fallback_from` in `jq`). Empty when the runtime knows nothing more |
+| `provenance` | for a model call, what only the model runtime that made it knows, as documents keyed by type URL, each valid against the schema its package registered (`matrix describe <type URL>`): the `hardline` runtime's is `hardline.v1.call`, hardline's own record of its attempts, fallback, what it sent and the registry row that answered (`.provenance["hardline.v1.call"].fallback_from` in `jq`). Empty when the runtime knows nothing more |
 | `sent` | `sha256:<hex>` over canonical JSON (keys sorted, no whitespace, UTF-8) of what matrix sent the runtime: for a session `{"definition": ..., "task": ...}`, for a call `{"turns", "tools", "model", "output", "max_tokens", "temperature"}`, each turn and tool as its JSON and the output as its JSON schema. Equal digests, equal requests |
 | `task`, `prompt` | for a session or a call that failed or was cancelled, the task (a session) or the prompt (a call) as sent; null for a completed one, whose reply row keeps it. Content: in the local record only, never on an event, span or metric |
 
@@ -114,8 +114,8 @@ A fact the runtime did not report is null, never a constant.
 **A session that failed is a row too.** It was asked for, and it may have spent tokens and
 made attempts: a model call that exhausted its retries, an agent session whose result says it
 failed. Its row says `failed` and why, and holds what the runtime's error carried of it: the
-usage it reported and the runtime's own record (`provenance`; the `matrix-hardline` runtime's
-is every attempt made, `matrix-hardline.v1.failed-call`), for `claude-sdk` the session's id,
+usage it reported and the runtime's own record (`provenance`; the `hardline` runtime's
+is every attempt made, `matrix.v1.model-runtime.hardline.failed-call`), for `claude-sdk` the session's id,
 usage, cost and turns when its result arrived.
 **So is a session that was cancelled** mid-flight (its component overran its deadline, or the
 run was cancelled): `status: cancelled`, with what matrix knew of it, since its runtime
@@ -203,7 +203,7 @@ runtime, for another component that needs `agents` or `model_runtimes` every one
 `cwd` (the process's working directory when none was given). An agent counts by its
 definition, its runtime's config and needs (the model runtimes, for one whose calls are made
 on them), and what the runtime resolved when it was built; a model runtime by its config and
-needs and what it resolved (the `matrix-hardline` runtime's registry, whether from its own
+needs and what it resolved (the `hardline` runtime's registry, whether from its own
 `models` or the tiers hardline discovered). Not in it: the code
 that runs, the payload `schemas`, and a need a host adds through `compose(context=)`. A reused component whose
 rows its kind's schema now refuses ends `failed` and is not run again; what depends on it is

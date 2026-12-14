@@ -8,7 +8,7 @@ its prompt, and the call makes one request through :meth:`matrix.ModelRuntime.ca
 Leaving the subject closes the handle.
 
 **What makes the call is matrix's.** The call builds its runtime from the registry's
-``model-runtime`` point by name (``matrix-hardline.v1.model-runtime``, ``mock``, or any model
+``model-runtime`` point by name (``hardline``, ``mock``, or any model
 runtime installed). The subject must name it: there is no default, because a runtime may call a
 model provider, which is never implicit. The runtime takes the subject's ``runtime_options`` as its
 config, as written, and its ``check`` resolves the subject's ``model`` before anything starts. A

@@ -31,8 +31,7 @@ A **model runtime**: one call to one model, with a registry that makes a model a
 configuration rather than a class. It is not an **agent runtime**: no tool loop, no
 permissions, no trajectory. A call may offer the model tools and return the calls it asks
 for, but hardline runs none of them. Agents run one layer up, in
-[matrix](../matrix/README.md), which reaches hardline through
-[matrix-hardline](../matrix-hardline/README.md).
+[matrix](../matrix/README.md), whose `hardline` model runtime reaches it.
 
 ## A first call, offline
 

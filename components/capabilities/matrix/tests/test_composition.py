@@ -112,27 +112,24 @@ def test_unknown_runtime_type_lists_registered() -> None:
     assert set(found.allowed) == {"claude-sdk", "mock", "pydantic-ai"}  # agent runtimes only
 
 
-def test_unknown_model_runtime_type_lists_the_registered_model_runtimes() -> None:
-    """matrix ships no model runtime that calls a model (owner ruling HO1): with only its
-    stand-in installed, a model runtime's type nothing registered is refused when composed,
-    and the fix names what to install."""
+@pytest.mark.parametrize("named", ["claude-sdk", "matrix-hardline.v1.model-runtime"])
+def test_unknown_model_runtime_type_lists_the_registered_model_runtimes(named: str) -> None:
+    """A model runtime's type nothing registered is refused when composed, with the ones that
+    are: an agent runtime's name, and the id the hardline runtime had as a distribution of its
+    own (matrix 0.10), which is no alias of ``hardline``."""
     with pytest.raises(ConfigError) as e:
         compose(
-            _config(model_runtimes={"x": {"type": "claude-sdk"}}),
+            _config(model_runtimes={"x": {"type": named}}),
             registry=default_registry(discover=False),
         )
     (found,) = e.value.problems
     assert (found.path, found.kind, found.got) == (
         "matrix.model_runtimes.x.type",
         "name_unknown",
-        "claude-sdk",
+        named,
     )
-    assert set(found.allowed) == {"mock"}
-    fix = found.fix or ""
-    assert "matrix-hardline.v1.model-runtime" in fix
-    # Regression: the fix said `pip install matrix-hardline`, a name on no index this project
-    # publishes to. It names the repository instead.
-    assert "github.com/mox-labs/gnx" in fix and "pip install" not in fix
+    assert set(found.allowed) == {"hardline", "mock"}
+    assert "pip install" not in (found.fix or "")
 
 
 def test_runtime_option_typo_names_runtime_and_key() -> None:
@@ -451,7 +448,10 @@ def test_bound_agent_keeps_definition_immutable() -> None:
 
 @pytest.mark.parametrize(
     ("module", "config"),
-    [("claude_agent_sdk", {"agent_runtimes": {"r": {"type": "claude-sdk"}}})],
+    [
+        ("claude_agent_sdk", {"agent_runtimes": {"r": {"type": "claude-sdk"}}}),
+        ("hardline", {"model_runtimes": {"m": {"type": "hardline"}}}),
+    ],
 )
 def test_selecting_what_an_incomplete_install_lacks_is_a_config_error_saying_how_to_repair(
     monkeypatch: pytest.MonkeyPatch, module: str, config: dict[str, object]
@@ -460,6 +460,8 @@ def test_selecting_what_an_incomplete_install_lacks_is_a_config_error_saying_how
     matrix depends on each one (no extras: owner ruling 2026-10-22), so the fix reinstalls
     matrix."""
     monkeypatch.setitem(sys.modules, module, None)
+    # The hardline adapter imports hardline when it is itself imported, which another test did.
+    monkeypatch.delitem(sys.modules, "matrix.adapters._out.runtime.hardline", raising=False)
     with pytest.raises(ConfigError) as raised:
         compose(_config(**config))
     error = raised.value.payload()["error"]

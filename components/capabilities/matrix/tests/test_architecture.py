@@ -26,6 +26,8 @@ from __future__ import annotations
 
 import ast
 import re
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -67,30 +69,37 @@ def test_every_file_is_in_a_layer_and_every_dependency_points_inward() -> None:
     assert all(count > 0 for count in report.layers.values()), report.layers
 
 
-def test_matrix_depends_on_no_model_runtime() -> None:
-    """Owner ruling HO1 (2026-11-06): matrix privileges no model runtime. hardline is in none
-    of its dependencies, no module of it imports hardline, and the map forbids it in every
-    layer, so a model runtime reaches matrix only as an extension (matrix-hardline's)."""
-    import tomllib
+def test_one_file_imports_hardline_and_only_what_hardline_publishes() -> None:
+    """The hardline model runtime's adapter is the one file that imports hardline (the map's
+    ``single_importer``, planted below), and it reaches hardline through ``hardline.__all__``
+    alone, so a change inside hardline reaches matrix only through what hardline publishes."""
+    import hardline
 
-    declared = tomllib.loads((PACKAGE / "pyproject.toml").read_text())["project"]["dependencies"]
-    assert not [d for d in declared if re.match(r"hardline\b", d)]
-    importing = [
-        str(file.relative_to(SRC))
-        for file in SRC.rglob("*.py")
-        for node in ast.walk(ast.parse(file.read_text(encoding="utf-8")))
-        if isinstance(node, ast.Import | ast.ImportFrom)
-        and any(
-            name.split(".")[0] == "hardline"
-            for name in (
-                [a.name for a in node.names]
-                if isinstance(node, ast.Import)
-                else [node.module or ""]
-            )
-        )
-    ]
-    assert importing == []
-    assert all("hardline" in layer["forbid"] for layer in MAP["layers"])
+    adapter = "src/matrix/adapters/_out/runtime/hardline.py"
+    assert {"name": "hardline", "only": adapter} in MAP["single_importer"]
+    assert reaches_outside([PACKAGE / adapter], "hardline", hardline.__all__) == []
+
+
+def test_importing_matrix_and_registering_the_hardline_runtime_import_no_hardline() -> None:
+    """``import matrix`` imports no hardline, and the runtime is registered by its config
+    alone: a registry that reads no payload type imports none either. hardline is imported
+    where the schemas of its documents are registered, and its HTTP client not even there."""
+    script = (
+        "import sys\n"
+        "import matrix\n"
+        "def loaded():\n"
+        "    return sorted({m.split('.')[0] for m in sys.modules} & {'hardline', 'httpx2'})\n"
+        "print(loaded())\n"
+        "scoped = matrix.default_registry(discover=False, points=('model-runtime', 'store'))\n"
+        "print(loaded(), ('model-runtime', 'matrix.v1.model-runtime.hardline') in scoped)\n"
+        "whole = matrix.default_registry(discover=False)\n"
+        "print(loaded(), ('payload-type', 'hardline.v1.call') in whole)\n"
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", script], capture_output=True, text=True, check=False
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.splitlines() == ["[]", "[] True", "['hardline'] True"]
 
 
 @pytest.mark.parametrize("violation", [pytest.param(p, id=p.rule) for p in plants(MAP, PACKAGE)])

@@ -1,7 +1,7 @@
 # Contributing to gnx
 
 gnx is a set of Python tools and libraries for working with agents (ix, recon, matrix,
-hardline, matrix-hardline, ix-cosmic-ray, dao), the `gnx` CLI that builds its Claude Code
+hardline, ix-cosmic-ray, dao), the `gnx` CLI that builds its Claude Code
 plugins, and the skills those plugins ship. [README.md](README.md) says what each is. This file
 is the contract for working in the repository; [AGENTS.md](AGENTS.md) is its short form for an
 agent.

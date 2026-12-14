@@ -9,7 +9,7 @@ options:
     type: string
     description: "the matrix model runtime the judge calls, once per reading: one of the choices, or any model runtime installed. Give this or agent_runtime, not both; there is no default, so a model provider is never called implicitly"
     choices:
-      matrix-hardline.v1.model-runtime: one call through hardline's model registry; calls a model provider
+      hardline: one call through hardline's model registry; calls a model provider
       mock: a canned reply; calls no model
   agent_runtime:
     type: string

@@ -105,15 +105,15 @@ as sent, the reply, and which runtime and family answered.
 | check a pipeline before spending anything | the wiring is checked by the kinds of data, every problem reported at once with its key path, its file and a fix; nothing is called | `matrix check`, `wire(...)` |
 | see every setting a run will use | `plan` lists each effective value with who set it (a named config file, an agent definition, an extension's default, matrix's), marks stand-in runtimes, and bounds the agent sessions and model calls | `matrix plan --json` |
 | read results while a run goes, or after it dies | every row is on disk when it is handed over; a killed run keeps its rows and a status; the ledger names the component behind each row | `matrix runs`, `.matrix/runs/<id>/<kind>.jsonl` |
-| call any model family through one port | a model step calls whatever model runtime config names; each call's session row records the runtime, the model and family that answered, why it stopped, and its usage | `matrix.v1.model-step`, with [matrix-hardline](../../../matrix-hardline/docs/explanation/overview.md) for real models |
+| call any model family through one port | a model step calls whatever model runtime config names; each call's session row records the runtime, the model and family that answered, why it stopped, and its usage | `matrix.v1.model-step` on a `hardline` model runtime, which calls any family [hardline](../../../hardline/docs/explanation/overview.md) has a registry row for |
 | add its own component to a config | a component is registered by an installed package and listed by the catalog, its config schema shown | `matrix catalog`, `matrix describe TYPE_URL` |
 | act on a refusal | each error has a kind, an exit code and a fix; under `--json` it is one structured envelope | `matrix check --json` |
 | learn matrix for the version installed | the guide is printed by the installed package, so it matches it | `matrix --skill [-r NAME]` |
 
 ## What it does not do
 
-- **It calls no model by itself.** Its only model runtime is the `mock`; a real one is an
-  extension ([matrix-hardline](../../../matrix-hardline/README.md)).
+- **It adds no model client.** Every model call is a hardline call: what hardline cannot do
+  (stream a reply, send anything but text), a model step cannot either.
 - **No scheduler, no service.** It is a library and a command that runs one config at a time;
   there is no daemon. Nothing repeats a run: `matrix run --from` reuses what completed.
 - **Not a sandbox.** Components are in-process Python. Holding a component to its kinds is a

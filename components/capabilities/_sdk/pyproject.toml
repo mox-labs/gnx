@@ -98,8 +98,6 @@ ix = "ix.builtin.kinds"
 "matrix.observer" = "matrix.composition.builtins:register"
 "matrix.payload-type" = "matrix.composition.builtins:register"
 "matrix.store" = "matrix.composition.builtins:register"
-"matrix_hardline.model-runtime" = "matrix_hardline.runtime:register"
-"matrix_hardline.payload-type" = "matrix_hardline.runtime:register"
 "recon.component" = "recon._matrix:register"
 "recon.payload-type" = "recon._matrix:register"
 "recon.recon.collector" = "recon._matrix:register"
@@ -132,8 +130,6 @@ include = [
     "src/ix_cosmic_ray/py.typed",
     "src/matrix/**/*.py",
     "src/matrix/py.typed",
-    "src/matrix_hardline/**/*.py",
-    "src/matrix_hardline/py.typed",
     "src/recon/**/*.py",
     "src/recon/configs/*.yaml",
     "src/recon/**/*.md",
@@ -148,7 +144,6 @@ packages = [
     "src/ix",
     "src/ix_cosmic_ray",
     "src/matrix",
-    "src/matrix_hardline",
     "src/recon",
 ]
 

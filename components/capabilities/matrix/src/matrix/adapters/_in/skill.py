@@ -75,9 +75,8 @@ CONFIG_KEYS: dict[str, str] = {
     "definitions": "directories of agent definitions (`*.md`, Claude Code format)",
     "agent_runtimes": "name: `{type, ...options}`: agent sessions, with a loop and tools; "
     "`type` is `claude-sdk`, `pydantic-ai`, `mock`, or a registered agent runtime's type URL",
-    "model_runtimes": "name: `{type, ...options}`: one model call each; `type` is `mock`, or a "
-    "registered model runtime's type URL (`matrix-hardline.v1.model-runtime`, installed with "
-    "`matrix-hardline`); each declares its own models",
+    "model_runtimes": "name: `{type, ...options}`: one model call each; `type` is `hardline`, "
+    "`mock`, or a registered model runtime's type URL; each declares its own models",
     "observers": "a short name or type URL, or `{type, ...options}`",
     "agents": "name: `{runtime, definition?, description?, system_prompt?, model?, tools?, "
     "max_turns?}`; `runtime` names an agent runtime",
@@ -236,10 +235,9 @@ def _install(version: str) -> str:
 {_fence("bash", commands)}
 
 Every runtime it ships and its telemetry come with it: the Claude Agent SDK (`claude-sdk`),
-pydantic-ai (`pydantic-ai`), and the OpenTelemetry SDK with its OTLP/HTTP exporter, each
-imported only when what uses it is built. There are no extras. matrix ships no model runtime
-that calls a model: install one with the package that registers it, as `matrix-hardline`
-(`matrix-hardline.v1.model-runtime`: hardline, any model family it has a row for).
+pydantic-ai (`pydantic-ai`), hardline (`hardline`: any model family it has a row for), and the
+OpenTelemetry SDK with its OTLP/HTTP exporter, each imported only when what uses it is built.
+There are no extras.
 
 A script that imports matrix runs where matrix is installed: inside the project you added it
 to, `uv run python script.py`; outside any project, name it for that one run:
@@ -378,7 +376,7 @@ build as written:
   `mock:<model>:<prompt>`.
 - **`model`** is the runtime's to read: on `claude-sdk` an alias (`haiku`, `sonnet`, `opus`)
   or a full model id; on `pydantic-ai`, and on a model step, a name its model runtime resolves
-  (on `matrix-hardline.v1.model-runtime`, a hardline registry name), checked when the agent is
+  (on `hardline`, a hardline registry name), checked when the agent is
   bound or the step is built.
 
 The order of `components` means nothing: the work is ordered by the kinds. Steps and runtimes
@@ -743,12 +741,11 @@ Model runtimes (`matrix.model_runtimes`):
 - `mock`: offline. A reply is the first of `responses` (keyed by the whole prompt as sent),
   `by_model` (keyed by model name), `default`; else the echo `mock:<model>:<prompt>`. Any
   model name is accepted.
-- `matrix-hardline.v1.model-runtime`, installed with `matrix-hardline`: one call through
-  hardline, in any family it has a row for. Options: `models` (a hardline registry; unset,
-  hardline's own tiers), `default_model`, `max_tokens`, `temperature`. `model`: a hardline
-  registry name; unset, `default_model`, then the registry's default. Tools and an `output`
-  structure in one call are refused at binding. `max_tokens` bounds a reply; it reports no
-  cost.
+- `hardline`: one call through hardline, in any family it has a row for. Options: `models`
+  (a hardline registry; unset, hardline's own tiers), `default_model`, `max_tokens`,
+  `temperature`. `model`: a hardline registry name; unset, `default_model`, then the
+  registry's default. Tools and an `output` structure in one call are refused at binding.
+  `max_tokens` bounds a reply; it reports no cost.
 - `matrix.pydantic_ai_model(runtime, model)` is pydantic-ai's `Model` over any of them, for
   a caller that runs pydantic-ai itself.
 """

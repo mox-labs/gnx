@@ -10,6 +10,9 @@
   `hardline --version` reads it only when asked. Design record `2026-10-22-record.md`, §15.
 - **`gnx hardline` runs this command line** (2026-12-11): hardline declares it in the
   `gnx.commands` entry-point group, with the `hardline` script's value; `hardline` is unchanged.
+- The docs name matrix's `hardline` model runtime as the host that reaches hardline from matrix,
+  and its registry label `matrix models`, where they named the `matrix-hardline` distribution
+  (matrix 0.11.0 folds it in). Nothing in hardline's code changed.
 
 ## 0.3.1 — 2026-11-07
 

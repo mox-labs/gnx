@@ -36,9 +36,9 @@ from ix.domain.experiment import ProbeConfig, SubjectConfig
 from ix.domain.ports import Requirement, Sensed, Surroundings
 from ix.domain.run import HarnessError, Interaction, SubjectError
 
-#: A model runtime's name as an experiment gives it: the bridge's type URL. The doubles here
-#: stand in for it.
-HARDLINE = "matrix-hardline.v1.model-runtime"
+#: A model runtime's name as an experiment gives it: the type URL of matrix's hardline
+#: runtime, which a row records whichever way it was named. The doubles here stand in for it.
+HARDLINE = "matrix.v1.model-runtime.hardline"
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping, Sequence

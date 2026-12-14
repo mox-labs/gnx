@@ -16,7 +16,6 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import matrix
-import matrix_hardline
 import pytest
 import yaml
 from matrix.adapters._out.observers.otel import OtelObserver
@@ -45,8 +44,9 @@ if TYPE_CHECKING:
 
 SCRIPTED = "acme.v1.agent-runtime.scripted"
 ONESHOT = "acme.v1.model-runtime.oneshot"
-#: The model runtime that calls a model, as an experiment names it: the bridge's.
-HARDLINE = matrix_hardline.TYPE_URL
+#: The model runtime that calls a model, by its type URL, which a row records whichever way
+#: an experiment named it.
+HARDLINE = "matrix.v1.model-runtime.hardline"
 SPANS = "acme.v1.observer.spans"
 
 
@@ -431,7 +431,6 @@ def _registry(provider: TracerProvider | None = None) -> matrix.Registry:
     is no stand-in, and an ``otel`` observer on the test's provider, with content."""
     registry = matrix.default_registry(discover=False)
     register(registry)
-    matrix_hardline.register(registry)
     registry.register("agent-runtime", SCRIPTED, Scripted)
     registry.register("model-runtime", ONESHOT, Oneshot)
     if provider is not None:

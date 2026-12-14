@@ -74,7 +74,7 @@ class TestTheCount:
             {
                 "kind": "judge",
                 "rubric": "Polite.",
-                "model_runtime": "matrix-hardline.v1.model-runtime",
+                "model_runtime": "hardline",
                 "repeats": 2,
             },
         ]

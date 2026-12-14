@@ -45,16 +45,15 @@ smoke_matrix() {
   expect 'd["status"] == "completed" and d["tables"]["matrix.v1.model-call"]["rows"] == 1' < run.json
   # The row the step recorded, read back from the run's store.
   expect '[json.loads(row)["text"] for row in open(d["location"] + "/matrix.v1.model-call.jsonl")] == ["hello"]' < run.json
-}
-smoke_matrix-hardline() {
+  # The hardline model runtime: checked with a row that names a server, run on a mock row.
   printf '%s\n' 'matrix:' '  model_runtimes:' '    calls:' \
-    '      type: matrix-hardline.v1.model-runtime' \
+    '      type: hardline' \
     '      models: {models: {local: {backend: openai-compat, base_url: "http://127.0.0.1:9/v1", model: m, family: qwen}}}' \
     > runtimes.yaml
   OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:9 matrix check --only runtimes.yaml --json \
     | expect 'd["ok"] and d["warnings"] == [] and d["model_runtimes"] == ["calls"]'
   printf '%s\n' 'matrix:' '  model_runtimes:' '    calls:' \
-    '      type: matrix-hardline.v1.model-runtime' \
+    '      type: hardline' \
     '      models: {models: {echo: {backend: mock, model: m, family: mock, options: {default: hello}}}}' \
     '  inputs: [smoke.v1.name]' '  components:' \
     '    - {name: greet, type: matrix.v1.model-step,' \
@@ -83,7 +82,7 @@ smoke_ix() {
     > hardline.yaml
   mkdir on-model
   printf '%s\n' 'name: on-model' 'question: Does the model say hello?' 'genre: evaluate' \
-    'subjects:' '  it: {kind: model-call, runtime: matrix-hardline.v1.model-runtime, model: echo}' \
+    'subjects:' '  it: {kind: model-call, runtime: hardline, model: echo}' \
     'probes:' '  - {id: ask, kind: prompt, prompt: "Say hello."}' \
     'sensors:' '  - {kind: text-match, contains: hello}' \
     'primary: {metric: text_matched}' 'threshold: {op: ">=", value: 0.5}' > on-model/experiment.yaml

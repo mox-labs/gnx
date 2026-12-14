@@ -47,8 +47,8 @@ class Dist(Distribution):
 
 
 def separate(*packages: str) -> list[Dist]:
-    """Each top-level package installed by a distribution of its own name (``matrix_hardline``
-    by ``matrix-hardline``)."""
+    """Each top-level package installed by a distribution of its own name (``ix_cosmic_ray``
+    by ``ix-cosmic-ray``)."""
     return [Dist(package.replace("_", "-"), [f"{package}/__init__.py"]) for package in packages]
 
 

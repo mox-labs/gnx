@@ -5,12 +5,14 @@ it registers at, named ``matrix.<point>``, each naming :func:`register`, so
 :func:`~matrix.composition.container.load_extensions` finds the built-ins exactly as it finds a
 third party's: one discovery path, no special case. A runtime's or an observer's
 dependencies are imported only when an entry is built, so registering costs nothing, and an
-install that lacks one fails when it is used, saying how to repair it.
+install that lacks one fails when it is used, saying how to repair it. The one exception is
+hardline's types, imported to register the schemas of the documents its runtime records
+(:func:`_hardline_provenance`).
 """
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -46,6 +48,7 @@ if TYPE_CHECKING:
     from matrix.adapters._out.observers.console import ConsoleObserver
     from matrix.adapters._out.observers.otel import OtelObserver
     from matrix.adapters._out.runtime.claude_sdk import ClaudeSdkRuntime
+    from matrix.adapters._out.runtime.hardline import HardlineModelRuntime
     from matrix.adapters._out.runtime.pydantic_ai import PydanticAiRuntime
     from matrix.domain.needs import ModelRuntimes
     from matrix.domain.ports._out.agent_runtime import Agent
@@ -91,6 +94,49 @@ def _pydantic_ai(
     from matrix.adapters._out.runtime.pydantic_ai import PydanticAiRuntime
 
     return PydanticAiRuntime.from_config(config, model_runtimes=model_runtimes)
+
+
+# Here, not beside the runtime, so that registering imports no hardline.
+class HardlineModelRuntimeConfig(BaseModel):
+    """One model call through hardline. A request's `model` on this runtime is a model name
+    in the hardline registry (`models`, else hardline's own tiers: `~/.hardline/config.yaml`,
+    `./hardline.yaml`, `$HARDLINE_CONFIG`); unset, `default_model`, then the registry's
+    default. `max_tokens` and `temperature` are used where a request gives none, and the row's
+    where neither does. Calls report tokens, not cost: bound a reply with `max_tokens`."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    #: A hardline registry section (``{default?, models: {...}}``). ``None``: hardline
+    #: discovers its own tiers.
+    models: dict[str, Any] | None = None
+    #: Used when a request names no model. ``None`` = the registry's own default.
+    default_model: str | None = None
+    temperature: float | None = Field(default=None, ge=0)
+    max_tokens: int | None = Field(default=None, gt=0)
+
+
+def _hardline(config: HardlineModelRuntimeConfig) -> HardlineModelRuntime:
+    try:
+        from matrix.adapters._out.runtime.hardline import HardlineModelRuntime
+    except ImportError as e:
+        raise missing_dependency(needed_by="the hardline model runtime", module="hardline") from e
+    return HardlineModelRuntime.from_config(**config.model_dump())
+
+
+def _hardline_provenance(registry: Registry) -> None:
+    """Register the schemas of what the hardline runtime puts in a call's ``provenance``:
+    hardline's record of a call and what a failed call carries. They are hardline's types, so
+    this is where hardline is imported before a runtime is built: only for a registry that
+    reads payload types, and not at all where it cannot be imported, which building the
+    runtime then reports."""
+    if registry.scope is not None and "payload-type" not in registry.scope:
+        return
+    try:
+        from matrix.adapters._out.runtime.hardline import PROVENANCE
+    except ImportError:
+        return
+    for url, schema in PROVENANCE.items():
+        registry.register_payload(url, schema)
 
 
 def store_type_url(name: str) -> str:
@@ -194,6 +240,15 @@ def register(registry: Registry) -> None:
         summary="A stand-in for any model: deterministic replies from config; offline",
         stand_in=True,
     )
+    registry.register(
+        MODEL_RUNTIME,
+        model_runtime_type_url("hardline"),
+        _hardline,
+        config=HardlineModelRuntimeConfig,
+        summary="One model call through hardline, in any model family it has a registry row for",
+        drives=("hardline",),
+    )
+    _hardline_provenance(registry)
     registry.register(
         "component",
         AGENT_STEP,

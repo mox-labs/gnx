@@ -49,8 +49,7 @@
         "matrix",
         "opentelemetry",
         "open",
-        "hardline",
-        "matrix_hardline"
+        "hardline"
       ],
       "why": {
         "stdlib": "pure computation only (test_layering's PURE_STDLIB): no clock, random source, filesystem or network",
@@ -77,8 +76,7 @@
         "matrix",
         "opentelemetry",
         "open",
-        "hardline",
-        "matrix_hardline"
+        "hardline"
       ],
       "why": {
         "ix.domain": "a port is stated in the domain's types: Subject, Probe, Sensor, Environment, Scope and the optional Traced, Review, StandIn, Preflight and Liveness speak in experiments, runs and problems",
@@ -114,8 +112,7 @@
         "matrix",
         "opentelemetry",
         "open",
-        "hardline",
-        "matrix_hardline"
+        "hardline"
       ],
       "why": {
         "asyncio": "carrying a trial out waits, times out and races a stop flag (test_layering's LAYER_STDLIB); the domain has none",
@@ -139,8 +136,7 @@
       "forbid": [
         "opentelemetry",
         "open",
-        "hardline",
-        "matrix_hardline"
+        "hardline"
       ],
       "why": {
         "ix.domain": "the ports, records and errors an adapter speaks in are the domain's, published here under the one name an extension author imports",
@@ -187,8 +183,7 @@
       "forbid": [
         "matrix",
         "opentelemetry",
-        "hardline",
-        "matrix_hardline"
+        "hardline"
       ],
       "why": {
         "*": "one technology each: k6, ps, httpx2, child Python, docker compose, git and file digests, the registration file, pydantic-evals, a detached ix run",
@@ -229,7 +224,6 @@
         "matrix",
         "opentelemetry",
         "hardline",
-        "matrix_hardline",
         "coverage",
         "cosmic_ray"
       ],
@@ -286,8 +280,7 @@
       ],
       "forbid": [
         "opentelemetry",
-        "hardline",
-        "matrix_hardline"
+        "hardline"
       ],
       "why": {
         "*": "matrix is their technology: agent runtimes and sessions (matrix_agents, matrix_calls, matrix_judge), the loader (matrix_documents), errors (matrix_errors), process groups (matrix_process), the run store and executor (matrix_runs)",
@@ -327,8 +320,7 @@
       ],
       "forbid": [
         "opentelemetry",
-        "hardline",
-        "matrix_hardline"
+        "hardline"
       ],
       "why": {
         "matrix": "matrix drives ix's run path through these components, and hands them its Inputs and RunContext",
@@ -348,8 +340,7 @@
       "forbid": [
         "matrix",
         "opentelemetry",
-        "hardline",
-        "matrix_hardline"
+        "hardline"
       ],
       "why": {
         "*": "rich-click and rich; __main__ is the command run as python -m ix, which a detached run starts",
@@ -377,8 +368,7 @@
       "forbid": [
         "matrix",
         "opentelemetry",
-        "hardline",
-        "matrix_hardline"
+        "hardline"
       ],
       "why": {
         "ix.composition, ix.domain": "the library surface names the root and the domain, never an adapter or a use case: which adapters are bound is not its decision",
@@ -396,12 +386,11 @@
         "ix"
       ],
       "forbid": [
-        "hardline",
-        "matrix_hardline"
+        "hardline"
       ],
       "why": {
         "*, ix": "the root chooses adapters through matrix's registry, wires ports and holds settings: the one layer that reaches everything",
-        "forbid hardline, matrix_hardline": "ix names no model runtime, in any layer (owner ruling HO1, review I-3): an experiment names one by type URL, matrix's registry builds it, and its versions are recorded from what each runtime declares it drives"
+        "forbid hardline": "ix names no model runtime, in any layer (review I-3): an experiment names one by its registered name, matrix's registry builds it, and its versions are recorded from what each runtime declares it drives"
       }
     }
   ],

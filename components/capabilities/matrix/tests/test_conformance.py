@@ -2,8 +2,8 @@
 port. A test module that defines a stand-in for a port runs the suite against it there.
 
 Nothing here leaves the process: the Claude Agent SDK's ``query`` is replaced, as in
-``test_claude_runtime.py``, and the ``pydantic-ai`` runtime's model is matrix's mock model
-runtime.
+``test_claude_runtime.py``, the ``pydantic-ai`` runtime's model is matrix's mock model
+runtime, and the ``hardline`` runtime's one row is on hardline's mock backend.
 """
 
 from __future__ import annotations
@@ -135,9 +135,20 @@ class TestTheMockModelRuntime(ModelRuntimeConformance):
         return MockModelRuntime()
 
 
+class TestTheHardlineModelRuntime(ModelRuntimeConformance):
+    def runtime(self) -> ModelRuntime:
+        row = {"backend": "mock", "model": "qwen-8b", "family": "qwen"}
+        built: ModelRuntime = default_registry(discover=False).create(
+            "model-runtime",
+            "matrix.v1.model-runtime.hardline",
+            {"models": {"default": "q", "models": {"q": row}}},
+        )
+        return built
+
+
 def test_every_built_in_model_runtime_has_a_suite_here() -> None:
     registered = {e.type_url for e in default_registry(discover=False).entries("model-runtime")}
-    assert registered == {"matrix.v1.model-runtime.mock"}
+    assert registered == {"matrix.v1.model-runtime.hardline", "matrix.v1.model-runtime.mock"}
 
 
 # --- stores ------------------------------------------------------------------------------

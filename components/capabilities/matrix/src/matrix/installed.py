@@ -79,7 +79,7 @@ def _installs(dist: Distribution, package: str, origin: Path) -> str | None:
 
 
 def _installing(module: str) -> tuple[Distribution, ...]:
-    # An origin names a package as it is normalized (``matrix-hardline``): the same package.
+    # An origin names a package as it is normalized (``ix-cosmic-ray``): the same package.
     package = module.split(".", 1)[0].replace("-", "_")
     if package not in _cache:
         found: dict[str, list[Distribution]] = {"record": [], "pth": []}
@@ -105,6 +105,6 @@ def installers(module: str) -> frozenset[str]:
 def distribution_of(module: str) -> Distribution | None:
     """The one installed distribution that installs ``module``'s top-level package, None when
     none does or several do: what reports the version of the code running (``gnx-sdk`` for
-    ``matrix`` when one wheel installs both). ``module`` may be an origin (``matrix-hardline``)."""
+    ``matrix`` when one wheel installs both). ``module`` may be an origin (``ix-cosmic-ray``)."""
     found = _installing(module)
     return found[0] if len(installers(module)) == 1 else None
