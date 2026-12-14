@@ -222,7 +222,7 @@ tested, and tell uv where matrix comes from:
 [project]
 dependencies = [
     "pydantic>=2",
-    "matrix>=0.10,<0.11",  # before 1.0 a minor may break the contract
+    "matrix>=0.11,<0.12",  # before 1.0 a minor may break the contract
 ]
 
 # matrix is on no package index: resolve it from its repository, at its release tag

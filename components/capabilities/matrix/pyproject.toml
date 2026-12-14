@@ -22,7 +22,8 @@ classifiers = [
 ]
 
 # Every runtime matrix ships and its telemetry is a dependency: there are no extras (owner ruling 2026-10-22). Each
-# is imported only inside the adapter that uses it, when that adapter is built, so `import matrix` loads none.
+# is imported only inside the adapter that uses it, when that adapter is built, so `import matrix` loads none
+# (hardline's types are also imported when a registry that reads payload types loads the built-ins).
 dependencies = [
     # >=0.1.51: the first release that strips CLAUDECODE from the CLI's environment itself
     # (bisected against PyPI wheels), which is what lets the `claude-sdk` runtime leave

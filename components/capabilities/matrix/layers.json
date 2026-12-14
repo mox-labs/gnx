@@ -244,6 +244,7 @@
         "PydanticAiRuntime",
         "MockAgentRuntime",
         "MockModelRuntime",
+        "HardlineModelRuntime",
         "JsonlConstructStore",
         "MemoryConstructStore",
         "FileSource",

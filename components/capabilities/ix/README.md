@@ -28,7 +28,7 @@ From a clone, run it in the capabilities workspace, with nothing installed globa
 
 ```bash
 git clone https://github.com/mox-labs/gnx && cd gnx
-uv --project components/capabilities run ix --version     # ix, version 0.9.0
+uv --project components/capabilities run ix --version     # ix, version 0.10.0
 ```
 
 The first `uv --project` builds the workspace's environment in

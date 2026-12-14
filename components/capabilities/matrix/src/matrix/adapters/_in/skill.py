@@ -236,7 +236,8 @@ def _install(version: str) -> str:
 
 Every runtime it ships and its telemetry come with it: the Claude Agent SDK (`claude-sdk`),
 pydantic-ai (`pydantic-ai`), hardline (`hardline`: any model family it has a row for), and the
-OpenTelemetry SDK with its OTLP/HTTP exporter, each imported only when what uses it is built.
+OpenTelemetry SDK with its OTLP/HTTP exporter, each imported only when what uses it is built
+(hardline's types also when a registry that reads payload types loads).
 There are no extras.
 
 A script that imports matrix runs where matrix is installed: inside the project you added it
