@@ -8,8 +8,8 @@ agent.
 
 ## Who reviews, and how to contribute
 
-yzavyas owns the project, reviews every pull request, and merges to `main`. Most changes are
-written by Claude under the owner's rulings ([how gnx is
+yzavyas stewards the project and rules on its decisions. Most changes are written and reviewed
+by Claude under those rulings ([how gnx is
 built](docs/content/start/2-how-gnx-is-built.md)).
 
 From outside the project, **open an issue first**: describe the problem or the change, and wait

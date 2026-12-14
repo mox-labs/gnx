@@ -10,7 +10,13 @@ from gnx.domain.commands import Commands, Declaration, refusal
 from gnx.domain.errors import EXIT_CODES, EXIT_MEANINGS, EXIT_NEXT, GnxError, Problem
 from gnx.skill import skill
 
-__version__ = "0.1.0"
+
+def __getattr__(name: str) -> str:
+    """``__version__``: that of the distribution that installs gnx, read on first use."""
+    if name == "__version__":
+        return version().rsplit(" ", 1)[1]
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
 
 __all__ = [
     "EXIT_CODES",

@@ -52,3 +52,10 @@ def test_inside_the_one_wheel_it_is_the_distribution_that_installs_gnx(site: Pat
 
 def test_an_editable_install_whose_metadata_names_no_package_is_read_by_its_name() -> None:
     assert version() == f"gnx {installed_version('gnx')}"
+
+
+def test_the_package_s_version_is_that_distribution_s_too(site: Path) -> None:
+    import gnx
+
+    install(site, "gnx-sdk", "0.3.0")
+    assert gnx.__version__ == "0.3.0"

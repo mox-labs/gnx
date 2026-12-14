@@ -6,6 +6,7 @@ The first version. It has been in this repository since 2026-08-18 and has no re
 
 ### What it holds
 
+- `gnx.__version__` is the version of the distribution that installs gnx, as `gnx --version` is.
 - `gnx list`: the components under `components/`, with each one's kind, type URL and what it
   provides, and any component whose declared kind disagrees with its directory.
 - `gnx build`: projects the components into Claude Code plugins, `plugins/` and

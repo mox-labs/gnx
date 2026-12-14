@@ -4,7 +4,7 @@ Components that make agents more effective, and their work inspectable.
 
 gnx is a set of Python command-line tools and libraries, plus skills installed as Claude Code
 plugins. You, or an agent working for you, use them to evaluate an agent, collect data, compose
-agents and components, and call models. The project is owned by yzavyas and built mostly by
+agents and components, and call models. The project is stewarded by yzavyas and built mostly by
 Claude; [How gnx is built](docs/content/start/2-how-gnx-is-built.md) says how.
 
 ## Why you would use it

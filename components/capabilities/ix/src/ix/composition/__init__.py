@@ -146,6 +146,13 @@ def _distribution(package: str) -> tuple[str, str]:
     return (found.name, found.version) if found is not None else (package, "not installed")
 
 
+def driven_version(name: str) -> str:
+    """The installed version of what a runtime drives: the distribution named ``name``, else
+    the one that installs a package of that name (``hardline`` inside ``gnx-sdk``)."""
+    found = installed(name)
+    return found if found != "not installed" else _distribution(name)[1]
+
+
 #: The settings a run reads, whose rungs it records: where runs are kept, the observers of a
 #: run, and the named model runtimes an agent runtime that needs them is handed.
 READ_SETTINGS = ("ix.runs", "matrix.observers", "matrix.model_runtimes")
@@ -280,7 +287,7 @@ class _Runtimes:
         return frozenset() if config is None else frozenset(config.model_fields)
 
     def drives(self, point: Point, name: str) -> dict[str, str]:
-        return {driven: installed(driven) for driven in self._entry(point, name).drives}
+        return {d: driven_version(d) for d in self._entry(point, name).drives}
 
     def capabilities(
         self, point: Point, name: str, config: Mapping[str, Any]
@@ -697,7 +704,9 @@ class Root:
         driven = {d for r in runtimes for d in r.drives}
         return checkout(directory).model_copy(
             update={
-                "versions": dict(sorted((versions | {d: installed(d) for d in driven}).items())),
+                "versions": dict(
+                    sorted((versions | {d: driven_version(d) for d in driven}).items())
+                ),
                 "runtimes": runtimes,
                 "settings": _rungs(self._settings()),
             }
