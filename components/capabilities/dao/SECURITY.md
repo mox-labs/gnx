@@ -1,15 +1,15 @@
 # Security — dao
 
-dao's surface is small: it reads a corpus catalog, reads a
-project's `.claude/` directory, and prints a report. It executes nothing, fetches nothing,
+dao's surface is small: it reads a project's `.claude/` directory and `CLAUDE.md`, reads a
+corpus catalog when given one, and prints a report. It executes nothing, fetches nothing,
 and writes nothing.
 
 Audience: anyone running `dao check` against a repository they did not write.
 
 ## Blast radius
 
-Read-only. `dao spec`, `dao check`, `dao figures`, and `dao policy` all terminate in a
-console table. There is deliberately **no `dao init`** — see below.
+Read-only. `dao spec`, `dao check`, `dao figures`, and `dao policy` all terminate in
+console output. There is deliberately **no `dao init`** — see below.
 
 ## Trust boundaries
 
@@ -25,7 +25,8 @@ agent file can pass a length-based substantive test — but it cannot make the a
 
 ### 2. Corpus catalog → seat grounding
 
-`dao figures` reads `dao-corpus/corpora/agent-craft`'s CATALOG. The catalog's `informs`
+`dao figures --corpus <dir>` reads `<dir>/corpora/agent-craft/CATALOG.md`, and reads nothing
+when no `--corpus` is given: no default path is consulted. The catalog's `informs`
 edges decide which domains are offered as grounded seats for a project.
 
 **The honesty property is the security property here.** A domain marked `RAW_GATHERED` has
@@ -49,11 +50,11 @@ reversed:
 
 - **`GateVerdict.out_of_family` travels with the verdict**, not with the gate
   (`domain/models.py`). A stored or forwarded verdict cannot lose the one fact that
-  determines its weight — M1-H2 measured a same-family reviewer as adding nothing over a
-  cold re-read, so a verdict that shed its provenance could later be mistaken for the
+  determines its weight — the research measured a same-family reviewer as adding nothing
+  over a cold re-read, so a verdict that shed its provenance could later be mistaken for the
   stronger kind.
 - **Audit thresholds live in a declared `POLICY` map**, surfaced by `dao policy`
-  (`application/audit.py`). M2's finding: a threshold buried in code is a governance
+  (`application/audit.py`): a threshold buried in code is a governance
   decision hidden from governance.
 
 ## Not covered

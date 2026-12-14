@@ -1,6 +1,6 @@
 [project]
 name = "matrix"
-version = "0.11.0"
+version = "0.12.0"
 description = "Components wired by kind, a durable record of every run, and agents composed from config"
 readme = "README.md"
 requires-python = ">=3.12"
@@ -30,7 +30,7 @@ dependencies = [
     # os.environ alone.
     "claude-agent-sdk>=0.1.51",
     # The `hardline` model runtime, bounded to the minor its adapter is written against.
-    "hardline>=0.3.1,<0.4",
+    "hardline>=0.4,<0.5",
     # The library writes through the API: spans and metrics cost nothing until an application
     # installs an SDK. >=1.23: the first release with a synchronous gauge, which a `gauge`
     # measure records to.

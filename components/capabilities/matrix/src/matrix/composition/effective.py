@@ -16,6 +16,7 @@ is walked field by field, and a mapping of models key by key; any other value is
 
 from __future__ import annotations
 
+import re
 from typing import TYPE_CHECKING, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, ValidationError
@@ -43,6 +44,23 @@ if TYPE_CHECKING:
 #: Who set a value: a config file, an agent definition, an extension's typed config's
 #: default, or matrix's own default.
 Origin = Literal["config", "definition", "extension", "matrix"]
+
+#: A URL's user and password, up to the ``@`` of its authority.
+_USERINFO = re.compile(r"^([A-Za-z][A-Za-z0-9+.-]*://)[^/?#\s]*@")
+
+
+def shown(value: Any) -> Any:
+    """``value`` as a document shows it: in every string that is a URL, the user and password
+    are ``***``. A config is loaded and used as written; only what is printed is masked, so a
+    password in a runtime's ``base_url`` is in no plan, log or transcript."""
+    if isinstance(value, str):
+        return _USERINFO.sub(r"\1***@", value)
+    if isinstance(value, dict):
+        return {key: shown(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [shown(item) for item in value]
+    return value
+
 
 #: What a limit of None means.
 _UNBOUNDED = {
@@ -135,7 +153,7 @@ def settings(loaded: Config[Any], container: Container, wiring: Wiring) -> list[
             "matrix",
         )
     )
-    return found
+    return [value.model_copy(update={"value": shown(value.value)}) for value in found]
 
 
 def _file(path: str, origins: Mapping[str, str]) -> str | None:

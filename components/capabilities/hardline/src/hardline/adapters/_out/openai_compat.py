@@ -150,7 +150,7 @@ class OpenAICompatBackend:
             reply = _Reply.model_validate(data)
         except ValidationError as e:
             raise BackendError(
-                f"model {spec.name!r} ({spec.backend} → {spec.base_url}): the reply is not a "
+                f"model {spec.name!r} ({spec.backend} → {spec.shown_base_url}): the reply is not a "
                 f"chat completion: {e.error_count()} problem(s), first at "
                 f"{'.'.join(map(str, e.errors()[0]['loc']))}",
                 reason="unknown",

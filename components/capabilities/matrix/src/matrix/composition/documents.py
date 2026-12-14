@@ -24,7 +24,7 @@ from matrix.composition.builtins import (
 )
 from matrix.composition.config import discover_sources, load_config
 from matrix.composition.container import build_store, compose, default_registry
-from matrix.composition.effective import SourcedValue, settings
+from matrix.composition.effective import SourcedValue, settings, shown
 from matrix.domain.agent_step import AGENT_STEP
 from matrix.domain.errors import ConfigError, NotFoundError, UsageError, invalid
 from matrix.domain.model_step import MODEL_STEP
@@ -373,7 +373,9 @@ def config_view(
     """The merged config ``tool`` would see. Raises ConfigError as :func:`load_config`."""
     loaded = _load(tool, config, only)
     return ConfigView(
-        tool=tool, sources=list(loaded.sources), matrix=loaded.matrix.model_dump(mode="json")
+        tool=tool,
+        sources=list(loaded.sources),
+        matrix=shown(loaded.matrix.model_dump(mode="json")),
     )
 
 

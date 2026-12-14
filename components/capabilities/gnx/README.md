@@ -16,10 +16,15 @@ Code's `/plugin install`; gnx builds what that command finds.
 ## Run it
 
 ```bash
-gnx --help               # gnx's own commands and every installed component's
-gnx --skill              # gnx's guide for an agent, with the commands installed here
-gnx recon --skill        # a component's own guide
+gnx --help               # gnx's own commands and every installed tool's, with what each is for
+gnx --skill              # where an agent starts: which tool fits a job, and how to begin
+gnx recon --skill        # a tool's own guide
+uvx gnx-sdk              # the same text as `gnx --skill`, with nothing installed
 ```
+
+`gnx list --json` is one document, `{"schema": "gnx.v1.components", "components": [...],
+"warnings": [...]}`: each component is `{"kind", "type_url", "provides", "requires", "path"}`,
+and each warning a component whose declared kind disagrees with its directory.
 
 From the root of a clone:
 
@@ -35,7 +40,7 @@ uv --project components/capabilities run gnx build           # write plugins/ an
 To install the command on its own:
 
 ```bash
-uv tool install "git+https://github.com/mox-labs/gnx@gnx-v0.2.0#subdirectory=components/capabilities/gnx"
+uv tool install "git+https://github.com/mox-labs/gnx@gnx-v0.3.0#subdirectory=components/capabilities/gnx"
 ```
 
 Installed on its own, gnx has only `list` and `build`: a component's command appears when the

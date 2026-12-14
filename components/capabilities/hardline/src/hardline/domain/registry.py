@@ -30,6 +30,9 @@ from hardline.domain.types import ModelSpec, Problem, RowRecord
 _TOP_LEVEL_KEYS = frozenset({"default", "models"})
 #: The rung of a row's field that no tier set: it holds ``ModelSpec``'s default.
 DEFAULT_RUNG = "default"
+#: Fields whose value can hold a secret: a key, a URL with a password in it, or whatever a
+#: backend reads from ``options``. A problem with one never carries the value it refused.
+_SECRET_BEARING = frozenset({"api_key", "base_url", "proxy", "options"})
 
 
 def _kind(error_type: str) -> str:
@@ -54,13 +57,14 @@ def _validation_problems(
     found = []
     for issue in err.errors():
         loc = ".".join(str(p) for p in issue["loc"])
+        field = str(issue["loc"][0]) if issue["loc"] else ""
         found.append(
             Problem(
                 path=f"models.{name}.{loc}" if loc else f"models.{name}",
                 kind=_kind(issue["type"]),
                 message=issue["msg"],
-                got=_scalar(issue.get("input")),
-                source=fields.get(str(issue["loc"][0]), where) if issue["loc"] else where,
+                got=None if field in _SECRET_BEARING else _scalar(issue.get("input")),
+                source=fields.get(field, where) if field else where,
             )
         )
     return found

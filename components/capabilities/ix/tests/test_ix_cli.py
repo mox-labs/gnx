@@ -478,7 +478,10 @@ class TestPlanCommand:
         assert "2 subjects x 9 cells x 1 probe x 10 repeats = 180, + 90 A/A = 270" in flat
         assert "Duration: about 5h 38m" in flat
         assert "Registration: none" in flat
-        assert "Next: ix register" in result.stderr and "Next:" not in flat
+        # Changed requirement (first-time agents, 2026-12-14): this host has no ./proxy, so
+        # the plan says Runnable: no, and its next step is that, not a registration.
+        assert "Runnable: no" in flat and "Next:" not in flat
+        assert "Next: fix what Runnable lists, then ix plan" in " ".join(result.stderr.split())
 
     def test_the_genres_note_is_a_footer_not_a_column(self) -> None:
         text = _run("plan", str(EXAMPLES_DIR / "proxy-streaming")).stdout
@@ -516,6 +519,47 @@ class TestPlanCommand:
         assert "a stand-in answers subjects.canned" in nexts
         service = _run("plan", str(EXAMPLES_DIR / "delay-server" / "slower.yaml"))
         assert "Next: ix register" in service.stderr
+
+    def test_a_plan_whose_subject_calls_a_model_points_to_the_dry_run_first(
+        self, tmp_path: Path
+    ) -> None:
+        """Regression (first-time agents, 2026-12-14): the plan of an agent on a runtime that
+        calls a model ended "Next: ix register", skipping the dry run and the pilot the
+        skill's own order has before it. It names the dry run, and under Model calls says
+        what the plan did not check. `--json` is as it was: neither line is in a document."""
+        from ix.application.skill import AGENT_EXAMPLES
+
+        lab = tmp_path / "loop"
+        lab.mkdir()
+        (lab / "experiment.yaml").write_text(AGENT_EXAMPLES["loop"])
+        planned = _run("plan", str(lab))
+        nexts = " ".join(planned.stderr.split())
+        assert f"Next: ix run {lab} --dry-run (mock replies:" in nexts
+        assert f"then a pilot (--exploratory --repeats N), then ix register {lab}" in nexts
+        flat = " ".join(planned.stdout.split())
+        assert "not checked here: a login, a key, or that the provider answers" in flat
+        assert "Runnable" not in flat  # every requirement holds: no such line
+        document = _json(_run("plan", str(lab), "--json"))
+        assert document["runnable"] is True and "not checked" not in str(document)
+        _run("register", str(lab))
+        assert f"Next: ix run {lab}" in " ".join(_run("plan", str(lab)).stderr.split())
+        # A plan that calls no model says nothing of logins.
+        canned = _run("plan", str(EXAMPLES_DIR / "harness-integrity"))
+        assert "not checked here" not in canned.stdout
+
+    def test_a_plan_this_host_cannot_run_points_at_what_runnable_lists(
+        self, compare_data: dict[str, Any], write_experiment: Write
+    ) -> None:
+        """Regression (first-time agents, 2026-12-14): a plan that said Runnable: no still
+        ended "Next: ix register". Registered or not, the next step is what it lists; a
+        registration that deviates still comes first."""
+        path = str(write_experiment(compare_data))
+        fix = f"Next: fix what Runnable lists, then ix plan {path} again"
+        first = _run("plan", path)
+        assert "Runnable: no" in " ".join(first.stdout.split())
+        assert fix in " ".join(first.stderr.split())
+        _run("register", path)
+        assert fix in " ".join(_run("plan", path).stderr.split())
 
     def test_nothing_is_printed_as_python_prints_it(
         self, evaluate_data: dict[str, Any], write_experiment: Write

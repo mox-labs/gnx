@@ -5,7 +5,7 @@
 
 [project]
 name = "gnx-sdk"
-version = "0.0.1"
+version = "0.0.2"
 description = "Tools and libraries that make agents more effective and their work inspectable: every gnx capability in one distribution"
 readme = "README.md"
 requires-python = ">=3.12"
@@ -60,6 +60,7 @@ Changelog = "https://github.com/mox-labs/gnx/blob/main/components/capabilities/_
 [project.scripts]
 dao = "dao.adapters._in.cli:main"
 gnx = "gnx.adapters._in.cli:main"
+gnx-sdk = "gnx.adapters._in.cli:sdk"
 hardline = "hardline.adapters._in.cli:main"
 ix = "ix.adapters._in.cli:main"
 matrix = "matrix.adapters._in.cli:run"

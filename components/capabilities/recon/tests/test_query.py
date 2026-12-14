@@ -17,7 +17,7 @@ from packaging.requirements import Requirement
 from recon.adapters._out.archive_files import StoredTable
 from recon.adapters._out.duckdb_query import SQL_DOCS, UNNEST_DOCS, DuckdbQuery
 from recon.core.domain.archives import ArchiveRef, Rows
-from recon.core.domain.errors import QueryError
+from recon.core.domain.errors import NotFoundError, QueryError
 from tests.recon_fakes import FixedClock, files_of, landing
 
 ARCHIVE_ID = "2026-01-01-000000-000000"
@@ -322,7 +322,7 @@ class TestTimestamps:
             "from recon.adapters._out.duckdb_query import DuckdbQuery\n"
             "from recon.adapters._out.system_clock import SystemClock\n"
             "from recon.core.domain.archives import ArchiveRef\n"
-            "from recon.core.domain.errors import QueryError\n"
+            "from recon.core.domain.errors import NotFoundError, QueryError\n"
             "store = ArchiveFiles(Path(sys.argv[1]) / '.recon', SystemClock())\n"
             "try:\n"
             "    DuckdbQuery(store).run([ArchiveRef('m', sys.argv[3])], sys.argv[2])\n"
@@ -474,6 +474,16 @@ class TestOneUnreadableTable:
         assert _query(readable).unreadable(_ref(readable)) == []
         empty = _archive(tmp_path, {}, "2026-01-02-000000-000000")
         assert _query(empty).unreadable(_ref(empty)) == []
+
+
+def test_an_archive_with_no_tables_says_where_to_read_why(tmp_path: Path) -> None:
+    """Regression: a query of an archive whose every table failed (the skill's first example,
+    run outside a git repository) was ``not_found`` with no fix, though exit 4's next step is
+    "run the command the error's fix names"."""
+    empty = _archive(tmp_path, {})
+    with pytest.raises(NotFoundError) as caught:
+        run(empty, "SELECT 1")
+    assert caught.value.fix is not None and "recon status m --json" in caught.value.fix
 
 
 class TestTheFixIsAboutWhatFailed:

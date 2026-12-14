@@ -1,9 +1,11 @@
-"""The text ``matrix --skill`` prints: what matrix is for, the component protocol, writing
-and registering a component, config, the commands, and the errors and exit codes; and the
-references ``matrix --skill -r NAME`` prints, for detail the main text points to.
+"""The text ``matrix --skill`` prints: what matrix is for, a first run of a config on
+stand-ins, config, the commands, reading a run, the errors and exit codes, and a component in
+Python; and the references ``matrix --skill -r NAME`` prints, for detail the main text points
+to.
 
-It teaches the protocol and the config, which are what a component author depends on, and
-names the registry only as far as registering takes. The frontmatter makes the printed text
+What a first use needs comes first: a reader who only writes config never needs the component
+protocol, which is short here and in full in the ``components`` reference. The frontmatter
+makes the printed text
 a valid ``SKILL.md`` as it stands. The exit table, the extension points, the forbidden kind
 segments, the problem kinds and the retry policy's fields are read from the code; the config
 keys, the tiers, the needs, the commands and the references are held to it by the tests,
@@ -19,8 +21,6 @@ from matrix.domain.errors import (
     EXIT_CODES,
     EXIT_MEANINGS,
     EXIT_NEXT,
-    REQUIREMENT,
-    SOURCE,
     UsageError,
 )
 from matrix.domain.executor import Retry
@@ -33,19 +33,23 @@ from matrix.domain.registry import MATRIX_POINTS
 NAME = "matrix"
 
 DESCRIPTION = (
-    "Writes and registers matrix components, units of work that declare the kinds of data "
-    "they require and provide and are wired and recorded by those kinds, and composes agents "
-    "and runtimes from matrix config. This skill should be used when the user asks to "
-    '"write a matrix component", "register a matrix extension", "add a component to '
-    'matrix.yaml", "configure matrix runtimes or agents", "check that a matrix config '
-    'composes", "plan or run a matrix config", or "list the installed matrix extensions".'
+    "Runs a pipeline of agent sessions and model calls written as one YAML config, each step fed "
+    "the rows earlier steps produced and every row kept in the run's record; checks and plans "
+    "the config without calling anything, and runs it offline on stand-in runtimes. Also "
+    "covers writing matrix components in Python. This skill should be used when the user "
+    'asks to "chain agent and model steps", "run a pipeline and keep a record of every step", '
+    '"write a matrix.yaml", "configure matrix runtimes or agents", "check that a matrix config '
+    'composes", "plan or run a matrix config", "read a matrix run", "write a matrix '
+    'component", "register a matrix extension", or "list the installed matrix extensions".'
 )
 
-#: This release, pinned by its tag: as a library in a project, and as the `matrix` command.
-INSTALL = (
-    f'# the library, in a project\nuv add "{REQUIREMENT}"\n'
-    f'# the matrix command\nuv tool install "{SOURCE}"'
-)
+#: The distribution matrix arrives in: every gnx capability is released together in it.
+DISTRIBUTION = "gnx-sdk"
+
+LIBRARY = f"""\
+uv add {DISTRIBUTION}                           # in a project
+uv run --with {DISTRIBUTION} python script.py   # outside one, for that run
+"""
 
 #: The commands, in the order they are used; the last two are the reference.
 COMMANDS: tuple[tuple[str, str], ...] = (
@@ -182,6 +186,32 @@ matrix:
                output: acme.v1.rating}
 """
 
+#: The file the first run's ``--input`` names: one JSON value a line, here one string.
+INPUT_FILE = "diff.jsonl"
+INPUT_LINE = '"+ b = 2"'
+
+FIRST_RUN = f"""\
+echo '{INPUT_LINE}' > {INPUT_FILE}       # the input rows: one JSON value a line
+matrix check                        # composes and wires; calls nothing
+matrix plan                         # the order of work and the calls; calls nothing
+matrix run --input acme.v1.diff={INPUT_FILE}
+"""
+
+#: What ``matrix run`` prints for the first run, the run's id written RUN_ID.
+RUN_OUTPUT = """\
+run RUN_ID completed: .matrix/runs/RUN_ID
+  run.json                    the run: status, how each component ended, failures
+  acme.v1.diff.jsonl          1 row of acme.v1.diff
+  acme.v1.claim-reply.jsonl   1 row of acme.v1.claim-reply
+  acme.v1.claims.jsonl        1 row of acme.v1.claims
+  acme.v1.rating.jsonl        1 row of acme.v1.rating
+  matrix.v1.model-call.jsonl  1 row of matrix.v1.model-call
+  matrix.v1.session.jsonl     2 rows of matrix.v1.session
+  matrix.v1.ledger.jsonl      7 rows of matrix.v1.ledger
+  events.jsonl                the events, one a line: telemetry, lossy, no facts
+reading a run: matrix --skill -r running
+"""
+
 
 def _fence(language: str, text: str) -> str:
     return f"```{language}\n{text.rstrip()}\n```"
@@ -211,48 +241,76 @@ def _when() -> str:
 
 Use matrix to:
 
-- write a unit of work that declares the kinds of data it requires and provides, and let
-  matrix order the work, run it, and keep every row it hands over;
-- bind agent definitions to agent runtimes, and make model calls on model runtimes, from
-  config;
-- check and plan a config, then run it from the command line (`matrix plan`, `matrix run`)
-  or from Python (`compose(load_config()).run(...)`), recorded as it goes;
+- chain agent sessions and model calls from config, and keep what each was sent and what it
+  answered;
+- try a pipeline offline on stand-in runtimes before any model is called;
+- write a step in Python that declares the kinds it requires and provides
+  (`matrix --skill -r components`);
 - read YAML and markdown documents as your own pydantic types, every problem reported with
   its key path and file (`matrix --skill -r loading`).
 
 Do not use matrix:
 
+- for one model call with nothing to record: use `hardline`;
+- to compare prompts or agents by experiment: use `ix`, which runs its trials on matrix;
 - to schedule work over time: a run is one call that ends; a retry policy repeats a failed
-  component within a run, nothing repeats a run.
-- for two steps that always run in the same order on the same data: call them directly."""
+  component within a run, nothing repeats a run;
+- for two steps that always run in the same order on the same data, when no record of them
+  is needed: call them directly."""
 
 
 def _install(version: str) -> str:
-    commands = f"{INSTALL}\nmatrix --version      # {version}"
+    commands = (
+        f"matrix --version                  # {version}\n"
+        f"uv tool install {DISTRIBUTION}           # when the command is missing\n"
+        f"uvx --from {DISTRIBUTION} matrix --skill # or run it without installing"
+    )
     return f"""\
 ## Install and check
 
 {_fence("bash", commands)}
 
-Every runtime it ships and its telemetry come with it: the Claude Agent SDK (`claude-sdk`),
-pydantic-ai (`pydantic-ai`), hardline (`hardline`: any model family it has a row for), and the
-OpenTelemetry SDK with its OTLP/HTTP exporter, each imported only when what uses it is built
-(hardline's types also when a registry that reads payload types loads).
-There are no extras.
-
-A script that imports matrix runs where matrix is installed: inside the project you added it
-to, `uv run python script.py`; outside any project, name it for that one run:
-
-{_fence("bash", f'uv run --with "{REQUIREMENT}" python script.py')}"""
+matrix is part of `{DISTRIBUTION}`, with every runtime it ships (`claude-sdk`, `pydantic-ai`,
+`hardline`) and its OpenTelemetry export. There are no extras."""
 
 
-def _protocol() -> str:
+def _first_run() -> str:
+    return f"""\
+## A first run
+
+It needs no key and no network. In an empty directory, save this as `matrix.yaml`: an agent
+lists the claims in a diff, then a model rates them.
+
+{_fence("yaml", CONFIG_EXAMPLE)}
+
+{_fence("bash", FIRST_RUN)}
+
+`check` prints `ok: ... (nothing was called)`; `run` prints the run's id and the files of its
+record:
+
+{_fence("text", RUN_OUTPUT)}
+
+Both runtimes here are mocks: stand-ins that answer with the reply the config gives them and
+call no model. So this run shows that the config composes, the order of the steps, what each
+step is sent (`task` in `acme.v1.claim-reply.jsonl`, `prompt` in
+`matrix.v1.model-call.jsonl`) and what the record holds. It shows nothing of what a model
+would answer.
+
+To run it on a model, give each `type: mock` a real runtime's type and options
+(`matrix --skill -r agents`). That calls models, costs money and may use the network: show
+the person `matrix plan` and ask before the first such run. Ask the person which agents and
+models to use, what each step should be told, and what the input is; the names of kinds and
+steps are yours to choose."""
+
+
+def _component() -> str:
     segments = _keys(sorted(KIND_SEGMENTS))
     return f"""\
-## The component protocol
+## A component in Python
 
-A component is any class with `requires`, `provides` and an async `run(inputs, ctx)`; it
-need not import matrix. This runs as written:
+A step that is not an agent session or a model call is a component: any class with
+`requires`, `provides` and an async `run(inputs, ctx)`; it need not import matrix. This runs
+as written, where matrix is installed (`uv run --with {DISTRIBUTION} python script.py`):
 
 {_fence("python", COMPONENT_EXAMPLE)}
 
@@ -268,66 +326,9 @@ need not import matrix. This runs as written:
 - **Returning.** `run` returns a mapping of kind to one row or a list of rows, or nothing.
   A row of a kind it does not provide, or one its kind's schema refuses, is a
   `ContractError` (kind `contract`).
-- **`ctx.provide(kind, row)`** hands one row over while still running; when it returns the
-  row is checked, recorded and durable. Use it for long work: a run given a store
-  (`Executor().run(..., store=JsonlConstructStore(dir))`) and then killed keeps it.
-- **`ctx.attributed()`**: for work run in tasks side by side (trials in flight), open
-  `async with ctx.attributed() as trial:` in each task and hand its row over with
-  `ctx.provide(kind, row, sessions=trial.sessions())`: its ledger entry then names the agent
-  sessions and model calls of that task alone, never a neighbour's. Without it, a row names
-  every session the component ran since its last hand-over.
-- **`ctx.stopping`** is an `asyncio.Event` set when the run asks the component to finish
-  (its deadline, another component's failure, a cancel). Check it and return what you
-  have: it is recorded, and the component ends `stopped` (past its deadline, `failed`), not
-  `completed`, because what it returned may be partial; `--from` never reuses it. A
-  component that does not return is cancelled after the grace period.
-- **`ctx.defer(release)`** registers a sync or async release, called once when the run
-  ends, last first, whether it completed, failed or was cancelled.
-- **`ctx.emit`, `ctx.measure`, `ctx.span`** are telemetry under your own namespace
-  (`acme.*`; `matrix.*` is matrix's). They are never part of the result. OpenTelemetry
-  gets only the numbers and booleans among a `ctx.span`'s fields: a string is content.
-- **Configuration** arrives when the component is built, never through `run`."""
 
-
-def _extension() -> str:
-    points = _keys(sorted(MATRIX_POINTS))
-    needs = "\n".join(
-        f"  - `{need.name}: {need.type}`, {need.summary}"
-        + (" (components only)" if need.components_only else "")
-        + (" (beta)" if need.stability != "stable" else "")
-        for need in NEEDS.values()
-    )
-    return f"""\
-## Write and register a component
-
-Declare an entry point in the `matrix.extensions` group in the package's `pyproject.toml`:
-
-{_fence("toml", ENTRY_POINT)}
-
-Its value is `register(registry)`, which registers each component under a type URL in the
-package's own namespace (`acme` owns `acme.*`):
-
-{_fence("python", EXTENSION_EXAMPLE)}
-
-- The points matrix declares: {points}. Register a component at `component`.
-- `build` is called as `build(validated_config, **needs)`, or `build(**needs)` without a
-  `config` model. The needs it may declare, with `needs={{...}}`:
-{needs}
-- A runtime registers at `agent-runtime` or `model-runtime` and is held to that point's port
-  (`check` and async `run`; `check` and async `call`) when it is registered and when it is
-  built: one that lacks a member is a `config` error naming it. A mock declares
-  `stand_in=True`; a runtime over a package declares it as `drives=("<distribution>",)`, so a
-  tool can record that package's version (`matrix catalog --json` shows it). What only some
-  implementations do is a protocol of its own (`matrix.SupportsWarnings`,
-  `matrix.SupportsAclose`, ...), checked with `isinstance`; an agent runtime declares what
-  its sessions do (skills, file writes) as `capabilities=` when it registers.
-- `matrix.testing` holds a conformance suite per port (`AgentRuntimeConformance`,
-  `ConstructStoreConformance`, `ComponentConformance`, ...): subclass it in a test, say how
-  to build yours, and pytest runs what the port promises against it.
-- An extension that fails to import or register is quarantined: its entries are dropped,
-  the others load, and `matrix catalog` lists it as `FAILED`.
-
-Install the package, then name the component in config (below) and run `matrix check`."""
+Handing rows over during long work, stopping, telemetry (`ctx`), and registering a component
+under a type URL so that config can name it: `matrix --skill -r components`."""
 
 
 def _config() -> str:
@@ -337,9 +338,51 @@ def _config() -> str:
     return f"""\
 ## Config
 
-Every tool that reads matrix config reads the same tiers, later tiers winning; `matrix`
-reads them as the tool `matrix` (`--tool T` reads T's), and each `CONFIG` a command names
-sits above them, in order (`-` is standard input):
+A component is one step of a run. A kind names one stream of data, written
+`<namespace>.v<N>.<name>` (`acme.v1.diff`); a row is one JSON value of a kind. Each step
+requires some kinds and provides others, and that alone orders the work: the order of
+`components` means nothing.
+
+- **Every step records its call, and may provide its reply.** `response` is the kind of the
+  step's record of what it sent and got back: an agent step's `AgentResponse` (the task as
+  sent in `task`, the reply in `content`), a model step's `ModelCall` (`prompt`, `text`). A
+  kind has one provider and each default serves one step, so each further step of a type
+  names its own `response`. `output` is optional: the reply itself as a row of that kind,
+  which is what a later step takes as input. Without `output` the reply stays as text in the
+  `response` row.
+- **With `output`, the reply must be JSON.** A model step asks its runtime for the kind's
+  registered schema when there is one; otherwise, and always for an agent step, the reply
+  must be one JSON document, alone or in a ```` ```json ```` block: ask for it in the prompt
+  or the task.
+- **`inputs`** maps each `{{placeholder}}` of `task` or `prompt` to the kind whose rows fill
+  it. One row fills it as itself: a string as its text, any other value as indented JSON;
+  several rows as one JSON list. A step that needs no data writes `inputs: {{}}` and a
+  literal `task` or `prompt`. Left out, `inputs` is not empty: an agent step then requires
+  `matrix.v1.task`, a model step `matrix.v1.prompt`, as a run input.
+- **Run inputs.** A kind no step provides is listed under `matrix.inputs` and given to `run`
+  as `--input KIND=PATH`, a file of JSON values, one a line (text is a quoted string,
+  `{INPUT_LINE}`); `-` is standard input.
+- **No shell or fixed-text step.** matrix's own component types are `matrix.v1.agent-step`
+  and `matrix.v1.model-step`. Give fixed data as a run input, and write anything else as a
+  component ("A component in Python", below).
+- **Two kinds of runtime.** An agent runtime hosts a session, one conversation with a loop
+  and tools: agents bind to it and an `agent-step` runs one. A model runtime makes one call:
+  a `model-step` names it. An agent bound to a model runtime is refused, with the fix.
+- **The mocks** are stand-ins (`stand_in: true` in `matrix catalog`). The agent one replies by
+  `responses` (keyed by the whole task as sent), then `by_agent`, then `default`, else echoes
+  `mock:<agent>:<task>`; the model one by `responses`, `by_model`, `default`, else
+  `mock:<model>:<prompt>`.
+- **`model`** is the runtime's to read: on `claude-sdk` an alias (`haiku`, `sonnet`, `opus`)
+  or a full model id; on `pydantic-ai`, and on a model step, a name its model runtime resolves
+  (on `hardline`, a hardline registry name), checked when the agent is
+  bound or the step is built.
+
+Steps and runtimes in full: `matrix --skill -r agents`; store, limits and retries:
+`-r config`.
+
+**Where config is read from.** Every tool that reads matrix config reads the same tiers,
+later tiers winning; `matrix` reads them as the tool `matrix` (`--tool T` reads T's), and
+each `CONFIG` a command names sits above them, in order (`-` is standard input):
 
 | Tier | File | For |
 |---|---|---|
@@ -353,35 +396,7 @@ files alone, no tier: `matrix plan live.yaml --only`, then `matrix run live.yaml
 `.matrix/runs` under the working directory). A file holds a `matrix:` section and one
 section per tool. The `matrix:` keys, each optional; an unknown key is refused:
 
-{keys}
-
-A `./matrix.yaml` of an agent step and a model step that composes, plans and runs in this
-build as written:
-
-{_fence("yaml", CONFIG_EXAMPLE)}
-
-- **Two kinds of runtime.** An agent runtime hosts a session with a loop and tools: agents
-  bind to it and an `agent-step` runs one. A model runtime makes one call: a `model-step`
-  names it. An agent bound to a model runtime is refused, with the fix.
-- **One `response` per step.** An agent step provides its reply (an `AgentResponse`, the
-  task as sent in its `task`) under `response`; a model step its call (a `ModelCall`, the
-  prompt as sent in its `prompt`). Each default serves one step, so each further step names
-  its own.
-- **`output` is the reply as a row of that kind.** A model step asks its runtime for the
-  kind's registered schema when there is one; otherwise, and always for an agent step, the
-  reply must be one JSON document, alone or in a ```` ```json ```` block: ask for it in the
-  prompt or the task.
-- **The mocks** are stand-ins (`stand_in: true` in `matrix catalog`). The agent one replies by
-  `responses` (keyed by the whole task as sent), then `by_agent`, then `default`, else echoes
-  `mock:<agent>:<task>`; the model one by `responses`, `by_model`, `default`, else
-  `mock:<model>:<prompt>`.
-- **`model`** is the runtime's to read: on `claude-sdk` an alias (`haiku`, `sonnet`, `opus`)
-  or a full model id; on `pydantic-ai`, and on a model step, a name its model runtime resolves
-  (on `hardline`, a hardline registry name), checked when the agent is
-  bound or the step is built.
-
-The order of `components` means nothing: the work is ordered by the kinds. Steps and runtimes
-in full: `matrix --skill -r agents`; store, limits and retries: `-r config`."""
+{keys}"""
 
 
 def _commands() -> str:
@@ -393,15 +408,44 @@ def _commands() -> str:
 {_fence("bash", lines)}
 
 Plan before you run: `plan` calls nothing and reports every problem at once, `run` may
-call models. Each takes `--json` and then prints one document with a `schema` field on
+call models. A plan with no problem exits 0; there is no line that says so. Its answer is its
+first lines: the `inputs` a run must be given, each `stage` (the steps that start together),
+each step with its agent or model and runtime, `agent calls: N to M` and `model calls: N to
+M` (the fewest and the most sessions and calls a run makes: one per step, more when a retry
+policy allows attempts), and `record:`, where a run is written. The `settings` lines after
+them are every effective value and who set it: read them before a long run.
+
+An extension is an installed Python package that adds components, runtimes or stores; a
+point is the slot it registers at (`component`, `agent-runtime`, `store`, ...). Each
+command takes `--json` and then prints one document with a `schema` field on
 stdout (`matrix.v1.config`, `matrix.v1.config-sources`, `matrix.v1.check`, `matrix.v1.plan`,
 `matrix.v1.run`, `matrix.v1.runs`, `matrix.v1.agents`, `matrix.v1.catalog`,
 `matrix.v1.extension`), with its
 `warnings` (a permissive runtime, telemetry asked for in an install that lacks it) inside it. `run`
 reads each `--input` as JSON lines (`-` is standard input) and prints the run id and
-its record's files (`run.json`, a `<kind>.jsonl` per kind, `events.jsonl`); `matrix runs`
-lists the recorded runs; `--from RUN_ID` starts from one (`matrix --skill -r running`).
-Nothing prompts."""
+its record's files; `matrix runs` lists the recorded runs; `--from RUN_ID` starts from one
+(`matrix --skill -r running`). Nothing prompts."""
+
+
+def _reading() -> str:
+    return """\
+## Reading a run
+
+A run's record is a directory, `.matrix/runs/<run id>/` unless `store` says otherwise (the
+store is what records runs). Every file but `run.json` is JSON lines, written as the run
+goes, so a run that is killed keeps what it had:
+
+- `run.json`: the run's `status`, how each component ended, `failures`;
+- `<kind>.jsonl`: the rows of one kind, a line each; a step's `response` file holds what it
+  was sent and what it answered;
+- `matrix.v1.session.jsonl`: a line per agent session or model call, a failed one included:
+  runtime, model, tokens, cost;
+- `matrix.v1.ledger.jsonl`: the ledger, which says for every row which component handed it
+  over, when, and from which sessions;
+- `events.jsonl`: progress events, lossy by design: never read a fact from it;
+- `writer.lock`: empty; it tells a run still being written from one that was killed.
+
+Each field, `jq` recipes and `--from`: `matrix --skill -r running`."""
 
 
 def _errors() -> str:
@@ -450,6 +494,8 @@ REFERENCES: dict[str, str] = {
     "telemetry": "OpenTelemetry from the standard variables, the conventions followed, the "
     "local event log",
     "loading": "the loader's Python API: one file, a folder, tiers; markers; problem records",
+    "components": "a component in full: `ctx`, registering one as an extension, the needs, "
+    "runtimes and conformance suites, matrix as a library",
 }
 
 
@@ -551,8 +597,13 @@ that set it), `definition`, `extension` (a runtime's or the store's own default)
 raise; a soak run writes `deadline_s: null`. A problem anywhere is the error envelope with
 every problem.
 
+Without `--json`, `matrix plan` prints the same in lines: `inputs:`, a `stage N:` line per
+stage, a line per component, `agent calls: N to M`, `model calls: N to M`, `record:`, then the
+settings. No line says the plan is sound: exit 0 does.
+
 `matrix run [CONFIG] --input KIND=PATH ... --json` runs it. Each `--input` file holds one
-JSON value a line, the rows of that run-input kind (`-` is standard input, once). It prints
+JSON value a line, the rows of that run-input kind (`-` is standard input, once): a file of
+two rows, a string and an object, is the two lines `"some text"` and `{"id": 7}`. It prints
 `matrix.v1.run`: `run_id`, `status`, `components` (how each ended: `completed`, `stopped`,
 `failed`, `cancelled`, `skipped`, `reused`, with `attempts` when retried), `failures`, `releases`,
 `location` and `warnings`. A run that fails exits 8 (`run_failed`) and still prints the
@@ -586,7 +637,10 @@ With the default store a run is a directory under `.matrix/runs/<run_id>/`:
   rows behind it (`sessions`);
 - `events.jsonl`: the run's events, telemetry: lossy by design (`events_dropped` in
   `run.json` says how many are missing), so never read a fact from it. What a step that
-  failed was asked is on its session row (`task` or `prompt`).
+  failed was asked is on its session row (`task` or `prompt`);
+- `writer.lock`: an empty file the writing process holds a lock on while it lives. It stays
+  when the run ends, and `matrix run` does not list it: a reader tests the lock to tell a run
+  still going from one whose writer is gone. Leave it in place.
 
 ```bash
 jq . .matrix/runs/RUN_ID/run.json
@@ -704,7 +758,8 @@ def _reference_agents() -> str:
 ## Runtimes
 
 `matrix describe matrix.v1.agent-runtime.<type>` or `matrix.v1.model-runtime.<type>` prints
-each one's options. A mock is a stand-in: `stand_in: true` in `matrix catalog` and the plan.
+each one's options. A mock is a stand-in: `stand_in: true` in `matrix catalog` and
+`matrix plan --json`.
 
 Agent runtimes (`matrix.agent_runtimes`):
 
@@ -863,12 +918,93 @@ settings = matrix.load_config(MySettings, client_key="acme")  # the tiers, secti
 """
 
 
+def _reference_components() -> str:
+    points = _keys(sorted(MATRIX_POINTS))
+    needs = "\n".join(
+        f"  - `{need.name}: {need.type}`, {need.summary}"
+        + (" (components only)" if need.components_only else "")
+        + (" (beta)" if need.stability != "stable" else "")
+        for need in NEEDS.values()
+    )
+    return f"""\
+# Components in full
+
+The main skill has the protocol's four rules (kinds, wiring, `inputs`, returning) and an
+example that runs. This is the rest: what `ctx` gives a running component, and how a
+component becomes a type that config can name.
+
+## `ctx`, while a component runs
+
+- **`ctx.provide(kind, row)`** hands one row over while still running; when it returns the
+  row is checked, recorded and durable. Use it for long work: a run given a store
+  (`Executor().run(..., store=JsonlConstructStore(dir))`) and then killed keeps it.
+- **`ctx.attributed()`**: for work run in tasks side by side (trials in flight), open
+  `async with ctx.attributed() as trial:` in each task and hand its row over with
+  `ctx.provide(kind, row, sessions=trial.sessions())`: its ledger entry then names the agent
+  sessions and model calls of that task alone, never a neighbour's. Without it, a row names
+  every session the component ran since its last hand-over.
+- **`ctx.stopping`** is an `asyncio.Event` set when the run asks the component to finish
+  (its deadline, another component's failure, a cancel). Check it and return what you
+  have: it is recorded, and the component ends `stopped` (past its deadline, `failed`), not
+  `completed`, because what it returned may be partial; `--from` never reuses it. A
+  component that does not return is cancelled after the grace period.
+- **`ctx.defer(release)`** registers a sync or async release, called once when the run
+  ends, last first, whether it completed, failed or was cancelled.
+- **`ctx.emit`, `ctx.measure`, `ctx.span`** are telemetry under your own namespace
+  (`acme.*`; `matrix.*` is matrix's). They are never part of the result. OpenTelemetry
+  gets only the numbers and booleans among a `ctx.span`'s fields: a string is content.
+- **Configuration** arrives when the component is built, never through `run`.
+
+## Write and register a component
+
+Declare an entry point in the `matrix.extensions` group in the package's `pyproject.toml`:
+
+{_fence("toml", ENTRY_POINT)}
+
+Its value is `register(registry)`, which registers each component under a type URL in the
+package's own namespace (`acme` owns `acme.*`):
+
+{_fence("python", EXTENSION_EXAMPLE)}
+
+- The points matrix declares: {points}. Register a component at `component`.
+- `build` is called as `build(validated_config, **needs)`, or `build(**needs)` without a
+  `config` model. The needs it may declare, with `needs={{...}}`:
+{needs}
+- A runtime registers at `agent-runtime` or `model-runtime` and is held to that point's port
+  (`check` and async `run`; `check` and async `call`) when it is registered and when it is
+  built: one that lacks a member is a `config` error naming it. A mock declares
+  `stand_in=True`; a runtime over a package declares it as `drives=("<distribution>",)`, so a
+  tool can record that package's version (`matrix catalog --json` shows it). What only some
+  implementations do is a protocol of its own (`matrix.SupportsWarnings`,
+  `matrix.SupportsAclose`, ...), checked with `isinstance`; an agent runtime declares what
+  its sessions do (skills, file writes) as `capabilities=` when it registers.
+- `matrix.testing` holds a conformance suite per port (`AgentRuntimeConformance`,
+  `ConstructStoreConformance`, `ComponentConformance`, ...): subclass it in a test, say how
+  to build yours, and pytest runs what the port promises against it.
+- An extension that fails to import or register is quarantined: its entries are dropped,
+  the others load, and `matrix catalog` lists it as `FAILED`.
+
+Install the package beside matrix, name the component in config (`components:`, a `{{name,
+type, config}}` entry whose `type` is its type URL) and run `matrix check`.
+
+## matrix as a library
+
+{_fence("bash", LIBRARY)}
+
+`import matrix` then works as in the examples. Each runtime's package (the Claude Agent SDK,
+pydantic-ai, hardline) and the OpenTelemetry SDK with its OTLP/HTTP exporter are installed
+with it and imported only when what uses them is built (hardline's types also when a registry
+that reads payload types loads).
+"""
+
+
 _RENDERERS = {
     "config": _reference_config,
     "agents": _reference_agents,
     "running": _reference_running,
     "telemetry": _reference_telemetry,
     "loading": _reference_loading,
+    "components": _reference_components,
 }
 
 
@@ -891,21 +1027,26 @@ def render(version: str, name: str | None = None) -> str:
     if name is not None:
         return reference(name)
     lead = (
-        f"# matrix {version}: components wired by kind, composed from config\n\n"
-        "matrix runs components wired by the kinds of data they exchange, records every row "
-        "as the run goes, and composes agents, runtimes and a store from config. The "
-        "`matrix` command inspects what is installed, checks and plans a config, and runs it."
+        f"# matrix {version}: steps wired by the data they exchange, every row recorded\n\n"
+        "matrix runs a config of steps: agent sessions, single model calls, and components "
+        "written in Python. Each step says which kinds of data it needs and which it produces; "
+        "matrix works out the order from that, runs the steps, and writes every row a step "
+        "hands over into the run's record as the run goes. A person picks matrix over a script "
+        "when they must be able to show afterwards what each step was sent and what it "
+        "answered: an agent lists the claims in a diff, a model rates them, and the record "
+        "holds the diff, the task as sent, both replies, and which call produced each row."
     )
     sections = [
         _frontmatter(version),
         lead,
         _when(),
         _install(version),
-        _protocol(),
-        _extension(),
+        _first_run(),
         _config(),
         _commands(),
+        _reading(),
         _errors(),
+        _component(),
         _references(),
     ]
     return "\n\n".join(sections) + "\n"

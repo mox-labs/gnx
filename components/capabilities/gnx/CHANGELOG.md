@@ -1,5 +1,27 @@
 # Changelog — gnx
 
+## 0.3.0 — 2026-12-14
+
+### Changed
+
+- **`gnx --skill` is where an agent starts.** It says what each tool is for and what it is
+  the wrong tool for (`ix`, `recon`, `matrix`, `hardline`, `dao`), in one table that also
+  says which are installed here and by what; how to work out with the person which one fits,
+  or that none does; what needs the person's yes first (installing, writing in their project,
+  the network, money, a command they have not seen); and to read the chosen tool's guide and
+  do its first example. It said how gnx composes commands and listed each one only by the
+  distribution that declared it, so a first reader could not tell which tool a job was for.
+  `gnx list` and `gnx build`, which need a clone of the repository, are two lines at the end.
+- **`gnx --help` says what each of those commands is for**, where it said "gnx-sdk's command
+  line" for every one. A command from outside the family is listed by who declares it.
+
+### Added
+
+- **`gnx-sdk`, a second command**: gnx itself, which with no arguments prints the guide. So
+  `uvx gnx-sdk` shows an agent where to start with nothing installed, and
+  `uvx gnx-sdk <tool> ...` runs any tool the same way. In 0.0.1 `uvx gnx-sdk` was refused,
+  no command having that name.
+
 ## 0.2.0 — 2026-12-14
 
 ### Changed

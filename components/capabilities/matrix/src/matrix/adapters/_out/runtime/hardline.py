@@ -131,14 +131,12 @@ class HardlineModelRuntime:
     @property
     def resolved(self) -> dict[str, Any]:
         """The registry this runtime resolved, from ``models`` or hardline's own tiers: what
-        decides which model answers a name. Keys (``api_key``) are left out."""
+        decides which model answers a name. Each row is as hardline lists it
+        (``ModelSpec.shown``): no ``api_key``, a password in ``base_url`` or ``proxy`` masked."""
         registry = self._runtime.registry
         return {
             "default": registry.default,
-            "models": {
-                name: registry.get(name).model_dump(mode="json", exclude={"api_key"})
-                for name in registry.names()
-            },
+            "models": {name: registry.get(name).shown() for name in registry.names()},
         }
 
     async def aclose(self) -> None:

@@ -143,7 +143,12 @@ class DuckdbQuery:
         last = archives[-1]
         tables = _grouped([_sealed(self._files.tables(a)) for a in archives])
         if not tables:
-            raise NotFoundError(f"no tables in archive {last.id} of {last.mission}")
+            raise NotFoundError(
+                f"no tables in archive {last.id} of {last.mission}",
+                fix=f"recon status {last.mission} --json shows this archive's state and each "
+                "table's error with its fix: a table that failed is not kept, and one still "
+                "being written cannot be read yet. Fix the cause, then collect again",
+            )
         before: dict[str, list[TableFile]] = {}
         if baseline is not None:
             before = _grouped([_sealed(self._files.tables(baseline))])

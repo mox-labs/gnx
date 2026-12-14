@@ -43,7 +43,7 @@ from pathlib import Path
 from typing import Any
 
 NAME = "gnx-sdk"
-VERSION = "0.0.1"
+VERSION = "0.0.2"
 DESCRIPTION = (
     "Tools and libraries that make agents more effective and their work inspectable: "
     "every gnx capability in one distribution"

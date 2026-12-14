@@ -30,7 +30,10 @@ ix report <path>       # the latest run's report again, computed from its record
 `validate` and `plan` run nothing. Read the plan before you register: its `Trials` are what
 a run will do, and `Requires` what it needs of this host, each line `yes` or `NO`. When one
 is `NO`, the plan ends with `Runnable: no` and the fix for each; otherwise there is no
-`Runnable` line.
+`Runnable` line. `Requires` checks what can be checked with nothing started (a program on
+`PATH`, a file, a runtime that builds), never a login, a key or that a provider answers: a
+plan that would call a model says so under `Model calls`, and its `Next:` line names the dry
+run (`ix run <path> --dry-run`) before a registration.
 
 Register before you run: the registration is what the verdict is held to, so a margin
 cannot move once the numbers are in. `ix run` refuses an experiment that is not registered

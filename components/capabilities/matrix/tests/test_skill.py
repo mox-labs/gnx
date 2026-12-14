@@ -41,9 +41,14 @@ from matrix.adapters._in.skill import (
     CONFIG_KEYS,
     ENTRY_POINT,
     EXTENSION_EXAMPLE,
+    FIRST_RUN,
+    INPUT_FILE,
+    INPUT_LINE,
     REFERENCES,
+    RUN_OUTPUT,
     TIERS,
 )
+from matrix.domain import errors
 
 #: Claude Code keeps the first 5,000 tokens of an invoked skill after compaction. Tokens are
 #: estimated here at 4 characters each, which is an estimate, not a tokenizer's count.
@@ -83,18 +88,23 @@ def test_the_frontmatter_parses_with_the_portable_keys_and_the_installed_version
 def test_all_of_it_is_within_the_first_5000_tokens_in_this_order() -> None:
     skill = matrix.skill()
     assert len(skill) < FIRST_TOKENS_AS_CHARS
+    # What a config-only first use needs comes before a component in Python; registering one
+    # is in the `components` reference. (The order was protocol, registering, then config.)
     headings = [
         "## When to use matrix",
         "## Install and check",
-        "## The component protocol",
-        "## Write and register a component",
+        "## A first run",
         "## Config",
         "## Commands, in the order they are used",
+        "## Reading a run",
         "## Errors and exit codes",
+        "## A component in Python",
         "## References",
     ]
     positions = [skill.index(heading) for heading in headings]
     assert positions == sorted(positions)
+    assert skill.index("```yaml") < 3_500, "the first runnable config is near the top"
+    assert "## Write and register a component" in matrix.skill("components")
 
 
 def test_every_command_it_names_exists() -> None:
@@ -162,19 +172,27 @@ def test_there_are_no_extras_to_name() -> None:
     assert "matrix[" not in matrix.skill() and "There are no extras." in matrix.skill()
 
 
-def test_the_install_lines_name_this_release_by_its_tag() -> None:
-    """matrix is installed from the repository, never a package index: every install line
-    pins the tag of the release it belongs to, so a reader gets the matrix the skill
-    describes. A version bump without the tag fails here."""
-    tag = f"matrix-v{matrix.__version__}"
-    source = (
-        f"git+https://github.com/mox-labs/gnx@{tag}#subdirectory=components/capabilities/matrix"
-    )
+def test_the_install_lines_name_gnx_sdk_and_no_tag() -> None:
+    """matrix arrives as part of ``gnx-sdk``, so the skill and its references install that
+    and name no git tag: a tag beside ``matrix --version`` read as two different releases.
+    The version the text shows is the installed one, read when it is printed."""
     text = matrix.skill()
-    assert f'uv add "matrix @ {source}"' in text
-    assert f'uv tool install "{source}"' in text
-    assert f'uv run --with "matrix @ {source}"' in text
-    assert "pip install" not in text
+    assert "uv tool install gnx-sdk" in text and "uvx --from gnx-sdk matrix --skill" in text
+    assert f"matrix --version                  # {matrix.__version__}" in text
+    library = matrix.skill("components")
+    assert "uv add gnx-sdk" in library and "uv run --with gnx-sdk python script.py" in library
+    for name in (None, *REFERENCES):
+        printed = matrix.skill(name)
+        assert "git+https" not in printed and "pip install" not in printed, name
+        assert "matrix-v" not in printed, name
+
+
+def test_the_release_tag_is_this_version_s() -> None:
+    """The repair fixes (``dependency_missing``) still name the from-a-tag install of matrix
+    alone, so the tag is held to the package's version here, as the skill's install lines
+    held it before they named ``gnx-sdk``. A version bump without the tag fails."""
+    assert f"matrix-v{matrix.__version__}" == errors.RELEASE_TAG
+    assert errors.RELEASE_TAG in errors.SOURCE and errors.SOURCE in errors.REQUIREMENT
 
 
 def test_the_points_and_needs_are_what_composition_hands_over() -> None:
@@ -196,7 +214,7 @@ def test_the_component_example_runs_as_written() -> None:
 
 
 def test_the_extension_example_registers_wires_runs_and_refuses_an_unknown_key() -> None:
-    skill = matrix.skill()
+    skill = matrix.skill("components")  # registering moved there from the main text
     assert f"```python\n{EXTENSION_EXAMPLE.rstrip()}\n```" in skill
     assert f"```toml\n{ENTRY_POINT.rstrip()}\n```" in skill
     group = tomllib.loads(ENTRY_POINT)["project"]["entry-points"]["matrix.extensions"]
@@ -261,6 +279,113 @@ def test_the_config_example_composes_and_checks(
     assert call["prompt"].startswith("Rate:\n") and call["text"] == '{"score": 4}'
 
 
+def test_the_first_run_runs_as_written_and_prints_what_the_skill_shows(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The example stopped at the config: an agent had to guess the input file and the run
+    line. The skill now shows both and what the run prints, and each is held to this build."""
+    skill = matrix.skill()
+    assert f"```bash\n{FIRST_RUN.rstrip()}\n```" in skill
+    assert f"```text\n{RUN_OUTPUT.rstrip()}\n```" in skill
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(Path, "home", lambda: tmp_path / "home")
+    monkeypatch.delenv("MATRIX_CONFIG", raising=False)
+    (tmp_path / "matrix.yaml").write_text(CONFIG_EXAMPLE)
+    commands = [line.split("#")[0].strip() for line in FIRST_RUN.splitlines()]
+    assert commands[0] == f"echo '{INPUT_LINE}' > {INPUT_FILE}"
+    (tmp_path / INPUT_FILE).write_text(INPUT_LINE + "\n")
+    printed = []
+    for command in commands[1:]:
+        assert command.startswith("matrix "), command
+        assert main(command.split()[1:]) == 0, command
+        printed.append(capsys.readouterr().out)
+    assert printed[0].startswith("ok: ") and printed[0].rstrip().endswith("(nothing was called)")
+    assert "agent calls: 1 to 1" in printed[1] and "model calls: 1 to 1" in printed[1]
+    (run,) = (tmp_path / ".matrix" / "runs").iterdir()
+    # The kinds' lines come in no fixed order from one run to the next.
+    assert sorted(printed[2].replace(run.name, "RUN_ID").splitlines()) == sorted(
+        RUN_OUTPUT.splitlines()
+    )
+    reply = json.loads((run / "acme.v1.claim-reply.jsonl").read_text())
+    assert reply["task"] == "Claims in:\n+ b = 2"
+    assert sorted(p.name for p in run.iterdir() if p.name not in RUN_OUTPUT) == ["writer.lock"]
+    assert "`writer.lock`" in skill and "`writer.lock`" in matrix.skill("running")
+
+
+def _run_steps(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    steps: dict[str, dict[str, Any]],
+    rows: list[Any],
+) -> Path:
+    """A run of model ``steps`` on an echoing mock, given ``rows`` of ``acme.v1.item``."""
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(Path, "home", lambda: tmp_path / "home")
+    monkeypatch.delenv("MATRIX_CONFIG", raising=False)
+    components = [
+        {"name": name, "type": "matrix.v1.model-step", "config": {"runtime": "echo", **config}}
+        for name, config in steps.items()
+    ]
+    config = {
+        "matrix": {
+            "model_runtimes": {"echo": {"type": "mock"}},
+            "inputs": ["acme.v1.item"],
+            "components": components,
+        }
+    }
+    (tmp_path / "matrix.yaml").write_text(yaml.safe_dump(config))
+    (tmp_path / "rows.jsonl").write_text("".join(json.dumps(row) + "\n" for row in rows))
+    assert main(["run", "--input", "acme.v1.item=rows.jsonl", "--run-id", "r"]) == 0
+    return tmp_path / ".matrix" / "runs" / "r"
+
+
+@pytest.mark.parametrize(
+    ("rows", "filled"),
+    [
+        (["some text"], "some text"),
+        ([{"id": 7}], '{\n  "id": 7\n}'),
+        (["some text", {"id": 7}], '[\n  "some text",\n  {\n    "id": 7\n  }\n]'),
+    ],
+)
+def test_a_placeholder_is_filled_as_the_skill_says(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, rows: list[Any], filled: str
+) -> None:
+    """A string as its text, any other value as indented JSON, several rows as one JSON list;
+    and the input file is JSON values, one a line."""
+    text = " ".join(matrix.skill().split())
+    assert "a string as its text, any other value as indented JSON; several rows as one" in text
+    step = {"inputs": {"item": "acme.v1.item"}, "prompt": "Item:\n{item}"}
+    record = _run_steps(tmp_path, monkeypatch, {"show": step}, rows)
+    call = json.loads((record / "matrix.v1.model-call.jsonl").read_text())
+    assert call["prompt"] == f"Item:\n{filled}"
+
+
+def test_a_step_with_no_inputs_and_a_reply_left_as_text_are_as_the_skill_says(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``inputs: {}`` with a literal prompt requires nothing; without ``output`` the reply is
+    text in the ``response`` row and no other kind is provided; left out, ``inputs`` requires
+    ``matrix.v1.prompt`` (an agent step ``matrix.v1.task``)."""
+    text = " ".join(matrix.skill().split())
+    assert "writes `inputs: {}` and a literal `task` or `prompt`" in text
+    assert "an agent step then requires `matrix.v1.task`, a model step `matrix.v1.prompt`" in text
+    step = {"inputs": {}, "prompt": "Say hi", "response": "acme.v1.hi"}
+    record = _run_steps(tmp_path, monkeypatch, {"hi": step}, ["unused"])
+    call = json.loads((record / "acme.v1.hi.jsonl").read_text())
+    assert (call["prompt"], call["text"]) == ("Say hi", "mock::Say hi")
+    assert {p.name for p in record.glob("acme.*")} == {"acme.v1.hi.jsonl", "acme.v1.item.jsonl"}
+    assert matrix.ModelStepConfig().inputs == {"prompt": "matrix.v1.prompt"}
+    assert matrix.AgentStepConfig(agent="a").inputs == {"task": "matrix.v1.task"}
+
+
+def test_matrix_s_own_component_types_are_the_two_steps() -> None:
+    """The skill says there is no shell or fixed-text step: matrix registers two types."""
+    registry = matrix.default_registry(discover=False)
+    own = {e.type_url for e in registry.entries("component")}
+    assert own == {"matrix.v1.agent-step", "matrix.v1.model-step"}
+    assert "`matrix.v1.agent-step` and `matrix.v1.model-step`" in " ".join(matrix.skill().split())
+
+
 def test_the_agents_reference_steps_are_valid_steps() -> None:
     agent_block, model_block = _fenced(matrix.skill("agents"), "yaml")
     (step,) = yaml.safe_load(agent_block)
@@ -289,7 +414,8 @@ def test_an_unknown_reference_is_a_usage_error_listing_the_references(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     assert main(["--skill", "-r", "nope"]) == 2
-    assert "References: config, agents, running, telemetry, loading" in capsys.readouterr().err
+    listed = "References: config, agents, running, telemetry, loading, components"
+    assert listed in capsys.readouterr().err
     with pytest.raises(matrix.UsageError) as raised:
         matrix.skill("nope")
     assert raised.value.details["allowed"] == list(REFERENCES)

@@ -1,6 +1,6 @@
 [project]
 name = "gnx"
-version = "0.2.0"
+version = "0.3.0"
 description = "The gnx command line: the installed components' commands as one, and the catalog CLI that projects components into Claude Code plugins"
 readme = "README.md"
 requires-python = ">=3.12"
@@ -19,6 +19,8 @@ dependencies = [
 
 [project.scripts]
 gnx = "gnx.adapters._in.cli:main"
+# The published distribution's name as a command, so `uvx gnx-sdk` runs with no `--from`.
+gnx-sdk = "gnx.adapters._in.cli:sdk"
 
 [build-system]
 requires = ["hatchling"]

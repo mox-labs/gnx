@@ -40,6 +40,7 @@ from hardline.adapters._out._classify import classify
 from hardline.adapters._out._clients import LoopClients
 from hardline.adapters._out._scrub import scrub
 from hardline.domain.errors import BackendError, ConfigError
+from hardline.domain.types import shown_url
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -78,7 +79,8 @@ def client_timeout(spec: Endpoint) -> httpx2.Timeout:
 
 
 def location_problems(spec: Endpoint) -> list[str]:
-    """``base_url: ...`` when the row's location is missing or not an http(s) URL."""
+    """``base_url: ...`` when the row's location is missing or not an http(s) URL. A refused
+    value is never echoed, since a URL can carry a password."""
     if not spec.base_url:
         return [
             "base_url: not set. build_runtime writes each backend's default into its rows; "
@@ -86,10 +88,10 @@ def location_problems(spec: Endpoint) -> list[str]:
         ]
     try:
         url = httpx2.URL(spec.base_url)
-    except httpx2.InvalidURL as e:
-        return [f"base_url: {spec.base_url!r} is not a URL: {e}"]
+    except httpx2.InvalidURL:
+        return ["base_url: not a URL"]
     if url.scheme not in ("http", "https") or not url.host:
-        return [f"base_url: {spec.base_url!r} must be an http:// or https:// URL"]
+        return ["base_url: must be an http:// or https:// URL"]
     return _proxy_problems(spec.proxy)
 
 
@@ -155,7 +157,7 @@ class Http:
         problems = location_problems(spec)
         if problems or spec.base_url is None:
             raise ConfigError("\n".join(f"models.{spec.name}.{problem}" for problem in problems))
-        where = f"model {spec.name!r} ({spec.backend} → {spec.base_url})"
+        where = f"model {spec.name!r} ({spec.backend} → {spec.shown_base_url})"
         try:
             response = await self._client(spec, spec.base_url).post(
                 path, json=body, headers=dict(headers)
@@ -171,7 +173,7 @@ class Http:
             raise BackendError(
                 f"{where}: {type(e).__name__}: {scrub(str(e), api_key)}",
                 reason="unavailable",
-                fix=f"check that a server is listening at {spec.base_url} (start it, for a "
+                fix=f"check that a server is listening at {spec.shown_base_url} (start it, for a "
                 f"local model server), or point models.{spec.name}.base_url at one that is",
             ) from None
         except httpx2.TransportError as e:
@@ -212,15 +214,16 @@ def _redirected(spec: Endpoint, path: str, response: httpx2.Response) -> ConfigE
     location = response.headers.get("location")
     if not location:
         return ConfigError(
-            f"{key}: {spec.base_url} answered HTTP {response.status_code}, a redirect with no "
-            "Location; hardline does not follow redirects",
+            f"{key}: {spec.shown_base_url} answered HTTP {response.status_code}, a redirect with "
+            "no Location; hardline does not follow redirects",
             fix=f"set {key} to where the endpoint is now",
         )
-    moved = str(response.request.url.join(location))
+    # Joined to the request's URL, so it can hold the row's password: shown masked.
+    moved = shown_url(str(response.request.url.join(location))) or ""
     suffix = "/" + path
     base = moved[: -len(suffix)] if moved.endswith(suffix) else None
     return ConfigError(
-        f"{key}: {spec.base_url} answered HTTP {response.status_code}, redirecting to "
+        f"{key}: {spec.shown_base_url} answered HTTP {response.status_code}, redirecting to "
         f"{moved!r}. hardline does not follow redirects, which would send the key along",
         fix=(
             f"set {key} to {base!r}"

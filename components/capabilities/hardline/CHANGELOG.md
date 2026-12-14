@@ -1,5 +1,35 @@
 # Changelog — hardline
 
+## 0.4.0 — 2026-12-14
+
+### Security
+
+- **A value hardline refuses is no longer printed back.** With `--json`, the error envelope's
+  `problems[].got` carried the value of any field that failed validation, so a config holding a
+  literal `api_key` had the key written to stderr by `check`, `complete` and `models`
+  (`"got": "sk-..."`). `got` is now `null` for `api_key`, `base_url`, `proxy` and `options`. A
+  `base_url` that is not an http(s) URL was quoted in its message, password included; the
+  message now says only what is wrong. A YAML syntax error quoted the offending line, which
+  could be the line holding a key; it now gives the problem with its line and column, and
+  `syntax error` in place of a PyYAML sentence that quotes a token (`found undefined alias
+  'sk-...'`).
+- **A password inside a `base_url` or `proxy` is shown as `***@`.** `hardline models --json`,
+  the `shared_fate` warning of `check`, and a failed call's message and `fix` (a redirect's
+  target included) showed `user:password@` as the row wrote it. The request still goes to the
+  URL as written. `ModelSpec.shown()` is the row as hardline lists it, for a host that lists
+  rows itself.
+
+### Changed
+
+- **`hardline --skill` is written for a first use.** It opens with what hardline is for and a
+  first result that needs no key or network (a registry with one `mock` row, `check`,
+  `complete`), and says what that result does not show. New: how to set up a registry when
+  asked for one, the three installed backends and that ollama, mlx_lm.server, OpenAI and Gemini
+  are reached through `openai-compat`, both key references (`env:` and `file:`), the order the
+  three config files are merged in, how to switch the model behind a name, `''` for the default
+  row, an example of `fallbacks` and `limits`, and where `extract` lives (the Python library;
+  there is no such command). The description no longer promises a backend per family.
+
 ## 0.3.2 — 2026-12-14
 
 ### Added

@@ -1,6 +1,6 @@
 # Config Patterns
 
-Complete config examples for common recon use cases. Copy, adapt, write to `.recon/<mission>/config.yaml`.
+Complete config examples for common recon use cases. Copy one into a file of your own, adapt it, and create the mission from it: `recon init <mission> -c <file>` (after a later edit, add `--replace`). recon keeps its copy as the mission's config and reads that.
 
 ## Contents
 
@@ -51,7 +51,7 @@ collectors:
 recon query team "SELECT p.name, t.lead FROM people p JOIN teams t USING (team)" --json
 ```
 
-Run again, each survey writes a whole new archive: the latest holds no duplicates, and `--archive <id>` reads an earlier one. `people_changes` holds what changed, by `id`: on the mission's first survey every record is an `insert`; with `changes:` added to a mission that has archives already, the next survey writes one `rebaselined` row and nothing else, and changes are told from the survey after it. A PDF, DOCX or XLSX file a record names becomes markdown through `$markitdown` (`-r normalize-spec`); a `file` source is for `tail` alone (`-r streaming`).
+Run again, each survey writes a whole new archive: the latest holds no duplicates, and `--archive <id>` reads an earlier one. `people_changes` holds what changed, by `id`: on the mission's first survey every record is an `insert`; with `changes:` added to a mission that has archives already, the next survey writes one `rebaselined` row and nothing else, and changes are told from the survey after it. A file a record names is read through `$markitdown` (`-r normalize-spec`): a text or markdown file as its own text, a PDF, DOCX or XLSX file as markdown; `recon --skill`, Files on disk, has the mission for a folder of notes, a record a file. A `file` source is for `tail` alone (`-r streaming`).
 
 ## Code Mining (Multi-Repo)
 

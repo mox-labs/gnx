@@ -4,7 +4,9 @@ The map is read by the workspace's shared checker (``components/capabilities/_te
 its siblings' are. Each rule has a planted violation, so a check that stopped biting fails
 here. Two things a prefix allowance cannot say are checked beside it: the command line
 reaches gnx only by ``gnx.__all__``, and no gnx source names a package that declares a gnx
-command, since gnx composes components through the ``gnx.commands`` contract alone.
+command, since gnx composes components through the ``gnx.commands`` contract alone. The one
+table of what each family command is for, and the guide that prints it, are the exception
+(design record, 2026-12-14, section 2).
 """
 
 from __future__ import annotations
@@ -41,12 +43,16 @@ def test_the_command_line_reaches_gnx_through_its_public_names_alone() -> None:
     assert reaches_outside(driving, "gnx", gnx.__all__) == []
 
 
-def test_no_gnx_source_names_a_package_that_declares_a_gnx_command() -> None:
+#: Where gnx says what each family command is for: words about them, and no import of them.
+PURPOSES = {SRC / "domain" / "routes.py", SRC / "assets" / "SKILL.md"}
+
+
+def test_only_the_routes_and_the_guide_name_a_package_that_declares_a_command() -> None:
     roots = {ep.module.split(".")[0] for ep in entry_points(group="gnx.commands")} - {"gnx"}
     named = [
         f"{path.relative_to(PACKAGE)}: {root}"
         for path in sorted(SRC.rglob("*"))
-        if path.is_file() and path.suffix in {".py", ".md"}
+        if path.is_file() and path.suffix in {".py", ".md"} and path not in PURPOSES
         for root in sorted(roots)
         if re.search(rf"\b{re.escape(root)}\b", path.read_text(encoding="utf-8"))
     ]

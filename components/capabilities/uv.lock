@@ -878,7 +878,7 @@ wheels = [
 
 [[package]]
 name = "dao"
-version = "0.1.1"
+version = "0.2.0"
 source = { editable = "dao" }
 dependencies = [
     { name = "click" },
@@ -1158,7 +1158,7 @@ wheels = [
 
 [[package]]
 name = "gnx"
-version = "0.2.0"
+version = "0.3.0"
 source = { editable = "gnx" }
 dependencies = [
     { name = "click" },
@@ -1205,7 +1205,7 @@ wheels = [
 
 [[package]]
 name = "hardline"
-version = "0.3.2"
+version = "0.4.0"
 source = { editable = "hardline" }
 dependencies = [
     { name = "httpx2" },
@@ -1299,7 +1299,7 @@ wheels = [
 
 [[package]]
 name = "ix"
-version = "0.10.0"
+version = "0.11.0"
 source = { editable = "ix" }
 dependencies = [
     { name = "httpx2" },
@@ -1326,7 +1326,7 @@ requires-dist = [
 
 [[package]]
 name = "ix-cosmic-ray"
-version = "0.2.0"
+version = "0.2.1"
 source = { editable = "ix-cosmic-ray" }
 dependencies = [
     { name = "cosmic-ray" },
@@ -1670,7 +1670,7 @@ xlsx = [
 
 [[package]]
 name = "matrix"
-version = "0.11.0"
+version = "0.12.0"
 source = { editable = "matrix" }
 dependencies = [
     { name = "claude-agent-sdk" },
@@ -3000,7 +3000,7 @@ wheels = [
 
 [[package]]
 name = "recon"
-version = "0.20.0"
+version = "0.21.0"
 source = { editable = "recon" }
 dependencies = [
     { name = "duckdb" },

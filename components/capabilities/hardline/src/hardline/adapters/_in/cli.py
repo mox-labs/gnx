@@ -261,8 +261,7 @@ def models(as_json: bool) -> None:
     """List the configured models (* = the default)."""
     registry = load_registry(discover_sources(), discover_backends())
     if as_json:
-        hidden = {"api_key", "options"}
-        listing = [spec.model_dump(mode="json", exclude=hidden) for spec in registry]
+        listing = [{k: v for k, v in spec.shown().items() if k != "options"} for spec in registry]
         click.echo(json.dumps({"default": registry.default, "models": listing}, indent=2))
         return
     if not len(registry):

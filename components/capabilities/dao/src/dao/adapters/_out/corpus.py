@@ -16,7 +16,6 @@ from pathlib import Path
 
 from dao.domain.models import CorpusDomain, DomainType, Grounding
 
-DEFAULT_CORPUS = Path.home() / "mox" / "packages" / "dao-corpus"
 CATALOG_REL = Path("corpora") / "agent-craft" / "CATALOG.md"
 
 # | domain | type | status | sources | cnf | informs |
@@ -75,10 +74,9 @@ def parse_catalog(text: str) -> list[CorpusDomain]:
     return domains
 
 
-def load_catalog(corpus_root: Path | None = None) -> list[CorpusDomain]:
+def load_catalog(corpus_root: Path) -> list[CorpusDomain]:
     """Load the agent-craft catalog. Empty list when the corpus is absent."""
-    root = corpus_root or DEFAULT_CORPUS
-    catalog = root / CATALOG_REL
+    catalog = corpus_root / CATALOG_REL
     if not catalog.is_file():
         return []
     return parse_catalog(catalog.read_text(encoding="utf-8"))

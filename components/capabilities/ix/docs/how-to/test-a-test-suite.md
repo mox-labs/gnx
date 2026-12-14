@@ -14,7 +14,7 @@ package, then shows what each step does. It calls no model.
   `--with`:
 
   ```bash
-  uv tool install "git+https://github.com/mox-labs/gnx@ix-v0.10.0#subdirectory=components/capabilities/ix" --with "git+https://github.com/mox-labs/gnx@ix-cosmic-ray-v0.2.0#subdirectory=components/capabilities/ix-cosmic-ray"
+  uv tool install "git+https://github.com/mox-labs/gnx@ix-v0.11.0#subdirectory=components/capabilities/ix" --with "git+https://github.com/mox-labs/gnx@ix-cosmic-ray-v0.2.1#subdirectory=components/capabilities/ix-cosmic-ray"
   ```
 
   From a clone, `uv --project components/capabilities run ix …` has it already.

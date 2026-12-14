@@ -10,9 +10,9 @@ Install it from this repository:
 
 ```bash
 # the matrix command, at the release's tag
-uv tool install "git+https://github.com/mox-labs/gnx@matrix-v0.11.0#subdirectory=components/capabilities/matrix"
+uv tool install "git+https://github.com/mox-labs/gnx@matrix-v0.12.0#subdirectory=components/capabilities/matrix"
 # the library, in a uv project
-uv add "matrix @ git+https://github.com/mox-labs/gnx@matrix-v0.11.0#subdirectory=components/capabilities/matrix"
+uv add "matrix @ git+https://github.com/mox-labs/gnx@matrix-v0.12.0#subdirectory=components/capabilities/matrix"
 ```
 
 From a clone:

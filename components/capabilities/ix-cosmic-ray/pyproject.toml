@@ -1,6 +1,6 @@
 [project]
 name = "ix-cosmic-ray"
-version = "0.2.0"
+version = "0.2.1"
 description = "cosmic-ray's mutation operators as an ix mutant source: mutants for ix mutants sample, made with cosmic-ray as a generator library only"
 readme = "README.md"
 requires-python = ">=3.12"
@@ -25,7 +25,7 @@ classifiers = [
 dependencies = [
     # This repository's ix, whose extension contract (ix.extension) the source is written
     # against, bounded to the minor it is built against: before 1.0 a minor may break it.
-    "ix>=0.10,<0.11",
+    "ix>=0.11,<0.12",
     # The generator: its operators, its AST walk and mutate_code. Pinned to the minor whose
     # API was checked (operator_names, get_operator, Operator.arguments and
     # mutation_positions, ast_nodes, get_ast, mutate_code); none of it is documented as stable.

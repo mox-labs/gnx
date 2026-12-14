@@ -1,5 +1,49 @@
 # Changelog — recon
 
+## 0.21.0 — 2026-12-14
+
+### Changed
+
+- **`recon --skill` is ordered for a first use.** What recon is for, when not to use it, a
+  first example, the loop, the collector types, files on disk and the query come first; the
+  errors and exit codes follow; the mission file's keys, normalize, streams, ranges, captures
+  and telemetry come after. The first example runs in any directory with nothing but a shell
+  (it ran `git log`, and failed outside a repository), and the text says what its stand-in
+  shows and what it does not.
+- **The skill names no version and no git tag.** Its title and frontmatter carried the
+  package's own version, which matched neither `recon --version` inside `gnx-sdk` nor a
+  plugin copy read beside another install. It now says once how to get the command
+  (`uv tool install gnx-sdk`, or `uvx --from gnx-sdk recon ...`) and how to check
+  (`recon --version`). The README keeps the from-a-tag install of recon alone.
+- **`recon --skill -r collectors` is new**: each collector type in full (retries, rate limits,
+  timeouts, deadlines, what fails a table), credentials in full, and the two ways to collect
+  from an MCP server. That text was in the main skill, which keeps a one-line table of the
+  types and what a `cli` collector does. The two response shapes a probe meets (records under
+  a key, an object keyed by data) moved, with the arXiv mission, to `-r normalize-spec`.
+
+### Added to the skill
+
+- **Files on disk**: a `local` source is a directory, a `cli` collector reads files by running
+  a command there, and a `file` source is for `tail` alone; with a mission for a folder of
+  notes, a record a file, read through `$markitdown`. A text or markdown file comes back
+  through `$markitdown` as its own text, which `-r normalize-spec` now says.
+- **Which config is read**: every command after `init` reads the copy under
+  `.recon/<name>/`, never the file it was copied from; `-r config-patterns` no longer says
+  to write that copy by hand.
+- **A `cli` collector with no `source:`** runs in every `local` source's directory once the
+  mission has a catalog; the text says so where the type is introduced, with the mission for
+  a command that belongs to no directory.
+- Each field of the plan document is named, with which to read first; how to list an
+  archive's tables and a table's columns (`SHOW TABLES`, `DESCRIBE <table>`); that
+  `normalize:` cannot split a line, with the SQL that does; and what to ask the person
+  before a survey.
+
+### Fixed
+
+- **A query of an archive that holds no table says what to do.** It was `not_found` with a
+  null `fix` (a survey whose every table failed, then a query). The fix now names
+  `recon status <mission> --json`, which shows each table's error.
+
 ## 0.20.0 — 2026-12-14
 
 ### Changed (breaking)
