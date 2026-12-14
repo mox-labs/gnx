@@ -91,7 +91,8 @@ class _Composed(click.Group):
         def run(prog: str, args: list[str]) -> int:
             return gnx.run_command(declaration, prog, args, quiet="--json" in args)
 
-        help_ = f"{declaration.distribution}'s command line (gnx {cmd_name} --help)"
+        what = gnx.PURPOSE.get(cmd_name, "its guide says what it is for")
+        help_ = f"{what} ({declaration.distribution}; gnx {cmd_name} --skill)"
         return _Declared(cmd_name, help_, run)
 
     def format_commands(self, ctx: click.Context, formatter: click.HelpFormatter) -> None:
@@ -158,11 +159,11 @@ def _print_version(ctx: click.Context, _: click.Parameter, given: bool) -> None:
 @click.option("--skill", is_flag=True, help="Print how to use gnx (for an agent), then exit")
 @click.pass_context
 def main(ctx: click.Context, skill: bool) -> None:
-    """gnx — one command line for the components installed beside it, and the catalog CLI:
-    list the components and project them into Claude Code plugins.
+    """gnx — one command line for the tools installed beside it. `gnx --skill` says what each
+    is for and how to start; `gnx <command> --skill` prints that tool's guide.
 
-    Each command below that an installed distribution declares runs exactly as its own
-    executable does; `gnx <command> --skill` prints its guide, where it has one.
+    Each command an installed distribution declares runs exactly as its own executable does.
+    `list` and `build` are for a clone of the gnx repository.
     """
     if skill:
         click.echo(gnx.skill(main._found(ctx)), nl=False)
@@ -253,6 +254,12 @@ def build_cmd(check: bool) -> None:
     )
     for name, counts in outcome.counts.items():
         console.print(f"  • {name:<20} [dim]{', '.join(counts) or 'no components'}[/]")
+
+
+def sdk() -> None:
+    """``gnx-sdk``, the distribution's own name as a command, so ``uvx gnx-sdk`` needs no
+    ``--from``: gnx itself, which with no arguments prints the guide an agent starts from."""
+    main(args=sys.argv[1:] or ["--skill"], prog_name="gnx")
 
 
 if __name__ == "__main__":

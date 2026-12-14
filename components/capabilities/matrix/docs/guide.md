@@ -163,7 +163,7 @@ Install the package into the environment matrix runs in, then run it:
 ```bash
 uv pip install -e ./acme           # into the venv that has matrix
 # or, for the matrix command installed as a uv tool:
-uv tool install --with-editable ./acme "git+https://github.com/mox-labs/gnx@matrix-v0.11.0#subdirectory=components/capabilities/matrix"
+uv tool install --with-editable ./acme "git+https://github.com/mox-labs/gnx@matrix-v0.12.0#subdirectory=components/capabilities/matrix"
 # or, from a clone of gnx (C=gnx/components/capabilities):
 uv pip install $C/matrix $C/hardline -e ./acme                    # a venv
 uv tool install $C/matrix --with $C/hardline --with-editable ./acme
@@ -222,12 +222,12 @@ tested, and tell uv where matrix comes from:
 [project]
 dependencies = [
     "pydantic>=2",
-    "matrix>=0.11,<0.12",  # before 1.0 a minor may break the contract
+    "matrix>=0.12,<0.13",  # before 1.0 a minor may break the contract
 ]
 
 # matrix is on no package index: resolve it from its repository, at its release tag
 [tool.uv.sources]
-matrix = { git = "https://github.com/mox-labs/gnx", rev = "matrix-v0.11.0", subdirectory = "components/capabilities/matrix" }
+matrix = { git = "https://github.com/mox-labs/gnx", rev = "matrix-v0.12.0", subdirectory = "components/capabilities/matrix" }
 ```
 
 Give the tag as `rev =`, so it matches the `@tag` of the install line below: written another
@@ -235,7 +235,7 @@ way (`branch =`, tried) uv reports "conflicting URLs for package `matrix`". A us
 installs matrix with your extension beside it:
 
 ```bash
-uv tool install "git+https://github.com/mox-labs/gnx@matrix-v0.11.0#subdirectory=components/capabilities/matrix" \
+uv tool install "git+https://github.com/mox-labs/gnx@matrix-v0.12.0#subdirectory=components/capabilities/matrix" \
   --with "acme @ git+https://github.com/you/acme@v0.1.0"
 # or into a project or venv: matrix resolves through acme's [tool.uv.sources]
 uv pip install "acme @ git+https://github.com/you/acme@v0.1.0"

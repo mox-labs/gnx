@@ -2,15 +2,12 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from pathlib import Path
 
 import pytest
 
 from dao.adapters._out.corpus import for_project, load_catalog, parse_catalog, projects
 from dao.domain.models import DomainType, Grounding
-
-if TYPE_CHECKING:
-    from pathlib import Path
 
 CATALOG = """\
 # Agent Craft — domains
@@ -80,7 +77,7 @@ def test_reads_the_real_catalog_if_present() -> None:
     The catalog states '43 figure, 33 craft' — if the parser drifts, this catches it
     against real data rather than a fixture.
     """
-    real = load_catalog()
+    real = load_catalog(Path.home() / "mox" / "packages" / "dao-corpus")
     if not real:
         pytest.skip("the dao corpus is not on this machine")  # the tests above still bind
     figures = sum(1 for d in real if d.type is DomainType.FIGURE)

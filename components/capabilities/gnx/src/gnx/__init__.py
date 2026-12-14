@@ -8,6 +8,7 @@ from gnx.composition import commands, components, project, run_command, version
 from gnx.domain.catalog import Component, check_layout
 from gnx.domain.commands import Commands, Declaration, refusal
 from gnx.domain.errors import EXIT_CODES, EXIT_MEANINGS, EXIT_NEXT, GnxError, Problem
+from gnx.domain.routes import PURPOSE
 from gnx.skill import skill
 
 
@@ -22,6 +23,7 @@ __all__ = [
     "EXIT_CODES",
     "EXIT_MEANINGS",
     "EXIT_NEXT",
+    "PURPOSE",
     "Commands",
     "Component",
     "Declaration",

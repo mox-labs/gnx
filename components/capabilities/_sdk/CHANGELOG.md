@@ -3,6 +3,20 @@
 One entry per release of `gnx-sdk`. An entry names the version of each package the release
 holds; what changed in a package is in that package's own changelog, under that version.
 
+## 0.0.2 — 2026-12-14
+
+Agent onboarding, and a security fix in hardline and matrix.
+
+- `uvx gnx-sdk` now runs: with no arguments it prints the guide an agent starts from, which
+  says what each tool is for and is not for, what needs the person's yes, and which one guide
+  to read next. `uvx gnx-sdk <tool> ...` runs a tool.
+- Every tool's `--skill` leads with a first result that needs no network and no key, and
+  names `gnx-sdk` as the install. `dao --skill` is new.
+- Security: hardline no longer prints a key or a URL password it refuses, and hardline and
+  matrix mask the `user:password@` part of a URL wherever they show one.
+- Holds matrix 0.12.0, hardline 0.4.0, ix 0.11.0, ix-cosmic-ray 0.2.1,
+  recon 0.21.0, dao 0.2.0 and gnx 0.3.0.
+
 ## 0.0.1 — 2026-12-14
 
 The first release: every gnx capability as one distribution on PyPI. Before it, each package

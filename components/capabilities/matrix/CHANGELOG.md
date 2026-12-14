@@ -2,6 +2,43 @@
 
 All notable changes to matrix. Versions follow semver; before 1.0 a minor may break.
 
+## 0.12.0 — 2026-12-14
+
+### Security
+
+- **A password written inside a URL of the config is no longer printed.** `matrix config` and
+  the `settings` of `matrix plan` (text and `--json`) printed a runtime's options as written,
+  so a hardline row's `base_url: https://user:password@host/v1` showed its password. Both now
+  show the user and password of every value that is a URL as `***`; the config is loaded and
+  used as written. The hardline runtime's `resolved` (public through `SupportsResolved`) is
+  each row as hardline lists it (`ModelSpec.shown()`), masked the same way: it enters a
+  component's fingerprint, so a run recorded with such a row is not reused by `--from` once.
+  A run with such a runtime composed, its step answered by a mock, wrote the password to no
+  file of its record before or after; a run that calls the row was not tried.
+
+### Changed
+
+- **`matrix --skill` is ordered for a config-only first use.** What matrix is for with one
+  use, when not to use it, a first run, config, the commands and reading a run come before
+  the errors and a component in Python. The first run is complete: the config, the input
+  file, the three commands and what `matrix run` prints. The text says what a run on the
+  mocks shows and what it does not, and what to ask the person before a run that calls a
+  model.
+- **`matrix --skill -r components` is new**: `ctx` in full, registering a component as an
+  extension, the needs, runtimes and conformance suites, and matrix as a library. That text
+  was in the main skill, which keeps the protocol's four rules and the example that runs.
+- **The install lines name `gnx-sdk`** (`uv tool install gnx-sdk`, `uv add gnx-sdk`), not a
+  git tag: the tag stood beside a `matrix --version` it did not match. The README keeps the
+  from-a-tag install of matrix alone.
+
+### Added to the skill
+
+- `response` and `output` explained once; that `inputs: {}` with a literal prompt is a step
+  that needs nothing, and what leaving `inputs` out requires; how a row fills a placeholder;
+  that `--input` reads JSON values a line, with an example; that matrix has no shell or
+  fixed-text step, and what to do instead; where a plan's answer is, and that no line says
+  "no problems"; `writer.lock` in a run's directory (`-r running`: it is meant to stay).
+
 ## 0.11.0 — 2026-12-14
 
 ### Changed (breaking)

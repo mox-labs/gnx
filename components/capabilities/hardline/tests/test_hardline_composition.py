@@ -673,3 +673,106 @@ def test_cli_check_reports_a_fallback_that_shares_its_primarys_fate(
     err = capsys.readouterr().err
     assert err.count("fallback 'b'") == 1  # said once, not again by the log
     assert "warning: models.a.fallbacks: fallback 'b'" in err
+
+
+_MOCK_ROW = {"backend": "mock", "model": "m", "family": "qwen"}
+_URL_ROW = {"backend": "openai-compat", "model": "m", "family": "qwen"}
+_CALLS = (["check"], ["complete", "q", "hi"])
+#: A config holding a secret hardline refuses, and the commands that refuse it. `models` lists
+#: rows without composing a runtime, so it refuses only what no registry can hold.
+_REFUSED: dict[str, tuple[Any, tuple[list[str], ...]]] = {
+    "a literal key": ({**_MOCK_ROW, "api_key": "sk-literal-0123456789"}, (*_CALLS, ["models"])),
+    "a key YAML reads as a number": ({**_MOCK_ROW, "api_key": 99123456789}, (*_CALLS, ["models"])),
+    "options of the wrong shape": (
+        {**_MOCK_ROW, "options": "sk-0123456789"},
+        (*_CALLS, ["models"]),
+    ),
+    "a proxy of the wrong shape": ({**_MOCK_ROW, "proxy": 99123456789}, (*_CALLS, ["models"])),
+    "a location with a password": ({**_URL_ROW, "base_url": "ftp://u:0123456789@h/v1"}, _CALLS),
+    "a proxy with a password": ({**_URL_ROW, "proxy": "http://u:0123456789@h"}, _CALLS),
+    # not YAML, so the parser's error is the one printed: beside the line, or of a token
+    "a line that is not YAML": ("api_key: sk-0123456789: oops", (*_CALLS, ["models"])),
+    "a key YAML reads as an alias": ("api_key: *sk-0123456789", (*_CALLS, ["models"])),
+    "a key YAML reads as a tag": ("api_key: !sk-0123456789", (*_CALLS, ["models"])),
+}
+
+
+@pytest.mark.parametrize(
+    ("row", "command"),
+    [
+        pytest.param(row, [*command, *flags], id=f"{name}, {' '.join([command[0], *flags])}")
+        for name, (row, commands) in _REFUSED.items()
+        for command in commands
+        for flags in ([], ["--json"])
+    ],
+)
+def test_a_refused_secret_is_never_printed(
+    row: Any,
+    command: list[str],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A value hardline refuses in a field that can hold a secret is in no output. Before: the
+    error envelope's ``problems[].got`` carried a literal ``api_key``, a refused ``base_url``
+    was quoted in its message, and a YAML syntax error quoted the line it was on."""
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.chdir(tmp_path)
+    text = yaml.safe_dump({"models": {"q": row}}) if isinstance(row, dict) else f"models:\n  {row}"
+    (tmp_path / "hardline.yaml").write_text(text)
+    assert main(command) == 3
+    out, err = capsys.readouterr()
+    assert "models.q" in err or "line 2" in err  # the error still says where to look
+    assert "0123456789" not in out and "99123456789" not in out
+    assert "0123456789" not in err and "99123456789" not in err
+
+
+_PASSWORD = "made-up-password"
+#: Rows hardline accepts whose location holds a password; ``far`` falls back to a row on the
+#: same server, so ``check`` warns with the location in the message.
+_WITH_PASSWORD = {
+    "q": {**_MOCK_ROW, "base_url": f"https://u:{_PASSWORD}@h.example/v1"},
+    "far": {**_URL_ROW, "base_url": f"https://u:{_PASSWORD}@h.example/v1", "fallbacks": ["near"]},
+    "near": {**_URL_ROW, "base_url": f"https://u:{_PASSWORD}@h.example/v1"},
+}
+
+
+@pytest.mark.parametrize(
+    "command",
+    [["models"], ["models", "--json"], ["check"], ["check", "--json"], ["complete", "q", "hi"]]
+    + [["complete", "q", "hi", "--json"]],
+    ids=" ".join,
+)
+def test_a_password_in_an_accepted_location_is_never_printed(
+    command: list[str],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A row may hold ``user:password@`` in its ``base_url``; what hardline shows of the row
+    has ``***@`` there. Before: ``models --json`` and the shared-fate warning showed it whole.
+    The mock row's reply and record carry no location at all."""
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.chdir(tmp_path)
+    _write(tmp_path / "hardline.yaml", {"models": _WITH_PASSWORD})
+    assert main(command) == 0
+    out, err = capsys.readouterr()
+    assert _PASSWORD not in out and _PASSWORD not in err
+    if command[0] == "check" or command == ["models", "--json"]:
+        assert "https://***@h.example/v1" in out + err  # the location is still shown
+
+
+def test_a_password_in_a_proxy_is_never_listed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """``check`` refuses a proxy with a password; ``models`` lists rows unchecked, and showed
+    it whole."""
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.chdir(tmp_path)
+    row = {**_URL_ROW, "proxy": f"http://u:{_PASSWORD}@proxy.example:3128"}
+    _write(tmp_path / "hardline.yaml", {"models": {"q": row}})
+    for flags in ([], ["--json"]):
+        assert main(["models", *flags]) == 0
+        out, err = capsys.readouterr()
+        assert _PASSWORD not in out and _PASSWORD not in err
+    assert json.loads(out)["models"][0]["proxy"] == "http://***@proxy.example:3128"

@@ -9,7 +9,6 @@ from __future__ import annotations
 import importlib.util
 import json
 import re
-import subprocess
 from pathlib import Path
 from typing import Any
 
@@ -356,28 +355,31 @@ def test_what_json_prints_is_said_as_it_is() -> None:
 # --- frontmatter and budget ------------------------------------------------------------
 
 
-def test_the_frontmatter_uploads_and_carries_the_version() -> None:
+def test_the_frontmatter_uploads_and_the_text_names_no_version() -> None:
+    """recon is released inside ``gnx-sdk``, whose version is not the package's own, and the
+    same text is a plugin skill beside any installed version: a version written here matched
+    neither. The text says how to read the installed one instead."""
     meta, body = _frontmatter(SKILL)
     assert set(meta) <= PORTABLE_KEYS, set(meta) - PORTABLE_KEYS
-    assert "version" not in meta
-    assert meta["metadata"]["version"] == recon.__version__
-    assert body.lstrip().startswith(f"# recon {recon.__version__}:")
+    assert "version" not in meta and "metadata" not in meta
+    assert body.lstrip().startswith("# recon:")
+    assert "`recon --version`" in SKILL
+    for name, text in {"SKILL.md": SKILL, **REFERENCES}.items():
+        assert recon.__version__ not in text and "recon-v" not in text, name
     name, description = meta["name"], meta["description"]
     assert re.fullmatch(r"[a-z0-9-]{1,64}", name) and "claude" not in name
     assert 0 < len(description) <= 1024 and "<" not in description
     assert "This skill should be used when" in description
 
 
-def test_every_install_line_pins_this_release_s_tag() -> None:
-    """recon is installed from the repository, never a package index: an install line names
-    the tag of the release the skill describes, so a version bump without it fails here."""
-    source = (
-        f"git+https://github.com/mox-labs/gnx@recon-v{recon.__version__}"
-        "#subdirectory=components/capabilities/recon"
-    )
-    lines = [line for line in SKILL.splitlines() if "uv tool install" in line]
-    assert lines and all(source in line for line in lines), lines
-    assert "pip install" not in SKILL
+def test_the_install_line_is_gnx_sdk_and_names_no_tag() -> None:
+    """recon arrives as part of ``gnx-sdk``: the skill says how to get it and how to check,
+    once, and names no git tag (the README keeps the from-a-tag install of recon alone)."""
+    installs = re.findall(r"`(uv tool install [^`]+)`", SKILL)
+    assert installs == ["uv tool install gnx-sdk"]
+    assert "`uvx --from gnx-sdk recon --skill`" in SKILL
+    for name, text in {"SKILL.md": SKILL, **REFERENCES}.items():
+        assert "mox-labs/gnx@" not in text and "pip install" not in text, name
 
 
 def test_what_an_agent_needs_first_is_within_the_first_5000_tokens() -> None:
@@ -516,10 +518,9 @@ def test_no_pointer_to_a_file_the_command_cannot_print() -> None:
 
 
 def test_the_minimal_example_runs(tmp_path: Path, monkeypatch: Any) -> None:
-    """The example as written: a git repository, the mission file, the four commands."""
-    for args in (["init", "-q"], ["-c", "user.email=t@t", "-c", "user.name=t", "commit",
-                                  "--allow-empty", "-q", "-m", "first"]):  # fmt: skip
-        subprocess.run(["git", *args], cwd=tmp_path, check=True)
+    """The example as written, in an empty directory that is no git repository: the mission
+    file, the four commands, and the rows the text says the last one prints. It ran
+    ``git log`` before, and failed anywhere but inside a repository."""
     monkeypatch.chdir(tmp_path)
     [mission] = _missions(SKILL.split("## Minimal example")[1].split("\n## ")[0])
     (tmp_path / "mission.yaml").write_text(yaml.safe_dump(mission))
@@ -535,7 +536,96 @@ def test_the_minimal_example_runs(tmp_path: Path, monkeypatch: Any) -> None:
         results.append(_invoke(*args))
         assert results[-1].exit_code == 0, (words, results[-1].stderr)
     rows = json.loads(results[-1].stdout)["rows"]
-    assert rows and rows[0]["line"].endswith("first")
+    assert rows == [{"name": "apple"}]
+    assert f'`"rows": {json.dumps(rows)}`' in section, "the text shows what the query prints"
+    for program in ("git", "rg", "curl", "python"):
+        assert program not in mission["collectors"][0]["run"], "nothing but the shell"
+
+
+def _section(heading: str) -> str:
+    return SKILL.split(f"\n{heading}\n")[1].split("\n## ")[0]
+
+
+def _survey(tmp_path: Path, mission: dict[str, Any]) -> None:
+    """``mission`` as mission ``m`` of the project ``tmp_path``, surveyed."""
+    (tmp_path / "mission.yaml").write_text(yaml.safe_dump(mission))
+    for args in (["init", "m", "-c", "mission.yaml"], ["survey", "m", "--json"]):
+        result = _invoke(*args)
+        assert result.exit_code == 0, (args, result.stderr)
+
+
+def test_the_folder_of_notes_example_runs(tmp_path: Path, monkeypatch: Any) -> None:
+    """The "Files on disk" mission as written: a record a file, its text as it is in the
+    file. Plain text and markdown pass through ``$markitdown`` unchanged, as the text says."""
+    monkeypatch.chdir(tmp_path)
+    section = _section("## Files on disk")
+    [mission] = _missions(section)
+    notes = {"a.md": "# Alpha\n\nfirst *note*\n", "sub/b.md": "second\n"}
+    for name, text in notes.items():
+        (tmp_path / "notes" / name).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / "notes" / name).write_text(text)
+    (tmp_path / "notes" / "skipped.bin").write_bytes(b"\x00\x01")
+    _survey(tmp_path, mission)
+    [sql] = re.findall(r'recon query <name> "(SELECT file[^"]+)"', section)
+    rows = json.loads(_invoke("query", "m", sql, "--json").stdout)["rows"]
+    assert {r["file"]: r["chars"] for r in rows} == {f"./{n}": len(t) for n, t in notes.items()}
+    bodies = json.loads(_invoke("query", "m", "SELECT file, body FROM notes", "--json").stdout)
+    assert {r["file"]: r["body"] for r in bodies["rows"]} == {f"./{n}": t for n, t in notes.items()}
+    assert "comes back as its own text, unchanged" in section
+
+
+def test_a_pinned_cli_collector_runs_once_where_the_text_says(
+    tmp_path: Path, monkeypatch: Any
+) -> None:
+    """Where a ``cli`` collector is introduced, the text says an unpinned one runs in every
+    ``local`` source's directory, and shows the mission for a command that belongs to none."""
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "notes").mkdir()
+    [mission] = _missions(_section("## Collector types"))
+    folder = {"name": "notes", "type": "local", "url": "notes"}
+    pinned = {**mission, "catalog": [*mission["catalog"], folder]}
+    (tmp_path / "mission.yaml").write_text(yaml.safe_dump(pinned))
+    assert _invoke("init", "m", "-c", "mission.yaml").exit_code == 0
+    [run] = json.loads(_invoke("survey", "m", "--dry-run", "--json").stdout)["runs"]
+    assert (run["output"], run["cwd"]) == ("host", str(tmp_path.resolve()))
+
+    unpinned = {**pinned, "collectors": [{k: v for k, v in mission["collectors"][0].items()
+                                          if k != "source"}]}  # fmt: skip
+    (tmp_path / "mission.yaml").write_text(yaml.safe_dump(unpinned))
+    assert _invoke("init", "m", "-c", "mission.yaml", "--replace").exit_code == 0
+    runs = json.loads(_invoke("survey", "m", "--dry-run", "--json").stdout)["runs"]
+    assert [r["output"] for r in runs] == ["host-here", "host-notes"]
+    assert "writes a table `<name>-<source>` for each" in _section("## Collector types")
+
+
+def test_a_line_is_split_in_sql_as_the_text_shows(tmp_path: Path, monkeypatch: Any) -> None:
+    """``normalize:`` cannot split a string; the text shows the SQL that does, and it runs."""
+    monkeypatch.chdir(tmp_path)
+    [(line, sql)] = re.findall(r"lines like `([^`]+)`: `(SELECT regexp_extract[^`]+)`", SKILL)
+    run = f"echo '{line}'; echo '2026-01-06 WARN low'; echo '2026-01-07 ERROR again'"
+    _survey(tmp_path, {"collectors": [{"name": "log", "type": "cli", "run": run}]})
+    rows = json.loads(_invoke("query", "m", sql, "--json").stdout)["rows"]
+    assert sorted((r["level"], r["n"]) for r in rows) == [("ERROR", 2), ("WARN", 1)]
+
+
+def test_the_tables_and_columns_are_listed_as_the_text_shows(surveyed: Path) -> None:
+    listed = re.findall(r'`recon query <name> "((?:SHOW|DESCRIBE)[^"]+)" --json`', SKILL)
+    assert listed == ["SHOW TABLES", "DESCRIBE <table>"]
+    tables = json.loads(_invoke("query", "m", listed[0], "--json").stdout)["rows"]
+    assert tables == [{"name": "papers"}]
+    columns = json.loads(_invoke("query", "m", "DESCRIBE papers", "--json").stdout)["rows"]
+    assert [c["column_name"] for c in columns] == ["title", "authors"]
+
+
+def test_the_plan_s_fields_are_each_named(tmp_path: Path, monkeypatch: Any) -> None:
+    """A plan is mostly ``provenance``; the text says which fields to read first and names
+    every other, so no field of the document is met unexplained."""
+    monkeypatch.chdir(tmp_path)
+    _survey(tmp_path, {"collectors": [{"name": "a", "type": "cli", "run": "echo 1"}]})
+    plan = json.loads(_invoke("survey", "m", "--dry-run", "--json").stdout)
+    [step] = [p for p in SKILL.split("\n1. ")[1].split("\n3. ")[0].split("\n2. ")[1:]]
+    for field in set(plan) - {"schema", "mission", "valid"}:
+        assert f"`{field}`" in step, field
 
 
 # --- what the skill says about the output, held to the output ----------------------------

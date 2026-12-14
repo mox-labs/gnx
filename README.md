@@ -76,6 +76,7 @@ From `gnx-sdk` 0.0.1 on, every component is released together, at one version, a
 PyPI. It installs the `gnx` command, every component's own command, and every library:
 
 ```
+uvx gnx-sdk                 # in an agent session: prints where to start, installs nothing
 uv tool install gnx-sdk     # the commands: gnx, ix, recon, matrix, hardline, dao
 uv add gnx-sdk              # the libraries, in a project
 ```
@@ -86,18 +87,18 @@ uv add gnx-sdk              # the libraries, in a project
 Each package also installs alone, from this repository at its own tag:
 
 ```
-uv tool install "git+https://github.com/mox-labs/gnx@ix-v0.10.0#subdirectory=components/capabilities/ix"
-uv tool install "git+https://github.com/mox-labs/gnx@recon-v0.20.0#subdirectory=components/capabilities/recon"
-uv tool install "git+https://github.com/mox-labs/gnx@matrix-v0.11.0#subdirectory=components/capabilities/matrix"
-uv tool install "git+https://github.com/mox-labs/gnx@hardline-v0.3.2#subdirectory=components/capabilities/hardline"
-uv tool install "git+https://github.com/mox-labs/gnx@dao-v0.1.1#subdirectory=components/capabilities/dao"
+uv tool install "git+https://github.com/mox-labs/gnx@ix-v0.11.0#subdirectory=components/capabilities/ix"
+uv tool install "git+https://github.com/mox-labs/gnx@recon-v0.21.0#subdirectory=components/capabilities/recon"
+uv tool install "git+https://github.com/mox-labs/gnx@matrix-v0.12.0#subdirectory=components/capabilities/matrix"
+uv tool install "git+https://github.com/mox-labs/gnx@hardline-v0.4.0#subdirectory=components/capabilities/hardline"
+uv tool install "git+https://github.com/mox-labs/gnx@dao-v0.2.0#subdirectory=components/capabilities/dao"
 ```
 
 uv takes each package's dependencies from this repository too. Mutation testing adds
 `ix-cosmic-ray` beside ix:
 
 ```
-uv tool install "git+https://github.com/mox-labs/gnx@ix-v0.10.0#subdirectory=components/capabilities/ix" --with "git+https://github.com/mox-labs/gnx@ix-cosmic-ray-v0.2.0#subdirectory=components/capabilities/ix-cosmic-ray"
+uv tool install "git+https://github.com/mox-labs/gnx@ix-v0.11.0#subdirectory=components/capabilities/ix" --with "git+https://github.com/mox-labs/gnx@ix-cosmic-ray-v0.2.1#subdirectory=components/capabilities/ix-cosmic-ray"
 ```
 
 Each README has the line for using the package as a library (`uv add`). Every version is

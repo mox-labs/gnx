@@ -17,6 +17,7 @@ from hardline import (
     BackendError,
     ConfigError,
     Endpoint,
+    HardlineError,
     Message,
     ModelBackend,
     ModelSpec,
@@ -518,6 +519,40 @@ async def test_a_redirect_elsewhere_names_the_location_in_its_fix() -> None:
     with pytest.raises(ConfigError) as e:
         await AnthropicBackend(wire.transport).complete(_spec(backend="anthropic"), _request(), "k")
     assert e.value.fix is not None and "http://elsewhere.example/" in e.value.fix
+
+
+def _refuse(_: httpx2.Request) -> httpx2.Response:
+    raise httpx2.ConnectError("refused")
+
+
+@pytest.mark.parametrize("backend", [OpenAICompatBackend, AnthropicBackend])
+@pytest.mark.parametrize(
+    "reply",
+    [
+        lambda _: httpx2.Response(503, json={"error": {"message": "overloaded"}}),
+        lambda _: httpx2.Response(200, text="not json"),
+        lambda _: httpx2.Response(200, json={"choices": 1, "content": 1}),  # not either protocol's
+        lambda _: httpx2.Response(308),
+        lambda _: httpx2.Response(308, headers={"location": "/elsewhere/v1/chat/completions"}),
+        lambda _: httpx2.Response(308, headers={"location": "/elsewhere/v1/messages"}),
+        _refuse,
+    ],
+    ids=["status", "not json", "wrong shape", "redirect", "moved", "moved too", "refused"],
+)
+async def test_a_failed_call_never_shows_a_password_in_its_location(
+    backend: type[OpenAICompatBackend | AnthropicBackend],
+    reply: Callable[[httpx2.Request], httpx2.Response],
+) -> None:
+    """A row's ``base_url`` may hold ``user:password@``: the request goes there, and no error
+    about the call does, in its message, its fix or the envelope. Before: each named the
+    location as the row wrote it, and a relative redirect was joined to it."""
+    wire = Wire(reply)
+    spec = _spec(base_url="https://u:pw0123456789@h.example")
+    with pytest.raises(HardlineError) as e:
+        await backend(wire.transport).complete(spec, _request(), "k")
+    assert wire.requests[0].url.userinfo == b"u:pw0123456789"  # the request's URL is the row's
+    assert "pw0123456789" not in json.dumps(error_payload(e.value))
+    assert "***@h.example" in json.dumps(error_payload(e.value))
 
 
 # --- a proxy is named by the row, never taken from the environment -----------------

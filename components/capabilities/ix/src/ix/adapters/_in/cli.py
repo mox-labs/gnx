@@ -346,7 +346,12 @@ def _print_plan_cost(plan: ix.Plan) -> None:
         for required in plan.requirements
     ]
     _field("Requires", *(lines or ["nothing of this host that an adapter checks"]))
-    _field("Model calls", plan.work.text())
+    unchecked = (
+        ["not checked here: a login, a key, or that the provider answers"]
+        if plan.work.model_calls
+        else []
+    )
+    _field("Model calls", plan.work.text(), *unchecked)
     _field("Registration", plan.registration.text())
     _field("Sensitivity", plan.sensitivity.text)
     blockers = [
@@ -410,8 +415,18 @@ def _print_plan_design(plan: ix.Plan, path: str) -> None:
             f"ix run {path} --exploratory (a stand-in answers "
             f"{', '.join(plan.work.stood_in)}: it checks the harness and gives no verdict)"
         )
+    elif plan.registration.status == "none" and any(
+        count.total and count.entry.startswith("subjects.") for count in plan.work.entries
+    ):
+        # A subject calls a model: the harness is checked on stand-ins first, for nothing.
+        next_step = (
+            f"ix run {path} --dry-run (mock replies: checks the harness and the graders, "
+            f"calls no model); then a pilot (--exploratory --repeats N), then ix register {path}"
+        )
     if plan.overridden:  # a width to try: a run that gives a verdict refuses it
         next_step = f"ix run {path} --exploratory --trials-in-flight {plan.order.trials_in_flight}"
+    if not plan.runnable and plan.registration.status != "deviations":
+        next_step = f"fix what Runnable lists, then ix plan {path} again"
     err.print(f"[dim]Next: {escape(next_step)}[/dim]", soft_wrap=True)
 
 

@@ -1,5 +1,57 @@
 # Changelog — ix
 
+## 0.11.0 — 2026-12-14
+
+What a reader of `ix --skill` and a user of `ix plan` will notice. Four first-time agents
+were given the installed commands and told to learn only from what they print; this is what
+the one who compared two prompts met.
+
+### Changed
+
+- **`ix --skill` opens with a first result that needs nothing but ix**: two system prompts
+  compared on the `mock` runtime, taken through `validate`, `plan` and `run --dry-run`, with
+  what a dry run shows (the harness and the graders work) and does not (anything about either
+  prompt; every subject gets the probe's `mock_response`, so it never shows a difference
+  between subjects). The k6 quick start follows it as the example whose run gives a verdict,
+  and says what it needs.
+- **A new reference, `ix --skill -r prompts`**: the same experiment whole (two subjects that
+  differ in `system_prompt` alone, a `probes/` folder, a text rule that decides and a judge
+  reported beside it), the order of work, the lines that print each probe's grades from a
+  run's record, what to do for a quality that seems to need a judge (a refusal, a tone), and
+  an `outcome` grader module with the experiment that names it. The rule that a judged metric
+  never decides is unchanged.
+- **The skill installs `gnx-sdk`** (`uv tool install gnx-sdk`, `uvx --from gnx-sdk ix ...`) and
+  names no git tag. It said "ix is on no package index" and built a tag from the running
+  version, which inside gnx-sdk is gnx-sdk's and named no tag. The mutation reference says
+  ix-cosmic-ray comes with gnx-sdk. The README keeps the from-a-tag line for ix alone.
+- **The order of the skill**: what ix is for, the first result, what the person decides, the
+  commands, the errors, the references; then the genre table and what each kind needs of the
+  host, which were before the quick start. Nothing was removed.
+- **`ix plan` ends with the dry run when a subject calls a model and nothing is registered**:
+  `Next: ix run <path> --dry-run (mock replies: ...); then a pilot (--exploratory --repeats N),
+  then ix register <path>`, where it said `Next: ix register <path>`. A plan of a service, or
+  of stand-ins, ends as before.
+- **`ix plan` under `Model calls` says what it did not check** when the run would call a
+  model: `not checked here: a login, a key, or that the provider answers`. The plan's
+  `Requires` line for an agent runtime holds when the runtime builds and takes the session's
+  options; it starts nothing, so it is `yes` with no Claude Code CLI and no login. The skill
+  says so where it said the plan lists a runtime that cannot start.
+- **Terms are defined where a text first uses them** (matrix's agent runtimes and hardline's
+  model calls, stand-in, gate, truth, sensor, facet, cell, block, the A/A check, contended),
+  the `agents` reference lists the sensors one to a line, shows a `definition` agent file and
+  says what `model` takes on each runtime, and the `kinds` reference says how to print one
+  kind alone. References to files a reader cannot reach are gone or say where the file is.
+
+### Fixed
+
+- **A plan that said `Runnable: no` still ended `Next: ix register <path>`.** It ends
+  `Next: fix what Runnable lists, then ix plan <path> again`, registered or not.
+- **The skill announced a `Runnable` line that is printed only when the answer is no.** It
+  says so; the output is unchanged.
+
+`--json` documents, exit codes and flags are unchanged: the `Next:` lines and the line under
+`Model calls` are terminal text only.
+
 ## 0.10.0 — 2026-12-14
 
 ### Changed (breaking)

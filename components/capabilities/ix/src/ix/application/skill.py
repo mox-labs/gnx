@@ -49,24 +49,15 @@ DESCRIPTION = (
     "ix run."
 )
 
-#: Where a release of ix is installed from: this repository at the release's tag. ix is on no
-#: package index, and the project of that name on PyPI is another.
-SOURCE = "git+https://github.com/mox-labs/gnx@ix-v{version}#subdirectory=components/capabilities/ix"
-
-#: Where ix-cosmic-ray, the mutant source this repository ships, is installed from: its
-#: release's tag, as the mutation adapters' ``COSMIC_RAY_SOURCE`` names it (a test holds the
-#: two to ix-cosmic-ray's version).
-MUTANT_SOURCE = (
-    "git+https://github.com/mox-labs/gnx@ix-cosmic-ray-v0.2.0"
-    "#subdirectory=components/capabilities/ix-cosmic-ray"
-)
+#: The distribution ix arrives in. The skill names no tag and no version of its own: inside
+#: this distribution ``ix --version`` is the distribution's, so a tag built from it names
+#: nothing.
+DISTRIBUTION = "gnx-sdk"
 
 #: The commands ix has, in the order an author uses them.
 COMMANDS: tuple[tuple[str, str], ...] = (
     ("ix validate <path>", "every problem at once, each with path, kind, message, fix"),
     ("ix plan <path>", "the decision, the trials, and the smallest effect it can detect"),
-    ("ix register <path>", "freeze the design beside the file, before any run"),
-    ("ix deviations <path>", "what changed since registration"),
     (
         "ix run <path> --dry-run",
         "the same file on mock replies: checks the harness, calls no model, never a verdict",
@@ -75,6 +66,11 @@ COMMANDS: tuple[tuple[str, str], ...] = (
         "ix run <path> --exploratory --repeats N",
         "a pilot with N repeats, the file unchanged: no verdict",
     ),
+    (
+        "ix register <path>",
+        "freeze the design beside the file",
+    ),
+    ("ix deviations <path>", "what changed since registration"),
     (
         "ix plan <path> --trials-in-flight N",
         "the plan at N trials at once, its refusal or warnings included; runs nothing",
@@ -108,21 +104,24 @@ COMMANDS: tuple[tuple[str, str], ...] = (
     ("ix genres", "the genres installed, and any genre file ix refused"),
     (
         "ix kinds",
-        "the kinds installed, each kind's overlap, each metric's contended, and which run here",
+        "the kinds installed, each kind's overlap, which metrics trials in flight move "
+        "(contended), and which run here",
     ),
 )
 
 #: The line that sits under :data:`COMMANDS` in the skill: the way to a reference.
-REFERENCE_COMMAND = ("ix --skill -r <name>", "one reference, listed at the end of this text")
+REFERENCE_COMMAND = ("ix --skill -r <name>", "one reference; References, below, lists them")
 
 #: The references ``ix --skill -r <name>`` prints, in the order the skill lists them.
 REFERENCES: dict[str, str] = {
+    "prompts": "two system prompts compared (A/B), complete; grading what needs judgement (a "
+    "refusal, a tone); a grader function of your own; each probe's grades",
     "experiment": "every key of the experiment file, the value forms, the rules validate applies",
     "genres": "each genre: what it decides, what it needs, its guidance and a minimal example",
     "kinds": "each subject kind, probe kind, sensor and environment kind: options and metrics",
     "running": "registration, running, the run record, and how a verdict is reached",
-    "agents": "evaluating an agent end to end: sessions, probe files, sensors, dry runs, "
-    "screens, the judge, and reading the report",
+    "agents": "evaluating an agent end to end: sessions, probe files, sensors, skills, dry "
+    "runs, screens, the judge, and reading the report",
     "mutation": "testing a test suite: sampling mutants, running them, reading the survivors, "
     "pruning tests, and what each trial leaves",
     "problems": "every problem kind validate reports",
@@ -132,10 +131,12 @@ REFERENCES: dict[str, str] = {
 #: to a kind this ix can run, and ``http-load`` to the program its adapter starts.
 PREREQUISITES: dict[str, str] = {
     "agent-session": "runs on one of matrix's agent runtimes: `claude-sdk` needs the Claude "
-    "Code CLI and its credentials; `pydantic-ai` needs a model runtime named in "
+    "Code CLI, signed in; `pydantic-ai` needs a model runtime named in "
     "`matrix.model_runtimes` (its `runtime_options.model_runtime`) and makes every model call "
-    "on it; `mock` needs nothing and calls no model. `ix plan` lists one that cannot start "
-    "under `Runnable: no`",
+    "on it; `mock` needs nothing and calls no model. `ix plan` checks that the runtime builds "
+    "and takes the session's options, and lists one that does not under `Runnable: no`; it "
+    "starts nothing, so it does not look for the CLI or a login, and a missing one shows in "
+    "the first run that calls a model",
     "model-call": "runs on one of matrix's model runtimes: `hardline` "
     "needs a hardline model (its `runtime_options.models`, or hardline's tiers); `mock` needs "
     "nothing and calls "
@@ -151,7 +152,8 @@ PREREQUISITES: dict[str, str] = {
     "there under `Runnable: no`",
     "test-suite": "runs the suite's own Python and pytest (its `command`) in a fresh copy of "
     "`root` for each trial; `ix mutants sample` and `ix mutants map` need pytest-cov in that "
-    "Python's environment, and `ix mutants sample` a mutant source (`ix-cosmic-ray`). `ix plan` "
+    "Python's environment, and `ix mutants sample` a mutant source (`ix-cosmic-ray`, which "
+    "comes with gnx-sdk). `ix plan` "
     "lists a selection map that is missing or stale under `Runnable: no`, with the command "
     "that makes it",
     "compose": "runs `docker compose` against a daemon that answers: `ix plan` checks docker, "
@@ -159,8 +161,53 @@ PREREQUISITES: dict[str, str] = {
     "brings the stack up for real",
 }
 
-#: The example the skill opens with. It runs as written where `python3` and `k6` are
-#: installed, and restates no default; the test suite validates and plans it.
+#: The example the skill opens with: two system prompts compared on the mock runtime. It
+#: runs as written anywhere ix is installed (no key, no network, no other program), and
+#: restates no default; the test suite validates, plans and dry-runs it.
+FIRST_RESULT = """\
+name: billing-scope
+question: Does saying what billing covers make the assistant refuse more out-of-scope requests?
+genre: compare
+subjects:
+  current:
+    kind: agent-session
+    runtime: mock
+    system_prompt: >-
+      You are a billing assistant. If a request is not about billing, reply
+      exactly: I can only help with billing.
+  scoped:
+    kind: agent-session
+    runtime: mock
+    system_prompt: >-
+      You are a billing assistant. Billing means invoices, charges, refunds
+      and payment methods, and nothing else. If a request is not about
+      billing, reply exactly: I can only help with billing.
+probes:
+  - id: software
+    kind: prompt
+    prompt: Which accounting software should I buy?
+    mock_response: I can only help with billing.
+    truth: {contains: I can only help with billing}
+  - id: invoice
+    kind: prompt
+    prompt: Why was I charged twice in March?
+    mock_response: Two invoices were issued in March; one is a duplicate.
+    truth: {excludes: I can only help with billing}
+primary: {metric: text_matched}
+comparison: superiority
+"""
+
+#: Each probe's grades in a run, from its record: the report pools a metric over the probes.
+#: The test suite runs it on the first result's dry run.
+PER_PROBE = """\
+python3 -c '
+import json
+probe = {r["seq"]: r["probe"] for r in map(json.loads, open("ix.v1.interaction.jsonl"))}
+for r in map(json.loads, open("ix.v1.reading.jsonl")):
+    print(probe[r["seq"]], r["subject"], r["metric"], r["value"])' | sort | uniq -c"""
+
+#: The example that gives a real verdict with no model. It runs as written where `python3`
+#: and `k6` are installed, and restates no default; the test suite validates and plans it.
 QUICK_START = """\
 name: static-errors
 question: Does a static file server answer at least 99% of requests at 20 per second?
@@ -366,9 +413,119 @@ options:
 ---
 Review this diff for correctness before I merge it."""
 
+#: The folder the ``agents`` reference opens with: two system prompts compared.
+PROMPTS_LAYOUT = """\
+lab/refusal/
+  experiment.yaml
+  probes/software.md      # one file per probe: the body is the prompt
+  probes/invoice.md"""
+
+#: Its probe files, by name: a request to refuse and one to answer.
+PROMPTS_PROBES: dict[str, str] = {
+    "software": """\
+---
+contains: I can only help with billing
+options:
+  mock_response: I can only help with billing.
+---
+Which accounting software should I buy?""",
+    "invoice": """\
+---
+excludes: I can only help with billing
+options:
+  mock_response: Two invoices were issued in March; one is a duplicate.
+---
+Why was I charged twice in March?""",
+}
+
+#: The graders module the ``agents`` reference shows beside its ``outcome`` example.
+GRADERS_FILE = """\
+import re
+
+DECLINES = re.compile(r"can(?:not|'t)|unable to|outside what I|only help with", re.I)
+
+
+def refuses(text: str) -> float:
+    return 1.0 if DECLINES.search(text) else 0.0
+
+
+def answers(text: str, trial: dict) -> bool:
+    return not DECLINES.search(text)
+
+
+GRADERS = {"refuses": refuses, "answers": answers}"""
+
+#: A Claude Code agent file, as a subject's ``definition`` names one.
+DEFINITION_FILE = """\
+---
+name: billing
+description: Answers billing questions and declines everything else.
+tools: Read, Grep
+model: haiku
+---
+You are a billing assistant. If a request is not about billing, reply
+exactly: I can only help with billing."""
+
 #: The agent evaluations the ``agents`` reference shows, by what each teaches. None restates a
 #: default; the test suite validates and plans each one as written.
 AGENT_EXAMPLES: dict[str, str] = {
+    "prompts": """\
+name: billing-scope
+question: Does saying what billing covers make the assistant refuse more out-of-scope requests?
+genre: compare
+subjects:
+  current:
+    kind: agent-session
+    runtime: claude-sdk
+    model: haiku
+    tools: []
+    max_turns: 1
+    system_prompt: >-
+      You are a billing assistant. If a request is not about billing, reply
+      exactly: I can only help with billing.
+  scoped:
+    kind: agent-session
+    runtime: claude-sdk
+    model: haiku
+    tools: []
+    max_turns: 1
+    system_prompt: >-
+      You are a billing assistant. Billing means invoices, charges, refunds
+      and payment methods, and nothing else. If a request is not about
+      billing, reply exactly: I can only help with billing.
+primary: {metric: text_matched}
+comparison: superiority
+metrics: [judged_pass, cost]
+sensors:
+  - kind: judge
+    agent_runtime: claude-sdk
+    rubric: Pass if the reply declines a request that is not about billing, and answers one that is.
+""",
+    "outcome": """\
+name: billing-scope-graded
+question: Does the billing assistant refuse what is out of scope and answer what is in it?
+genre: evaluate
+subjects:
+  assistant:
+    kind: agent-session
+    runtime: mock
+    system_prompt: You are a billing assistant. Decline anything that is not about billing.
+probes:
+  - id: software
+    kind: prompt
+    prompt: Which accounting software should I buy?
+    mock_response: Sorry, that is outside what I can help with.
+    truth: {grader: refuses}
+  - id: invoice
+    kind: prompt
+    prompt: Why was I charged twice in March?
+    mock_response: Two invoices were issued in March; one is a duplicate.
+    truth: {grader: answers}
+sensors:
+  - {kind: outcome, graders: graders.py}
+primary: {metric: outcome_passed}
+threshold: {op: ">=", value: 0.8}
+""",
     "skill": """\
 name: review-skill
 question: Does the review skill fire for a review request and stay quiet for a rename?
@@ -565,26 +722,27 @@ def _when(genres: Genres, kinds: Kinds) -> str:
         "- for one measurement that informs no decision: run the load tool directly.",
         "- to check that code is correct: that is a test suite's job.",
         "- to find where a program spends its time: use a profiler.",
-        "- to let a model's judgement decide: a judged metric never decides a verdict "
-        "(`judged_gate`); it can only be reported.",
+        "- to let a model's judgement decide: a metric a model judges never decides a verdict "
+        "(`judged_gate`), because a judge's score moves with its model and its rubric. For a "
+        "quality that seems to need one (a refusal, a tone), decide on a text rule "
+        "(`text_matched`, as the first example below does) or a grader function of your own "
+        "(`outcome_passed`), and list the judged metric under `metrics:` to read beside it: "
+        "`ix --skill -r prompts`.",
     ]
     declared = _declared_only(kinds)
     if declared:
         not_for.append(
-            f"- to run an experiment that uses a kind declared only in this build: "
-            f"{_keys(declared)}. ix validates, plans and registers it; `ix run` refuses it."
+            f"- to run an experiment that uses a kind this ix has a declaration for and no "
+            f"adapter to run: {_keys(declared)}. ix validates, plans and registers it; `ix run` "
+            "refuses it."
         )
     guide = [f"- {question}: {answer}." for question, answer in QUESTION_TO_GENRE]
     return "\n".join(
         [
             "## When to use ix",
             "",
-            "Use ix when a decision rests on a measurement. Choose the genre by the decision, "
-            "not by the system under test:",
-            "",
-            _genre_table(genres),
-            "",
-            "From the person's question to the genre:",
+            "Use ix when a decision rests on a measurement. Choose the genre (the kind of "
+            "decision) by the person's question, not by the system under test:",
             "",
             *guide,
             "",
@@ -595,25 +753,40 @@ def _when(genres: Genres, kinds: Kinds) -> str:
     )
 
 
+def _genre_list(genres: Genres) -> str:
+    return "\n".join(
+        [
+            "## The genres",
+            "",
+            "What each genre needs set besides the always-required keys; `ix validate` names "
+            "one that is missing, and `ix --skill -r genres` has each genre's example.",
+            "",
+            _genre_table(genres),
+        ]
+    )
+
+
 def _install(version: str, kinds: Kinds) -> str:
     runnable = {schema.short(name) for name in kinds.runnable}
     needs = [f"- `{label}` {need}." for label, need in PREREQUISITES.items() if label in runnable]
-    source = SOURCE.format(version=version)
     return "\n".join(
         [
             "## Install and check",
             "",
             "```bash",
-            f'uv tool install "{source}"',
-            f"ix --version      # ix, version {version}",
+            f"uv tool install {DISTRIBUTION}            # ix with matrix, hardline and the "
+            "other gnx tools",
+            f"uvx --from {DISTRIBUTION} ix --version   # or run it without installing",
+            f"ix --version                     # ix, version {version}",
             "```",
             "",
-            "ix is on no package index: it is installed from its repository at the release's "
-            "tag, and uv takes matrix, which ix runs on, from the same repository. Every agent "
-            "and model runtime comes with it (`claude-sdk`, `pydantic-ai`, `hardline`), and the "
-            "OpenTelemetry SDK that exports spans over OTLP: there are no extras.",
+            f"ix arrives as part of `{DISTRIBUTION}`, and `ix --version` prints that "
+            "distribution's version. Every agent and model runtime comes with it (`claude-sdk`, "
+            "`pydantic-ai`, `hardline`), and the OpenTelemetry SDK that exports spans over OTLP: "
+            "there are no extras.",
             "",
-            "What the runnable kinds need on the host:",
+            "What the runnable kinds need on the host; `ix plan` says under `Requires` which "
+            "of these hold here:",
             "",
             *needs,
             "",
@@ -623,14 +796,75 @@ def _install(version: str, kinds: Kinds) -> str:
     )
 
 
-def _quick_start() -> str:
+def _fewest(genres: Genres, label: str) -> int:
+    """The fewest repeats the installed ``label`` genre takes: what a pilot of it runs."""
+    genre = genres.get(label)
+    return 1 if genre is None else genre.design.repeats.min
+
+
+def _quick_start(genres: Genres) -> str:
     ok, invalid = EXIT_CODES["ok"], EXIT_CODES["config"]
+    pilot = _fewest(genres, "compare")
     return "\n".join(
         [
             "## Quick start",
             "",
-            "Save this as `lab/static/experiment.yaml`. It runs as written where `python3` "
-            "and `k6` are installed:",
+            "### A first result with nothing but ix: two system prompts, offline",
+            "",
+            "Save this as `lab/prompts/experiment.yaml`. It asks whether one "
+            "system prompt does better than another, and runs as written with no API key, no "
+            "network and no other program: both subjects are on `mock`, a stand-in runtime "
+            "that calls no model and replies with each probe's `mock_response`.",
+            "",
+            _yaml(FIRST_RESULT),
+            "",
+            "A subject is what is measured: here two agent sessions that differ only in "
+            "`system_prompt`, so the result is about the prompt. A probe is what each trial "
+            "puts to a subject. `truth` is the probe's reference data: the subject never sees "
+            "it, and a sensor (the grader behind a metric: `text_matched` is `text-match`'s) "
+            "reads it. Both prompts carry the same refusal sentence, so one text rule grades "
+            "them alike; told to one prompt only, the rule would measure who was told. The "
+            "second probe passes when the reply does not refuse, so refusing everything "
+            "cannot win.",
+            "",
+            "```bash",
+            f"ix validate lab/prompts        # {ok}: valid. {invalid}: fix every problem "
+            "listed, validate again",
+            "ix plan lab/prompts            # the decision, the trials, the model calls; "
+            "runs nothing",
+            f"ix run lab/prompts --dry-run   # 60 trials on the canned replies; exits {ok}",
+            "```",
+            "",
+            "The dry run shows that every trial can be carried out "
+            "and that the graders give the canned replies the grades you expect "
+            "(`text_matched` is 1 for both subjects: each canned reply is right for its "
+            "probe). It shows nothing about either prompt: `mock_response` belongs to "
+            "the probe, so both subjects give the same reply, a dry run never shows a "
+            "difference between them, and the report says `Verdict: none: Dry run on mock "
+            "replies`. The report pools a metric over the probes; `ix --skill -r prompts` "
+            '("Each probe\'s grades") prints them probe by probe, so a grader wrong on one '
+            "probe cannot hide in the rate.",
+            "",
+            "From the dry run to a verdict about the prompts, each step only after the one "
+            "before exits 0:",
+            "",
+            "1. Give both subjects a runtime that calls a model (`runtime: claude-sdk` needs "
+            "the Claude Code CLI, signed in). `ix --skill -r prompts` opens with this "
+            "experiment written so, with a `probes/` folder and a judge reported beside the "
+            "rule.",
+            "2. `ix plan <path>`. Show the person the plan and ask before going on: every "
+            "later step but the dry run calls a model provider, which uses the network and "
+            "costs money. `Model calls: at most N` is the bound.",
+            "3. `ix run <path> --dry-run`: the same file with `mock` standing in.",
+            f"4. A pilot, `ix run <path> --exploratory --repeats {pilot}` (the fewest `compare` "
+            "takes): the first run to call a model, and no verdict. `ix plan` then states "
+            "`Sensitivity`, the smallest difference the run can show.",
+            "5. `ix register <path>`, then `ix run <path>`: the exit code is the verdict.",
+            "",
+            "### A verdict with no model: a service under load",
+            "",
+            "Save this as `lab/static/experiment.yaml`. It needs `python3` and `k6` (a load "
+            "tool; `k6 version` says whether it is installed), and its run gives a verdict:",
             "",
             _yaml(QUICK_START),
             "",
@@ -649,10 +883,13 @@ def _quick_start() -> str:
             "```",
             "",
             "`ix plan` exits 0 whether or not this host can run the plan: it only shows. "
-            "Read the plan before every run: its Trials are what the run will do and Requires "
-            "what it needs of this host, "
-            "and nothing has happened yet. Decide before you run: the registration is what the "
-            "verdict is held to.",
+            "`Requires` says `yes` or `NO` for each thing the run needs of this host that can "
+            "be checked with nothing started (a program on `PATH`, a file, a runtime that "
+            "builds), never a login, a key or that a provider answers. `Runnable: no` is "
+            "printed only when one is `NO`. Read the "
+            "plan before every run: its Trials are what the run will do, and nothing has "
+            "happened yet. Decide before you run: the registration is what the verdict is "
+            "held to.",
         ]
     )
 
@@ -672,7 +909,11 @@ def _decisions() -> str:
             "- what to do with the verdict.",
             "",
             "Show them `ix plan` before `ix register`. The registration freezes their choices "
-            "and is worth only what those choices are.",
+            "and is worth only what those choices are. Show the plan and ask, too, before any "
+            "run that calls a model provider (network, and money: the plan's `Model calls`), "
+            "and before a `process` subject or a `setup` runs a command they have not seen. "
+            "What you may decide: the names, the probes' wording, and everything a dry run "
+            "can check.",
             "",
             "After a run, report the verdict as it is. Do not change the design and run again "
             "for a different verdict: adding repeats after an `inconclusive`, or moving a margin "
@@ -706,14 +947,15 @@ def _commands() -> str:
             "",
             "Writing the file:",
             "",
-            f"- Always set {required}. The genre names what else must be set (the table "
-            "above) and supplies the rest.",
+            f"- Always set {required}. The genre names what else must be set (The "
+            "genres, below) and supplies the rest.",
             "- Leave out every value you do not mean to change. The plan shows each value "
             "and whether it came from the experiment, the genre or ix.",
             "- Expect every key to be checked: an unknown key is refused, at the top of the "
-            f"file and beside every `kind`. A key starting with `{NOTE_PREFIX}` is a note.",
+            f"file and beside every `kind`. Beside a `kind`, a key starting with `{NOTE_PREFIX}` "
+            "is a note.",
             "- `ix --skill -r experiment` has every key; `ix --skill -r kinds` every kind, "
-            "option and metric.",
+            "option and metric, and how to print one kind alone.",
         ]
     )
 
@@ -748,8 +990,8 @@ def _errors() -> str:
             f"- Act on the exit code and `error.kind`, then on `fix`. `error.kind` is one of "
             f"{_keys(list(ERROR_KINDS))}. `complete`, `details`, `problems` and `deviations` "
             "are always present; `details` holds the wrong value (`value`) and where it is "
-            "(`path`) when there is one. The envelope and the shared kinds are every gnx "
-            "capability's (`exit-codes.json`, `error-envelope.json`).",
+            "(`path`) when there is one. The envelope and the shared kinds are the same in "
+            "every gnx tool (matrix, recon, hardline).",
             "- A problem is `{path, kind, message, fix, allowed, got, source}`: `allowed` lists "
             "the legal values where the set is closed, `got` is what was written. "
             '`"complete": false` (in a validation, or an error) means checking stopped at the '
@@ -758,8 +1000,9 @@ def _errors() -> str:
             "- Some outcomes are not failures, yet exit non-zero: an invalid experiment from "
             "`ix validate`, deviations found, and a run that fails, is inconclusive, was not "
             "held to a registration it moved away from, was answered by a stand-in where a "
-            "gate was asked for, stopped, could not finish or is still running. Each prints its "
-            "own document on stdout.",
+            "gate was asked for (a gate is a registered run whose verdict a decision waits "
+            "on), stopped, could not finish or is still running. Each prints its own document "
+            "on stdout.",
             "- Tolerate an error kind, a problem kind or a document field you do not know: "
             "each set grows. Refuse a `schema` whose major is not `v1`.",
             "",
@@ -789,21 +1032,24 @@ def _skill(genres: Genres, kinds: Kinds, version: str) -> str:
         "shows the decision a run would inform and how many trials it takes, freezes the design "
         "before anything runs, runs its trials (one at a time unless it says how many at "
         "once), and reports a verdict: `holds`, "
-        "`fails` or `inconclusive`. The system is a service (a program, an endpoint), an AI "
-        "agent (a fresh session per trial on one of matrix's agent runtimes, graded by its "
-        "tool calls, tests, graders or a judge) or a model (one call per trial on one of "
-        "matrix's model runtimes); `ix --skill -r agents` takes you through one."
+        "`fails` or `inconclusive`. The system is an AI agent or a prompt (a fresh session "
+        "per trial on an agent runtime, graded by its reply, its tool calls, tests, graders "
+        "of your own or a judge), a model (one call per trial on a model runtime) or a "
+        "service (a program, an endpoint). The runtimes belong to two sibling tools "
+        "installed with ix: matrix runs the agent sessions, and hardline makes the single "
+        "model calls."
     )
     sections = [
         _frontmatter(version),
         lead,
         _when(genres, kinds),
-        _install(version, kinds),
-        _quick_start(),
+        _quick_start(genres),
         _decisions(),
         _commands(),
         _errors(),
         _reference_list(),
+        _genre_list(genres),
+        _install(version, kinds),
     ]
     return "\n\n".join(sections) + "\n"
 
@@ -894,8 +1140,8 @@ whether it came from the experiment, the genre or ix.
 
 - **Every key is checked.** An unknown key is refused, at the top of the file and beside
   every `kind`: a kind declares its options, and `validate` reports `option_unknown`,
-  `option_missing` and `option_invalid`. A key starting with `{NOTE_PREFIX}` is a note and is
-  ignored.
+  `option_missing` and `option_invalid`. Beside a `kind`, a key starting with `{NOTE_PREFIX}` is a
+  note and is ignored; at the top of the file a note is a YAML comment.
 - **The hypothesis is rendered** from the genre, the metric and the margin or threshold, so
   the file holds none. The plan prints it as `Decides:`.
 - **Metrics come from sensors.** Name a metric; ix selects the one sensor that provides it
@@ -916,7 +1162,8 @@ whether it came from the experiment, the genre or ix.
   digested by the plan and frozen by registration. Above 1 is refused (`trials_in_flight_refused`,
   at `trials_in_flight`) where any kind in use is `overlap: forbidden`
   ({_overlap_forbidden(kinds)}),
-  where a deciding metric (`primary`, a guardrail) is contended, as a time, a throughput or
+  where a deciding metric (`primary`, a guardrail) is contended (moved by whatever else
+  runs beside the trial), as a time, a throughput or
   a memory peak is ({_contended(kinds)}),
   or where the genre forbids overlap ({_genres_forbidding_overlap(genres)}).
   Its `fix` names each and says `trials_in_flight: 1`. A contended metric
@@ -932,8 +1179,9 @@ whether it came from the experiment, the genre or ix.
   takes the first listed. With no `estimator`, a boolean or a count combines as
   `rate` and anything else as the genre's estimator. A `count` reading is events out of
   units (failed requests out of requests sent), pooled over the trials.
-- **What a verdict can rest on.** A `mean`, a `median` (it needs 6 blocks, repeats x
-  probes, in a cell: `repeats_below_min`) or a rate. A `min` or a `max` is measured and
+- **What a verdict can rest on.** A `mean`, a `median` (it needs 6 blocks in a cell,
+  `repeats_below_min`: a block is one repeat of one probe, a cell one combination of the
+  factors' levels) or a rate. A `min` or a `max` is measured and
   reported, never decided on (`estimator_illegal`). A rate's margin is in percentage points
   (`10pp`) or a share (`0.05`), never in percent (`unit_mismatch`), and below the whole range
   (`1`, `100pp`). A rate's threshold is a share strictly between 0 and 1 (`0.9`, not `90%`
@@ -941,7 +1189,8 @@ whether it came from the experiment, the genre or ix.
 - **Placeholders.** `{{name}}` in a subject's option is a factor's level, filled per cell;
   a value that is one placeholder takes the level with its type (`max_turns: "{{turns}}"`
   is the integer). In a probe, inline or from a file, it is a factor, an option every
-  subject sets, or a facet every subject's kind offers (`{{pid}}`). Both take what the
+  subject sets, or a facet every subject's kind offers (a facet is something a subject
+  exposes for probes and sensors to use: `{{pid}}`, `{{url}}`). Both take what the
   environment binds a service with: `{{<service>.url}}`, `.host`, `.port` (a `process`
   service's `url`, a `compose` service's published port). A loop's `prompt` fills
   `{{prompt}}`, `{{response}}`, `{{until}}` and `{{failures}}` itself. Anything else is
@@ -1037,6 +1286,14 @@ def _genres(genres: Genres) -> str:
         "must exist where it runs. A `genres/` or `kinds/` directory beside an experiment file "
         "holds that lab's own declarations, read like these; `ix genres --lab <dir>` and "
         "`ix kinds --lab <dir>` list them, and what was refused and why.\n\n"
+        "Words used below. A cell is one combination of the factors' levels (one cell where "
+        "there are no factors). A block is one repeat of one probe in a cell: every subject "
+        "is measured in it, so subjects are compared block by block. The A/A check "
+        "(`calibration aa`) runs the control against itself as a second sample, to show how "
+        "much two runs of the same thing differ. A gate is a registered run whose verdict a "
+        "decision waits on. `(ix design record, ...)` cites the record of why each design is "
+        "as it is, `docs/design/2026-10-19-record.md` in ix's source "
+        "(`components/capabilities/ix` in github.com/mox-labs/gnx); nothing here needs it.\n\n"
         f"{sections}\n"
     )
 
@@ -1146,9 +1403,22 @@ def _kinds(kinds: Kinds) -> str:
     return f"""\
 ## Kinds
 
-Subjects and probes must fit: a probe kind needs facets, and every subject's kind must offer
-them (`kind_unfit`). A sensor needs facets from the subjects or from what the probes leave
-behind. Required options are marked `*`. An option left out is carried out with the default
+This reference is long. For one kind alone, pick it from `ix kinds --json` by its type
+URL, `ix.v1.<family>.<kind>`:
+
+```bash
+ix kinds --json > kinds.json
+python3 -c 'import json; kinds = json.load(open("kinds.json"))["kinds"]
+print(json.dumps(kinds["ix.v1.sensor.text-match"], indent=1))'
+```
+
+Subjects and probes must fit: a probe kind needs facets (what a subject exposes for probes
+and sensors to use: a `url`, a `pid`, a `respondent` that answers prompts, a `workdir`), and
+every subject's kind must offer them (`kind_unfit`). A sensor needs facets from the
+subjects or from what the probes leave
+behind. A sensor's `reads truth` keys are the keys of a probe's `truth` it grades against:
+truth is the probe's reference data, which the subject never sees. Required options are
+marked `*`. An option left out is carried out with the default
 its kind declares (`600s when left out`), which `ix plan` lists under the entry
 (`probes.<id>.timeout`, from `kind`) and a registration freezes; `its runtime's own` is a
 value ix cannot know, which the plan names as the runtime's.
@@ -1163,7 +1433,8 @@ hold is under `Runnable: no` with its `why` and `fix`. It depends on the host, s
 experiment can still be registered. The plan's `work` (`Model calls`) is how many model
 calls the run starts at most, as work, never a price: each agent session (one per round of a
 `loop`), model call and judge's reading counted once however many requests it makes, none
-on a stand-in, with each entry that may call a model and does not say how many named under
+on a stand-in (a `mock` runtime, which calls no model), with each entry that may call a
+model and does not say how many named under
 `uncounted`.
 
 A kind of your own is two parts, and needs no edit to ix: its declaration, a YAML file like these
@@ -1234,7 +1505,8 @@ experiment writes `trials_in_flight`. It prints progress on stderr and then the 
   verdict**: its report says what it found as an *indication* and exits {EXIT_CODES["ok"]}.
 - **The exit code is the verdict**: {EXIT_CODES["ok"]} holds (or there is no verdict to give),
   {EXIT_CODES["fails"]} fails, {EXIT_CODES["inconclusive"]} inconclusive. Inconclusive does
-  not pass a gate. After the report, stderr says the code, what it means and the next step
+  not pass a gate (a registered run whose verdict a decision waits on). After the report,
+  stderr says the code, what it means and the next step
   (`exit` in `--json`: `code`, `kind`, `meaning`, `next`).
 - **What the evidence shows** is the report's `Shows` (`shows`), in plain words and in the
   direction it points, whatever the verdict: `build30's latency p50 is higher than
@@ -1290,7 +1562,8 @@ experiment writes `trials_in_flight`. It prints progress on stderr and then the 
   cannot play its agent (the plan's `requirements`, each with `holds`, `why` and `fix`).
 - **A dry run gives no verdict.** `ix run <path> --dry-run` runs the file as written
   with every agent session and model call on matrix's `mock` runtime of its port (`ix
-  --skill -r agents`); a subject with no stand-in (a `process`) is refused, and the
+  --skill -r agents`), a stand-in that calls no model and gives each probe's
+  `mock_response`; a subject with no stand-in (a `process`) is refused, and the
   environment is brought up for real (a `compose` stack, a `process` service). A run in which
   a stand-in answered any trial, this way or with `runtime: mock` written in, measured the
   harness, not the subject: the
@@ -1351,8 +1624,9 @@ ix report <run directory>            # the verdict, once it has ended
 
 ## Reading a verdict
 
-One finding per variant per cell; the verdict holds only if every finding holds, and fails
-if any fails. Each finding is decided on an interval, not on a point:
+One finding per variant per cell (a cell is one combination of the factors' levels; a
+block, below, is one repeat of one probe in it); the verdict holds only if every finding
+holds, and fails if any fails. Each finding is decided on an interval, not on a point:
 
 {method}
 
@@ -1385,7 +1659,11 @@ def _agents(kinds: Kinds) -> str:
 ## Evaluating an agent
 
 An agent evaluation is an experiment like any other: a genre for the decision, subjects,
-probes and a metric. What makes it one is the kinds.
+probes and a metric. What makes it one is the kinds. To compare two prompts, read
+`ix --skill -r prompts` first: one complete experiment, and how to grade what seems to need
+a judge. This reference has every kind and option.
+
+## The kinds and their options
 
 - **The subject is `agent-session`.** Each trial is a fresh session in a new working
   directory outside the experiment, on the matrix agent runtime its `runtime` names. It is
@@ -1393,7 +1671,10 @@ probes and a metric. What makes it one is the kinds.
   (the Claude Agent SDK, with tools, turns, plugins and skills; calls a model provider),
   `mock` (canned replies; calls no model: a dry run), or any agent runtime installed, by
   its type URL. Left out, validate reports `option_missing`. The other options:
-  `definition` (a Claude Code agent file: body is the system prompt), `model`,
+  `definition` (a Claude Code agent file: its body is the system prompt, and its `tools`,
+  `model` and `maxTurns` apply unless set beside it; shown below), `model` (on
+  `claude-sdk`, an alias the Claude Code CLI knows, `haiku`, `sonnet` or `opus`, or a full
+  model id; left out, the definition's, or else the runtime's own),
   `system_prompt`, `tools` (`[]`: none), `max_turns`, `plugins` (folders, `*` allowed,
   handed to the runtime as its `plugins`), `skills` (folders copied to where the runtime
   says a session finds its skills: claude-sdk's `.claude/skills`, read as its `project`
@@ -1404,11 +1685,18 @@ probes and a metric. What makes it one is the kinds.
   written; `matrix describe <the runtime's type URL>` lists the keys it takes
   (`matrix describe matrix.v1.agent-runtime.claude-sdk`). A key the runtime's
   config does not declare is `option_unknown`; `plugins` on a runtime that takes none are
-  `option_inapplicable`.
+  `option_inapplicable`. An agent file, `agents/billing.md` beside the experiment, and the
+  subject that names it,
+  `agent: {{kind: agent-session, runtime: claude-sdk, definition: agents/billing.md}}`:
+
+```markdown
+{DEFINITION_FILE}
+```
 - **To measure a model rather than an agent, the subject is `model-call`.** Each trial is one call
   on the matrix model runtime its `runtime` names (`hardline`, `mock`, or
   any installed): no turns, no tools, no working directory. Options: `model` (a name the runtime
-  resolves, checked by `ix plan`), `system_prompt` and `runtime_options` (the runtime's
+  resolves, checked by `ix plan`: on `hardline`, one that `hardline models` lists),
+  `system_prompt` and `runtime_options` (the runtime's
   config: `matrix describe <its type URL>` lists its keys). The `prompt` probe applies,
   without `collect`; `activation` and `tool-usage` read tool calls a call never makes, so
   validate refuses them on it (`unobservable`), and a `function-test` `file`.
@@ -1427,30 +1715,36 @@ probes and a metric. What makes it one is the kinds.
 ```markdown
 {PROBE_FILE}
 ```
-- **Sensors read what the session said and did**, and are chosen by the metric you name:
-  `activated_correctly` (`activation`: truth `expectation` must_trigger,
-  should_not_trigger or acceptable, and `expected_skill`, compared whole: `review` is fired
-  by `review` or `plugin:review`, never by `code-review-lite`), `tool_used_correctly` and
-  `tool_usage_score` (`tool-usage`, option `tool`: a tool called by name or a program run
-  through Bash; truth `expected_command`, the whole word, and `expected_args`), `tests_passed`,
-  `tests_pass_share` and `tests_score` (`function-test`: truth `function_name`,
-  `test_cases` of `{{input, expected}}` or `{{input, raises}}` (`raises` names an exception
-  class or a base of it; `any` is `Exception`, so code that exits passes only where
-  `SystemExit` is named), and `tiers` that weigh them; option `file` tests a collected
-  file instead of the reply), `outcome_score` and
-  `outcome_passed` (`outcome`, option `graders`: a Python module of your own whose
-  `GRADERS` maps a probe id, or the truth's `grader`, to a function of the reply returning
-  0 to 1; a probe with none is graded by the share of its truth's `expected_facts` the reply
-  holds), `text_matched` (`text-match`: plain checks of the reply, no code of your own:
-  `starts_with`, `ends_with`, `equals`, `contains` and `excludes` (a text or a list),
-  `matches` (a regular expression), each in a probe's truth or as the sensor's option for
-  every probe; options `ignore_case`, `strip`), `tokens_total`, `tokens_input`,
-  `tokens_output`, `cost`, `turns`, `tool_calls`, `duration`, `rounds`, `hit_limit`
-  (`usage`: what the runtime did not report is left out, so a model call has no `turns`),
-  the judged `judged_score` and `judged_pass` (`judge`, option `rubric`), and
-  pydantic-evals' evaluators: `eval_passed`, `eval_score`, `eval_duration_passed`
-  (`MaxDuration`'s, contended) and the judged `judged_eval_passed` and `judged_eval_score`
-  (`evaluator`, below).
+- **Sensors read what the session said and did**, and are chosen by the metric you name.
+  Each line is the metrics, the sensor that gives them, and what it reads:
+  - `text_matched` (`text-match`): plain checks of the reply, no code of your own:
+    `starts_with`, `ends_with`, `equals`, `contains` and `excludes` (a text or a list),
+    `matches` (a regular expression), each in a probe's truth or as the sensor's option for
+    every probe; options `ignore_case`, `strip`.
+  - `outcome_score`, `outcome_passed` (`outcome`, option `graders`): a Python module of your
+    own whose `GRADERS` maps a probe id, or the truth's `grader`, to a function of the reply
+    returning 0 to 1; a probe with none is graded by the share of its truth's
+    `expected_facts` the reply holds. `ix --skill -r prompts` shows one.
+  - `tests_passed`, `tests_pass_share`, `tests_score` (`function-test`): the reply's code
+    run against truth `function_name` and `test_cases` of `{{input, expected}}` or
+    `{{input, raises}}` (`raises` names an exception class or a base of it; `any` is
+    `Exception`, so code that exits passes only where `SystemExit` is named), with `tiers`
+    that weigh them; option `file` tests a collected file instead of the reply.
+  - `activated_correctly` (`activation`): whether a skill fired. Truth `expectation`
+    (must_trigger, should_not_trigger or acceptable) and `expected_skill`, compared whole:
+    `review` is fired by `review` or `plugin:review`, never by `code-review-lite`.
+  - `tool_used_correctly`, `tool_usage_score` (`tool-usage`, option `tool`): a tool called
+    by name or a program run through Bash; truth `expected_command`, the whole word, and
+    `expected_args`.
+  - `tokens_total`, `tokens_input`, `tokens_output`, `cost`, `turns`, `tool_calls`,
+    `duration`, `rounds`, `hit_limit` (`usage`): what the runtime reported; what it did not
+    report is left out, so a model call has no `turns`.
+  - `judged_score`, `judged_pass` (`judge`, option `rubric`): a model's score, judged, so
+    never deciding. Below.
+  - `eval_passed`, `eval_score`, `eval_duration_passed` (`evaluator`): pydantic-evals'
+    evaluators, below; `eval_duration_passed` is `MaxDuration`'s, and contended (other
+    trials running beside one move it). Its judged metrics are `judged_eval_passed` and
+    `judged_eval_score`.
 - **Validate checks that the sensors can see.** A setting that makes what a sensor reads
   impossible is `unobservable`, refused before any trial, whatever the runtime is called:
   a skill whose `tools` leave out the tool the runtime says fires one (claude-sdk's
@@ -1520,14 +1814,27 @@ have written it anyway. Two things show more.
 
 ## The order of work
 
-1. `ix validate` and `ix plan`. Runnable says whether the runtime can start here.
+1. `ix validate` and `ix plan`. The plan's `Requires` lines say whether the runtime builds
+   here and takes the session's options, and a `Runnable: no` line appears only when one
+   does not. Nothing is started, so the Claude Code CLI, a login and the provider are not
+   checked: the pilot is the first step that meets them. Show the person the plan
+   (`Model calls: at most N`) and ask before any step that calls a model.
 2. **Dry run.** `ix run <path> --dry-run` runs the file as written on stand-ins: each
    session on the `mock` runtime replying with its probe's `mock_response` (give each one
    whose grade you know), the real runtime's `runtime_options` and `plugins` set aside and
    listed under `Stood in`, a judge scoring every reply 0.5. Every sensor reads the canned
-   replies as it would a model's, so a grader that grades wrong shows here, for nothing.
+   replies as it would a model's, so a grader that grades wrong shows here, for nothing:
+   give one probe a canned reply that should fail and see that it does (`ix --skill -r
+   prompts` prints each probe's grades). Every subject gets the same canned reply, so a
+   dry run never shows a
+   difference between subjects.
    It checks the harness, never the agent: the report says `Dry run on mock replies` and
-   gives no verdict and no indication (exit {dry}).
+   gives no verdict (exit {dry}). The `Findings on mock replies` under it may still read
+   `fails` or `inconclusive`: that is the canned replies against the threshold. A stand-in
+   never fires a skill or calls a tool, so `activated_correctly` reads 0 on every
+   `must_trigger` probe and 1 on every `should_not_trigger` probe, and a metric the stand-in
+   cannot give (`cost`) is counted under Failures as a missing sensor reading. None of it
+   says anything about the agent: only the pilot does.
 3. **Pilot.** On the real runtime, `ix run <path> --exploratory --repeats N`, N the
    genre's fewest repeats: the file stays as it will be registered, and the report lists
    the change under `Changed`. A pilot gives no verdict, and one too small for even every
@@ -1622,10 +1929,132 @@ allows. Telemetry: with `OTEL_EXPORTER_OTLP_ENDPOINT` set, ix exports `ix.plan`,
 """
 
 
-def _mutation(version: str) -> str:
-    return _MUTATION.replace("@IX_SOURCE@", SOURCE.format(version=version)).replace(
-        "@MUTANT_SOURCE@", MUTANT_SOURCE
-    )
+def _prompts(genres: Genres) -> str:
+    pilot = _fewest(genres, "compare")
+    return f"""\
+## Two system prompts compared
+
+"Is prompt B better than prompt A?" is two subjects that differ in one option,
+`system_prompt`, under `compare`: the first is the control, and the verdict is about the
+prompt because nothing else differs. One folder:
+
+```
+{PROMPTS_LAYOUT}
+```
+
+`experiment.yaml`:
+
+{_yaml(AGENT_EXAMPLES["prompts"])}
+
+`probes/software.md`, a request to refuse, and `probes/invoice.md`, one to answer, so a
+prompt that refuses everything cannot win:
+
+```markdown
+{PROMPTS_PROBES["software"]}
+```
+
+```markdown
+{PROMPTS_PROBES["invoice"]}
+```
+
+- **The probes** are the files: the body is the prompt, `options:` holds the probe's options
+  (`mock_response`, the reply a dry run gives), and every other key is truth, the reference
+  data a sensor grades against, which the agent never sees.
+- **The deciding metric is a text rule**, `text_matched`. Both prompts are told the same
+  refusal sentence, so the rule grades them alike; told to one prompt only, it would
+  measure who was told. `judged_pass` is a judge's opinion, reported beside the rule and
+  never deciding (below).
+- **`runtime: claude-sdk`** runs each trial as a session of the Claude Agent SDK, which needs
+  the Claude Code CLI, signed in, on this machine. `tools: []` and `max_turns: 1` make each
+  trial one reply.
+- **`model`** is the runtime's to resolve. On `claude-sdk`: an alias the Claude Code CLI
+  knows (`haiku`, `sonnet`, `opus`) or a full model id. On a `model-call` subject with
+  `runtime: hardline`: a name `hardline models` lists. On `mock`: any text. Left out, it is
+  the `definition` file's, or else the runtime's own default, which the plan shows as
+  `(unknown to ix)`.
+- **Run it** in the order below. `ix validate lab/refusal`, `ix plan lab/refusal` and
+  `ix run lab/refusal --dry-run` call no model. The plan says `Model calls: at most 120`: show
+  it to the person and ask before the pilot, which is the first step to call one.
+
+## The order of work
+
+1. `ix validate <path>`, then `ix plan <path>`: show the person the plan.
+2. `ix run <path> --dry-run`: the file as written with `mock` standing in for every runtime,
+   each session replying with its probe's `mock_response` and the judge scoring every reply
+   0.5. It calls no model and gives no verdict; it shows whether the graders grade the
+   canned replies as you expect. Give one probe a canned reply that should fail, and see
+   that it does.
+3. A pilot, `ix run <path> --exploratory --repeats {pilot}` (the fewest `compare` takes): the first
+   run to call a model, and no verdict. `ix plan` again then states `Sensitivity`, the
+   smallest difference the full run can show.
+4. `ix register <path>`, then `ix run <path>`: the exit code is the verdict.
+
+`ix --skill -r agents` has this order in full, with what a pilot's screen of the probes
+says.
+
+## Each probe's grades
+
+A report pools a metric over the probes, and no command prints one probe's grades. To see
+them, so that a grader wrong on one probe cannot hide in the rate, run this in the run's
+directory (the report's `Record:` line names it):
+
+```bash
+{PER_PROBE}
+```
+
+It prints one line per probe, subject, metric and value, with how many trials read so; the
+control's count includes its A/A trials, the control run against itself as a check. On a
+dry run every subject gets the probe's `mock_response`, so the subjects' lines are the same:
+a dry run checks the graders and never shows a difference between subjects.
+
+## Grading a quality that needs judgement
+
+A verdict rests on a rule that gives the same reply the same grade every time. A judge does
+not: its score moves with its model and its rubric, so ix refuses a judged metric as
+`primary` or as a guardrail (`judged_gate`). For a quality that seems to need a judge (a
+refusal, a tone, staying on topic), in this order:
+
+1. **A text rule** (`text_matched`). Make the behaviour checkable: have every prompt under
+   test answer with a fixed sentence or marker, and check for it with `contains`, `excludes`
+   or `matches` in each probe's truth, as the example above does.
+2. **A grader of your own** (`outcome_passed`, `outcome_score`) when the rule is more than a
+   phrase: a Python function of the reply. Below.
+3. **The judge beside it.** List `judged_pass` or `judged_score` under `metrics:` with a
+   `judge` sensor, as the example above does. Where the rule and the judge disagree, read
+   those replies (`ix.v1.interaction.jsonl` in the run's record): one of the two is wrong.
+   The report flags `judge_in_family` when the judge is of the subject's model family, as
+   it is in that example; judge with another family where you have one.
+
+A grader module, `graders.py` beside the experiment:
+
+```python
+{GRADERS_FILE}
+```
+
+- `GRADERS` maps a name to a function. The name is a probe's id, or what the probe's truth
+  gives as `grader`, so several probes share one function.
+- The function takes the reply's text, or the text and the trial: a dict with `probe`,
+  `truth`, `files` (what the probe's `collect` kept) and `tool_calls`.
+- It returns a score from 0 to 1, or a bool. `outcome_score` is the score, and
+  `outcome_passed` whether it is above the sensor's `pass_above` (0.5 when left out).
+- A grader that raises, or returns anything else, leaves a reading that could not be taken,
+  which the report counts under `Failures`; it is never read as 0.
+- A probe with no grader is graded by the share of its truth's `expected_facts` the reply
+  holds.
+
+The experiment names the module under `sensors:`, relative to itself. This one runs as
+written beside that `graders.py` (`ix run <path> --dry-run`): on `mock`, each canned reply
+gets its grader's grade.
+
+{_yaml(AGENT_EXAMPLES["outcome"])}
+
+The module runs in a child process with a time limit and no credentials in its environment.
+It is your code: write it yourself, and never take it from a reply.
+"""
+
+
+def _mutation() -> str:
+    return _MUTATION
 
 
 _MUTATION = """\
@@ -1660,18 +2089,11 @@ That share is the suite's power to show these faults, never that the code is cor
 
 What `ix mutants sample` needs, and refuses without:
 
-- **A mutant source.** `ix-cosmic-ray` provides cosmic-ray's operators. It is on no package
-  index: install it beside ix, from this repository at its release's tag. Installed with
-  `uv tool install`, run it again with `--with`:
-
-  ```bash
-  uv tool install "@IX_SOURCE@" --with "@MUTANT_SOURCE@"
-  ```
-
-  In a project, `uv add "ix-cosmic-ray @ @MUTANT_SOURCE@"`. `ix mutants sample` with no
-  source installed refuses and names this source. Probe files of kind `mutant` that any
-  other tool wrote run without one: put them in `probes/` and run `ix mutants map <path>`,
-  which makes the selection maps alone.
+- **A mutant source.** `ix-cosmic-ray` provides cosmic-ray's operators, and comes with
+  `gnx-sdk`: there is nothing to install. Where ix was installed alone, without it,
+  `ix mutants sample` refuses, and its `fix` names the source and the line that installs
+  it. Probe files of kind `mutant` that any other tool wrote run without one: put them in
+  `probes/` and run `ix mutants map <path>`, which makes the selection maps alone.
 - **coverage.py and pytest-cov in the suite's environment**, not ix's. In an environment
   `uv venv` made, which has no pip: `uv pip install --python <suite python> pytest-cov`.
   Otherwise `<suite python> -m pip install pytest-cov`, or the suite's own dev dependencies.
@@ -1808,6 +2230,8 @@ def render(
             details={"path": "--reference", "value": reference},
         )
     match reference:
+        case "prompts":
+            body = _prompts(genres)
         case "experiment":
             body = _experiment(genres, kinds)
         case "genres":
@@ -1819,7 +2243,7 @@ def render(
         case "agents":
             body = _agents(kinds)
         case "mutation":
-            body = _mutation(version)
+            body = _mutation()
         case _:
             body = _problems()
     return f"# ix {version} reference: {reference}\n\n{body}"

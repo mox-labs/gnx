@@ -38,6 +38,16 @@ the prompt off-machine. **A registry file decides where your prompts go.** Revie
 - **References only.** `api_key` accepts `env:NAME` or `file:PATH`. A literal key is rejected
   at validation (`ModelSpec._secret_is_a_reference`), so a key cannot be committed inside a
   config file by accident.
+- **A refused value is not printed.** An error about `api_key`, `base_url`, `proxy` or
+  `options` names the key path and never the value, in the message or in the envelope's
+  `problems[].got`; a YAML syntax error names the line and column and does not quote the line.
+  The sentence PyYAML writes is dropped too when it quotes a token (an alias or tag name).
+- **A password in a URL is masked.** A row may hold `user:password@` in its `base_url`, and a
+  password does not belong in one. The request is sent to the URL as written; wherever hardline
+  shows it (`hardline models --json`, `check`'s warnings, a failed call's message and `fix`, a
+  redirect's target) everything before the last `@` reads `***`, through one function,
+  `hardline.domain.types.shown_url`; `ModelSpec.shown()` is the row as listed. Telemetry names
+  the host and port only. A secret in a URL's path or query string is not masked.
 - **No ambient fallback.** A credential is used only when a row names it. An `openai-compat`
   row with no `api_key` sends no `Authorization` header, whatever `OPENAI_API_KEY` holds; an
   `anthropic` row with no `api_key` fails composition rather than read `ANTHROPIC_API_KEY`.

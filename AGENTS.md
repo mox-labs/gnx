@@ -23,8 +23,9 @@ Read the `--skill` text before writing a config: it matches the installed versio
 README may be ahead of it. `ix-cosmic-ray` is a library with no command; its README says when
 it is needed.
 
-Each tool also runs as a subcommand of `gnx`: `gnx ix ...` is `ix ...`, and `gnx --skill` lists
-what is installed. `gnx-sdk` installs `gnx` and each tool's own command.
+Each tool also runs as a subcommand of `gnx`: `gnx ix ...` is `ix ...`, and `gnx --skill` (or
+`uvx gnx-sdk`, with nothing installed) says which tool fits a job and lists what is installed.
+`gnx-sdk` installs `gnx` and each tool's own command.
 
 ## Running the tools from a clone
 

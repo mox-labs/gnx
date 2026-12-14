@@ -13,9 +13,9 @@ no slower than the old one; do my tests fail when the code is wrong.
 
 ```bash
 # the ix command
-uv tool install "git+https://github.com/mox-labs/gnx@ix-v0.10.0#subdirectory=components/capabilities/ix"
+uv tool install "git+https://github.com/mox-labs/gnx@ix-v0.11.0#subdirectory=components/capabilities/ix"
 # the library, in a project
-uv add "ix @ git+https://github.com/mox-labs/gnx@ix-v0.10.0#subdirectory=components/capabilities/ix"
+uv add "ix @ git+https://github.com/mox-labs/gnx@ix-v0.11.0#subdirectory=components/capabilities/ix"
 ```
 
 ix is installed from this repository at its release's tag. It is on no package index, and
@@ -28,7 +28,7 @@ From a clone, run it in the capabilities workspace, with nothing installed globa
 
 ```bash
 git clone https://github.com/mox-labs/gnx && cd gnx
-uv --project components/capabilities run ix --version     # ix, version 0.10.0
+uv --project components/capabilities run ix --version     # ix, version 0.11.0
 ```
 
 The first `uv --project` builds the workspace's environment in

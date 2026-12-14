@@ -3,6 +3,15 @@
 Every gnx capability in one Python distribution: matrix, ix, recon, hardline, dao, the gnx
 catalog CLI, and the library ix-cosmic-ray.
 
+Working with a coding agent? Have it run this, with nothing installed, and it prints what each
+tool is for, how to choose one with you, and how to begin:
+
+```
+uvx gnx-sdk
+```
+
+To install:
+
 ```
 uv tool install gnx-sdk      # the commands: matrix, ix, recon, hardline, dao, gnx
 uv add gnx-sdk               # the libraries, in a project

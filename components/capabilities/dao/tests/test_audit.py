@@ -72,28 +72,28 @@ def test_component_11_is_conditional_not_organization() -> None:
 
 
 def test_thin_seat_makes_the_bench_partial_not_present(tmp_path: Path) -> None:
-    """M1: a one-word label is the PLAIN arm. A thin seat is a gap, not a bench."""
+    """A seat whose method is a one-line label is a gap, not a bench."""
     _seat(tmp_path, "terse", "Reviews things.")
     _seat(tmp_path, "rich", RICH)
     cov = audit(tmp_path)
     assert _status(cov, 1) == "PARTIAL"
     gaps = next(c for c in cov if c.component.n == 1).gaps
-    assert any("PLAIN risk" in g and "terse" in g for g in gaps)
-    assert not any("rich" in g for g in gaps if "PLAIN risk" in g)
+    thin = [g.problem for g in gaps if "reads as a label" in g.problem]
+    assert len(thin) == 1 and "terse" in thin[0] and "rich" not in thin[0]
 
 
 def test_single_rich_seat_is_still_not_a_bench(tmp_path: Path) -> None:
     _seat(tmp_path, "solo", RICH)
     cov = audit(tmp_path)
     assert _status(cov, 1) == "PARTIAL"
-    assert any("disagree" in g for g in next(c for c in cov if c.component.n == 1).gaps)
+    assert any("disagree" in g.problem for g in next(c for c in cov if c.component.n == 1).gaps)
 
 
 def test_seat_without_a_stated_refusal_is_flagged(tmp_path: Path) -> None:
     _seat(tmp_path, "a", RICH, refuses="")
     _seat(tmp_path, "b", RICH, refuses="")
     gaps = next(c for c in audit(tmp_path) if c.component.n == 1).gaps
-    assert any("refusal" in g or "boundary" in g for g in gaps)
+    assert any("refusal" in g.problem for g in gaps)
 
 
 def test_same_family_gate_claiming_independence_is_flagged(tmp_path: Path) -> None:
@@ -105,7 +105,7 @@ def test_same_family_gate_claiming_independence_is_flagged(tmp_path: Path) -> No
     )
     cov = audit(tmp_path)
     gaps = next(c for c in cov if c.component.n == 7).gaps
-    assert any("out-of-family" in g for g in gaps)
+    assert any("kind of independence" in g.problem for g in gaps)
 
 
 def test_out_of_family_gate_satisfies_the_test(tmp_path: Path) -> None:
@@ -116,7 +116,7 @@ def test_out_of_family_gate_satisfies_the_test(tmp_path: Path) -> None:
         "model distribution, per M1-H2.\n"
     )
     cov = audit(tmp_path)
-    assert not any("out-of-family" in g for g in next(c for c in cov if c.component.n == 7).gaps)
+    assert not next(c for c in cov if c.component.n == 7).gaps
 
 
 def test_honest_cold_reread_label_also_satisfies_it(tmp_path: Path) -> None:
@@ -128,7 +128,7 @@ def test_honest_cold_reread_label_also_satisfies_it(tmp_path: Path) -> None:
         "out-of-family anchor, and is labelled as such.\n"
     )
     cov = audit(tmp_path)
-    assert not any("out-of-family" in g for g in next(c for c in cov if c.component.n == 7).gaps)
+    assert not next(c for c in cov if c.component.n == 7).gaps
 
 
 def test_ratchet_without_trigger_is_partial(tmp_path: Path) -> None:
@@ -136,7 +136,7 @@ def test_ratchet_without_trigger_is_partial(tmp_path: Path) -> None:
     (tmp_path / ".claude" / "ratchet.md").write_text("# Ratchet\n\nWe learned a thing.\n")
     cov = audit(tmp_path)
     assert _status(cov, 8) == "PARTIAL"
-    assert any("TRIGGER" in g for g in next(c for c in cov if c.component.n == 8).gaps)
+    assert any("trigger" in g.problem for g in next(c for c in cov if c.component.n == 8).gaps)
 
 
 def test_ratchet_with_trigger_is_present(tmp_path: Path) -> None:
@@ -151,7 +151,7 @@ def test_charter_without_amendment_path_is_partial(tmp_path: Path) -> None:
     (tmp_path / "CLAUDE.md").write_text("# Project\n\nNon-negotiable: never ship unverified.\n")
     cov = audit(tmp_path)
     assert _status(cov, 2) == "PARTIAL"
-    assert any("amendment" in g for g in next(c for c in cov if c.component.n == 2).gaps)
+    assert any("amendment" in g.problem for g in next(c for c in cov if c.component.n == 2).gaps)
 
 
 def test_direction_without_reversibility_floors_is_partial(tmp_path: Path) -> None:
@@ -161,7 +161,7 @@ def test_direction_without_reversibility_floors_is_partial(tmp_path: Path) -> No
     cov = audit(tmp_path)
     assert _status(cov, 10) == "PARTIAL"
     assert any(
-        "irreversible" in g.lower() for g in next(c for c in cov if c.component.n == 10).gaps
+        "irreversible" in g.problem for g in next(c for c in cov if c.component.n == 10).gaps
     )
 
 
@@ -188,3 +188,19 @@ def test_tier_membership_matches_spec_objects() -> None:
     for c in SPEC:
         assert (c.n in COUNCIL_FLOOR) == (c.tier is Tier.COUNCIL)
         assert (c.n in CONDITIONAL) == (c.tier is Tier.CONDITIONAL)
+
+
+def test_every_gap_names_the_file_to_change(tmp_path: Path) -> None:
+    """A gap a reader cannot act on is a verdict, not an audit: each fix says where to write."""
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    thin = tmp_path / "thin"
+    _seat(thin, "solo", "Reviews things.", refuses="")
+    (thin / "CLAUDE.md").write_text(
+        "# Project\n\nRouting: the gate verifies. Our process uses peers. A human owns it.\n"
+    )
+    (thin / ".claude" / "ratchet.md").write_text("# Ratchet\n\nWe learned a thing.\n")
+    gaps = [g for root in (empty, thin) for c in audit(root) for g in c.gaps]
+    assert len(gaps) > 20
+    for g in gaps:
+        assert "CLAUDE.md" in g.fix or ".claude/" in g.fix, g

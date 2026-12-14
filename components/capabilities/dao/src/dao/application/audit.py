@@ -15,7 +15,7 @@ import re
 from pathlib import Path
 
 from dao.domain.models import Grounding, Seat
-from dao.domain.spec import SPEC, Component, Coverage, Tier
+from dao.domain.spec import SPEC, Component, Coverage, Gap, Tier
 
 # --- policy values -----------------------------------------------------------------
 # M2's ruling: every governed surface is a declared, ratchet-fed policy contract — no
@@ -73,100 +73,155 @@ def read_bench(root: Path) -> list[Seat]:
 
 
 # --- per-component checks ----------------------------------------------------------
-# Each returns (present, evidence, gaps). A gap means "the artifact is there and the
-# substantive test does not pass" — which is the finding worth surfacing.
+# Each returns (present, evidence, gaps). A gap says what the check did not find and what
+# closes it: the file, what to put there, and the words the check reads for.
+
+_Result = tuple[bool, list[str], list[Gap]]
 
 
-def _check_bench(root: Path) -> tuple[bool, list[str], list[str]]:
+def _absent(problem: str, fix: str) -> _Result:
+    return False, [], [Gap(problem=problem, fix=fix)]
+
+
+def _check_bench(root: Path) -> _Result:
     seats = read_bench(root)
+    chars, floor = POLICY["seat_method_min_chars"], POLICY["bench_min_seats"]
     if not seats:
-        return False, [], ["no .claude/agents/*.md"]
+        return _absent(
+            "no agent files: .claude/agents/*.md matches nothing",
+            f"add at least {floor} files under .claude/agents/, one seat each: a "
+            f"body of {chars} or more characters describing the method the seat owns, "
+            "and a line starting 'Refuses:'",
+        )
     evidence = [
         f"{len(seats)} seat(s): {', '.join(s.name for s in seats[:8])}"
         + (" …" if len(seats) > 8 else "")
     ]
-    gaps: list[str] = []
-    if len(seats) < POLICY["bench_min_seats"]:
+    gaps: list[Gap] = []
+    if len(seats) < floor:
         gaps.append(
-            f"only {len(seats)} seat(s); a bench needs >= {POLICY['bench_min_seats']} to disagree"
+            Gap(
+                problem=f"only {len(seats)} seat(s); a bench needs at least {floor} to disagree",
+                fix="add another agent file under .claude/agents/, owning a different method",
+            )
         )
-    thin = [s.name for s in seats if s.method_is_thin(POLICY["seat_method_min_chars"])]
+    thin = [s.name for s in seats if s.method_is_thin(chars)]
     if thin:
         gaps.append(
-            f"thin method prose (M1 PLAIN risk, < {POLICY['seat_method_min_chars']} chars): "
-            + ", ".join(thin)
+            Gap(
+                problem=f"method prose under {chars} characters, which reads as a label and "
+                "not a method: " + ", ".join(thin),
+                fix="in each named seat's file under .claude/agents/, write the body (the "
+                f"text after the frontmatter) out to {chars} or more characters: how the seat "
+                "works, step by step",
+            )
         )
     unbounded = [s.name for s in seats if not s.refuses]
     if unbounded:
         gaps.append(
-            "no stated refusal/boundary — method-ownership unverifiable: "
-            + ", ".join(unbounded[:6])
-            + (" …" if len(unbounded) > 6 else "")
+            Gap(
+                problem="no stated refusal, so what the seat leaves to others cannot be "
+                "checked: " + ", ".join(unbounded[:6]) + (" …" if len(unbounded) > 6 else ""),
+                fix="add to each named seat's file under .claude/agents/ a line starting "
+                "'Refuses:' (or 'Cannot discuss:', 'You refuse') followed by what it does not "
+                "take on",
+            )
         )
     return True, evidence, gaps
 
 
-def _check_charter(root: Path) -> tuple[bool, list[str], list[str]]:
+def _check_charter(root: Path) -> _Result:
     md = root / "CLAUDE.md"
     if not md.is_file():
-        return False, [], ["no CLAUDE.md at the project root"]
+        return _absent(
+            "no CLAUDE.md at the project root",
+            "create CLAUDE.md at the project root, stating what is non-negotiable "
+            "and how the file is amended",
+        )
     text = _read(md)
     evidence = [f"CLAUDE.md ({len(text.split())} words)"]
-    gaps: list[str] = []
+    gaps: list[Gap] = []
     if not re.search(r"non-negotiab|never |must not|floor", text, re.I):
-        gaps.append("no non-negotiables or floor disciplines declared")
+        gaps.append(
+            Gap(
+                problem="no non-negotiables or floor disciplines declared",
+                fix="list in CLAUDE.md what is never traded away; the check reads for "
+                "'non-negotiable', 'never', 'must not' or 'floor'",
+            )
+        )
     if not re.search(r"amend|revise|ratchet", text, re.I):
-        gaps.append("no amendment path — a charter nobody may amend is frozen")
+        gaps.append(
+            Gap(
+                problem="no amendment path: a charter nobody may amend is frozen",
+                fix="say in CLAUDE.md who may amend it and how; the check reads for 'amend', "
+                "'revise' or 'ratchet'",
+            )
+        )
     return True, evidence, gaps
 
 
-def _check_ceremonies(root: Path) -> tuple[bool, list[str], list[str]]:
+def _check_ceremonies(root: Path) -> _Result:
     text = _read(root / "CLAUDE.md")
-    if not text:
-        return False, [], ["no CLAUDE.md to declare ceremonies in"]
-    named = [
-        k
-        for k in (
-            "definition of done",
-            "verify",
-            "compact",
-            "handoff",
-            "sycophan",
-            "context hygiene",
-            "cold re-read",
-            "reset",
-        )
-        if k in text.lower()
-    ]
+    keywords = (
+        "definition of done",
+        "verify",
+        "compact",
+        "handoff",
+        "sycophan",
+        "context hygiene",
+        "cold re-read",
+        "reset",
+    )
+    named = [k for k in keywords if k in text.lower()]
     if not named:
-        return False, [], ["no recurring disciplines named"]
+        return _absent(
+            "no recurring disciplines named in CLAUDE.md",
+            "name in CLAUDE.md the disciplines every unit of work follows; the "
+            "check reads for any of: " + ", ".join(keywords).replace("sycophan", "sycophancy"),
+        )
     gaps = []
     if not re.search(r"could not fabricate|external|out-of-family|outside", text, re.I):
         gaps.append(
-            "THE ONE LAW unverified: no ceremony names the signal it injects "
-            "from outside the agent performing it"
+            Gap(
+                problem="no ceremony names a signal that comes from outside the agent "
+                "performing it",
+                fix="say in CLAUDE.md, for each discipline, which outside signal it brings "
+                "in, such as a test run or another reader; the check reads for 'external', "
+                "'outside', 'out-of-family' or 'could not fabricate'",
+            )
         )
     return True, [f"disciplines named: {', '.join(named)}"], gaps
 
 
-def _check_flow(root: Path) -> tuple[bool, list[str], list[str]]:
+def _check_flow(root: Path) -> _Result:
     text = _read(root / "CLAUDE.md")
     if not re.search(r"phase|workflow|pipeline|flow|process", text, re.I):
-        return False, [], ["no process-encoding — this is a council, not an organization"]
+        return _absent(
+            "no process-encoding: without one this is a council, not an organization",
+            "describe in CLAUDE.md the phases a unit of work goes through; the "
+            "check reads for 'phase', 'workflow', 'pipeline', 'flow' or 'process'",
+        )
     gaps = []
     if not re.search(r"convene|stay thin|do not convene|only for", text, re.I):
         gaps.append(
-            "no convene-discipline: nothing says when NOT to convene "
-            "(the procrastination-engine failure)"
+            Gap(
+                problem="no convene-discipline: nothing says when not to convene the bench, "
+                "and a standing debate delays the work",
+                fix="say in CLAUDE.md when several seats are convened and when one works "
+                "alone; the check reads for 'convene', 'stay thin' or 'only for'",
+            )
         )
     return True, ["process described in CLAUDE.md"], gaps
 
 
-def _check_practices(root: Path) -> tuple[bool, list[str], list[str]]:
+def _check_practices(root: Path) -> _Result:
     skills = root / ".claude" / "skills"
     found = sorted(p.parent.name for p in skills.glob("*/SKILL.md")) if skills.is_dir() else []
     if not found:
-        return False, [], ["no .claude/skills/*/SKILL.md"]
+        return _absent(
+            "no practice files: .claude/skills/*/SKILL.md matches nothing",
+            "add .claude/skills/<practice-name>/SKILL.md holding craft judgment the seats draw on",
+        )
     return (
         True,
         [f"{len(found)} practice(s): {', '.join(found[:8])}" + (" …" if len(found) > 8 else "")],
@@ -174,28 +229,44 @@ def _check_practices(root: Path) -> tuple[bool, list[str], list[str]]:
     )
 
 
-def _check_routing(root: Path) -> tuple[bool, list[str], list[str]]:
+def _check_routing(root: Path) -> _Result:
     text = _read(root / "CLAUDE.md")
     if not re.search(r"rout|which (seat|agent)|dispatch|when to use", text, re.I):
-        return False, [], ["no routing surface — nothing maps a task to a seat"]
+        return _absent(
+            "no routing surface: nothing maps a task to a seat",
+            "add to CLAUDE.md a table of which kind of task goes to which seat, "
+            "under a heading such as 'Routing'; the check reads for 'rout', 'which "
+            "seat', 'which agent', 'dispatch' or 'when to use'",
+        )
     gaps = []
     if not re.search(r"\|.*\|", text):
-        gaps.append("routing is prose, not declared data a reader can audit")
+        gaps.append(
+            Gap(
+                problem="routing is prose, not declared data a reader can audit",
+                fix="write the routing in CLAUDE.md as a Markdown table, one row per kind of "
+                "task: | task | seat |",
+            )
+        )
     return True, ["routing declared in CLAUDE.md"], gaps
 
 
-def _check_gate(root: Path) -> tuple[bool, list[str], list[str]]:
+def _check_gate(root: Path) -> _Result:
     text = _read(root / "CLAUDE.md")
     seats = read_bench(root)
     gate_seat = [
         s.name for s in seats if re.search(r"gate|verif|review|audit|refus", s.method, re.I)
     ]
     if not (gate_seat or re.search(r"gate|verification", text, re.I)):
-        return False, [], ["no verification gate declared"]
+        return _absent(
+            "no verification gate declared",
+            "name in CLAUDE.md the step that checks work before it counts as "
+            "done (the check reads for 'gate' or 'verification'), or give one seat "
+            "under .claude/agents/ a body saying it reviews or verifies",
+        )
     evidence = (
         [f"gate seat(s): {', '.join(gate_seat)}"] if gate_seat else ["gate named in CLAUDE.md"]
     )
-    gaps: list[str] = []
+    gaps: list[Gap] = []
     # M1-H2 refuted the BROAD justification for component #7 — "fresh eyes catch what the
     # maker misses" — by measuring a two-pass cold re-read as sufficient on everything tested.
     # What it did NOT establish is that an out-of-family gate is better. That is run-03, which
@@ -211,15 +282,20 @@ def _check_gate(root: Path) -> tuple[bool, list[str], list[str]]:
     cold_reread = re.search(r"cold re-?read|fresh eyes|second pass|two-pass", text, re.I)
     if not out_of_family and not cold_reread:
         gaps.append(
-            "gate claims independence without saying which kind it is — name an "
-            "out-of-family anchor or label it an honest cold re-read. M1-H2 refuted the "
-            "broad 'fresh eyes catch more bugs' justification; whether out-of-family beats "
-            "a cold re-read is unrun (run-03), so neither label is scored above the other"
+            Gap(
+                problem="the gate does not say which kind of independence it has",
+                fix="say in CLAUDE.md whether the gate is out-of-family (run by a different "
+                "model family than the one that made the work) or a cold re-read (a second "
+                "pass by the same family with fresh context). Which of the two catches more "
+                "has not been measured, so neither scores above the other; the check reads "
+                "for 'out-of-family', 'different model', 'cross-family', 'cold re-read', "
+                "'fresh eyes', 'second pass' or 'two-pass'",
+            )
         )
     return True, evidence, gaps
 
 
-def _check_ratchet(root: Path) -> tuple[bool, list[str], list[str]]:
+def _check_ratchet(root: Path) -> _Result:
     candidates = [
         root / ".claude" / "ratchet.md",
         root / ".claude" / "guild-ratchet.md",
@@ -227,51 +303,91 @@ def _check_ratchet(root: Path) -> tuple[bool, list[str], list[str]]:
     ]
     found = next((p for p in candidates if p.is_file()), None)
     if not found:
-        return False, [], ["no ratchet file"]
+        return _absent(
+            "no ratchet file",
+            "create .claude/ratchet.md (RATCHET.md at the root is also read): "
+            "an append-only list of learnings, each with a 'Trigger:' line saying "
+            "when a later session must re-read it",
+        )
     text = _read(found)
     gaps = []
     if POLICY["ratchet_requires_trigger"] and not re.search(r"trigger", text, re.I):
-        gaps.append("entries carry no TRIGGER — a learning with no trigger is never recalled")
+        gaps.append(
+            Gap(
+                problem="entries carry no trigger: a learning with no trigger is never recalled",
+                fix=f"add to each entry in {found.relative_to(root)} a 'Trigger:' line, the "
+                "condition under which a later session re-reads it",
+            )
+        )
     return True, [f"{found.relative_to(root)} ({len(text.splitlines())} lines)"], gaps
 
 
-def _check_membership(root: Path) -> tuple[bool, list[str], list[str]]:
+def _check_membership(root: Path) -> _Result:
     text = _read(root / "CLAUDE.md")
     if not re.search(r"perimeter|owns|steward|write access|boundary|scope", text, re.I):
-        return False, [], ["no legible perimeter — nothing says what this dao does NOT own"]
+        return _absent(
+            "no legible perimeter: nothing says what this dao does not own",
+            "say in CLAUDE.md what the project's agents may change and what "
+            "belongs to others; the check reads for 'perimeter', 'owns', 'steward', "
+            "'write access', 'boundary' or 'scope'",
+        )
     gaps = []
     if not re.search(r"flag|escalat|ladder|sanction", text, re.I):
         gaps.append(
-            "no graduated drift ladder (flag -> ratchet -> escalate); "
-            "the first rung must be cheaper than a halt"
+            Gap(
+                problem="no graduated drift ladder (flag, then ratchet, then escalate); the "
+                "first rung must be cheaper than a halt",
+                fix="say in CLAUDE.md what happens when an agent steps outside the "
+                "perimeter, cheapest step first; the check reads for 'flag', 'escalate', "
+                "'ladder' or 'sanction'",
+            )
         )
     return True, ["perimeter described"], gaps
 
 
-def _check_direction(root: Path) -> tuple[bool, list[str], list[str]]:
+def _check_direction(root: Path) -> _Result:
     text = _read(root / "CLAUDE.md")
     if not re.search(r"human|principal|non-delegab|accountab", text, re.I):
-        return False, [], ["no human-accountability surface — this is not DIRECTED"]
+        return _absent(
+            "no human-accountability surface: nothing names the person who "
+            "directs the work and answers for it",
+            "name in CLAUDE.md the person accountable for what the agents do, "
+            "and what only that person decides; the check reads for 'human', "
+            "'principal', 'non-delegable' or 'accountable'",
+        )
     gaps = []
     if not re.search(r"irreversib|reversib|novel", text, re.I):
         gaps.append(
-            "M4 floors missing: the irreversible and the novel must route to the "
-            "human regardless of accrued trust"
+            Gap(
+                problem="nothing routes the irreversible and the novel to the human "
+                "regardless of accrued trust",
+                fix="say in CLAUDE.md that irreversible actions and novel situations go to "
+                "the human, however much trust has accrued; the check reads for "
+                "'irreversible', 'reversible' or 'novel'",
+            )
         )
     return True, ["human direction inlet declared"], gaps
 
 
-def _check_record(root: Path) -> tuple[bool, list[str], list[str]]:
+def _check_record(root: Path) -> _Result:
     if not (root / ".claude").is_dir():
-        return False, [], ["no .claude/ — nothing is emitted"]
+        return _absent(
+            "no .claude/ directory: nothing is emitted",
+            "create .claude/ at the project root",
+        )
     text = _read(root / "CLAUDE.md")
     gaps = []
     mentions_peers = re.search(r"peer|inter-dao|other dao|external agent", text, re.I)
     has_invariant = re.search(r"data,? not instructions|untrusted|rule of two", text, re.I)
     if mentions_peers and not has_invariant:
         gaps.append(
-            "peer coordination mentioned without M5's invariant: a peer's "
-            "post-body is DATA, NOT INSTRUCTIONS (+ Rule-of-Two per session)"
+            Gap(
+                problem="peer coordination is mentioned without the rule that a peer's "
+                "message is data, not instructions",
+                fix="state in CLAUDE.md that content from peers is untrusted data and never "
+                "instructions; the check reads for 'data, not instructions', 'untrusted' or "
+                "'rule of two'",
+            )
         )
     return True, [".claude/ present"], gaps
 

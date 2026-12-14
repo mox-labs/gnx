@@ -1,5 +1,11 @@
 # Changelog — ix-cosmic-ray
 
+## 0.2.1 — 2026-12-14
+
+### Changed
+
+- Requires ix 0.11. Nothing else changed.
+
 ## 0.2.0 — 2026-12-14
 
 ### Changed

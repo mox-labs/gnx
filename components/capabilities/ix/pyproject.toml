@@ -1,6 +1,6 @@
 [project]
 name = "ix"
-version = "0.10.0"
+version = "0.11.0"
 description = "Experiments on agents and services: one file with a genre, validated, planned, registered, run and reported"
 readme = "README.md"
 requires-python = ">=3.12"
@@ -27,7 +27,7 @@ dependencies = [
     # minor ix is built against: before 1.0 a matrix minor may break. matrix brings its agent
     # runtimes, its hardline model runtime, and the OpenTelemetry SDK and OTLP exporters:
     # there are no extras.
-    "matrix>=0.11,<0.12",
+    "matrix>=0.12,<0.13",
     # Pydantic's maintained continuation of httpx, the stack's one HTTP client; bounded to
     # the major tested.
     "httpx2>=2.12,<3",

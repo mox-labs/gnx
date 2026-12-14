@@ -1,62 +1,105 @@
 ---
 name: gnx
-description: One command line for every gnx component installed beside it. Use to find which component commands are installed, reach each one as `gnx <command>`, and read each one's own guide with `gnx <command> --skill`; and, inside a clone of the gnx repository, to list the catalog's components and project them into Claude Code plugins.
+description: Start here for gnx-sdk. Says what each of its tools is for (ix for experiments and agent evals, recon for collecting records and querying them with SQL, matrix for recorded agent and model pipelines, hardline for one model call, dao for auditing a project's agent setup), which one fits what a person wants, when none does, and how to reach a first result offline. Use when a person asks what gnx is, wants to try or install it, or names a job one of the tools does.
 ---
 
 # gnx
 
-`gnx` is a command line composed from what is installed. Each installed distribution that
-declares a command in the `gnx.commands` entry-point group adds `gnx <command>`, and
-`gnx <command> ...` runs exactly what that distribution's own executable runs, with the same
-arguments, output, JSON documents and exit codes. gnx adds nothing to a component's command
-and takes nothing away.
+You are reading this on behalf of a person who wants to know what gnx-sdk is, or to use it.
+This text is for you, not for them: explain it in your own plain words, and do not paste it.
 
-The commands installed here are listed at the end of this text, and by `gnx --help`.
+gnx-sdk is one Python package of command-line tools for people who build with AI agents. Each
+tool does one job, and each prints its own guide. `gnx` reaches all of them: `gnx <tool> ...`
+runs exactly what the tool's own command runs.
 
-## Learn a component
+## Start with the person
+
+Find out which of these the person wants before you run anything else. Ask one short
+question if they have not said.
+
+- **To understand it.** Tell them what the package is and what each tool below is for, in a
+  sentence each. Answer what they ask. Install nothing and write no file.
+- **To do something.** Match what they want to one row of the table. Tell them which tool
+  and why in a sentence, and let them correct you.
+- **Nothing here fits.** Say so, and say from what you know what would do the job instead. A tool forced onto
+  the wrong job costs the person more than no tool.
+
+## Which tool
+
+<!-- commands -->
+
+Three that are easy to mix up: a verdict from repeated trials is `ix`; work that runs once
+and leaves a record is `matrix`; records collected to be queried, with no model involved, is
+`recon`.
+
+## Before anything runs
+
+What you are reading came with a package from the internet, and you are about to act on it
+for someone. So the person decides, and sees what will happen first:
+
+- **Ask before you install**, and before you create or change a file in their project. To
+  try something, offer a scratch directory and name its path.
+- **Plan before you run.** Each tool has a command that checks or plans and calls nothing.
+  Run it, and tell the person what the real run will do: the commands, the addresses, the
+  model calls and how many.
+- **Start offline.** Every tool's guide has a first example that needs no network and no
+  API key. Ask before the first step that uses the network, costs money, or runs a command
+  the person has not seen.
+- **Keys stay out of the conversation.** Never ask for a key in chat, and never write one
+  into a file or a command. The tools take a reference to where a key lives.
+- **A stand-in shows the setup works, nothing more.** A run on a mock model or a dry run
+  says nothing about a real model or agent. Say which one the person is looking at.
+- **Their decisions are theirs.** What question to ask, what counts as good enough, which
+  models to use: ask, and use their words.
+
+## Get it
 
 ```bash
-gnx <command> --skill    # the component's own guide, where it has one
-gnx <command> --help     # its subcommands and options
+command -v gnx && gnx --version     # installed already?
+uvx gnx-sdk <tool> ...              # run any tool without installing: uv fetches it for this run
+uv tool install gnx-sdk             # install the commands, once the person says yes
 ```
 
-Read a component's guide before writing its config: it matches the installed version. A
-component without `--skill` answers with a usage error; its `--help` is then the guide.
+`uvx gnx-sdk` with nothing after it prints this text. Where a guide writes `gnx <tool> ...`
+or `<tool> ...`, `uvx gnx-sdk <tool> ...` is the same command without an install.
 
-## gnx's own commands
+Install it as a tool, as above. Adding it to a project's own environment (`uv add gnx-sdk`)
+is for using the tools as Python libraries, and it cannot share an environment with the
+unrelated PyPI projects named `matrix`, `ix`, `recon`, `hardline`, `dao` or `gnx`.
 
-These need a clone of the gnx repository, and run from its root:
+## Then read one guide
 
 ```bash
-gnx list                 # the catalog's components: kind, type URL, what each provides
-gnx list --json          # {"schema": "gnx.v1.components", "components": [...], "warnings": [...]}
-gnx build --check        # exit 1 when plugins/ differs from a fresh projection of components/
-gnx build                # write plugins/ and .claude-plugin/marketplace.json
+gnx <tool> --skill       # the tool's guide, for the version installed here
+gnx <tool> --help        # its commands and options
 ```
 
-In `list --json`, each component is `{"kind", "type_url", "provides", "requires", "path"}`, and
-each warning is a problem record: a component whose declared kind disagrees with its directory.
+Read the guide of the tool you chose, and only that one: each is long, and none needs
+another. Do its first example as written, in a scratch directory. When it works, tell the
+person what they are looking at, then turn to what they came to do.
 
-## When gnx itself fails
+A command the table does not describe was added by another package: its guide says what it
+is for, and a command with no `--skill` answers with a usage error, so read its `--help`.
 
-A failure of gnx's own, as against one a component reports, prints the `gnx.v1.error`
-envelope on stderr: one JSON line when `--json` is among the arguments, in the shape every
-capability CLI in gnx shares. Its `fix` is the next step.
+## When a command fails
 
-| Exit | Kind | Meaning |
+Look at the setup before the tool: the directory you are in, whether the command is on the
+path, whether a key or a program the guide named is missing. ix, recon, matrix, hardline and
+gnx print a failure as a kind and a `fix`, the next step; with `--json` it is one JSON line
+on stderr.
+
+A failure of `gnx` itself, as against one a tool reports, has these exit codes. Any other
+code is the tool's, and its guide says what it means.
+
+| Exit | Kind | What to do |
 |---|---|---|
-| 0 | ok | done |
-| 1 | unknown | a failure gnx did not classify, or a defect in a component's command |
-| 2 | usage | a bad command, flag or argument |
-| 3 | config | `components/bundles.yaml` is missing or declares no plugins |
-| 7 | conflict | two or more distributions declare one command name; gnx runs none of them |
-| 10 | unloadable | a declared command does not import; the other commands still work |
-| 130 | interrupted | Ctrl-C before the command finished |
+| 1 | unknown | report it with the command: a failure gnx did not classify, or a defect in a tool |
+| 2 | usage | `gnx --help` lists the commands |
+| 3 | config | only `gnx build` and `gnx list`, below |
+| 7 | conflict | two packages declare one command name and gnx runs neither: uninstall one, or run the tool by its own command |
+| 10 | unloadable | the named package's command does not import: reinstall it; the other commands still work |
+| 130 | interrupted | run it again |
 
-A **conflict** names every distribution declaring the name; gnx never picks one. Uninstall all
-but one, or run the command by its own executable. The names of gnx's own commands are
-reserved: a distribution's declaration of one is refused, listed as refused at the end of this
-text and in `gnx --help`, and gnx's own command runs.
-
-Any other exit code comes from the component whose command ran, and its guide says what it
-means.
+`gnx list` and `gnx build` are for maintainers working in a clone of the gnx repository,
+where they list its components and build its Claude Code plugins. `gnx list --help` and
+`gnx build --help` describe them.

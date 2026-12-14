@@ -268,19 +268,23 @@ def test_after_a_mutation_run_the_next_step_reads_its_survivors(tmp_path: Path) 
 
 def test_the_mutant_source_ix_names_is_ix_cosmic_ray_at_its_release_tag() -> None:
     """Cold read 2026-11-07: `ix --skill -r mutation` said to add `--with "<its git URL>"` and
-    never gave the URL, so an agent with only the skill had to guess the tag."""
+    never gave the URL, so an agent with only the skill had to guess the tag.
+
+    Changed requirement (first-time agents, 2026-12-14): ix-cosmic-ray comes with gnx-sdk, so
+    the reference says there is nothing to install and names no tag; the URL at its release's
+    tag is in the refusal an ix installed without it gives."""
     import tomllib
 
     from ix.adapters._out.mutation.suite import COSMIC_RAY_SOURCE, SOURCE_INSTALL
-    from ix.application.skill import MUTANT_SOURCE
 
-    assert COSMIC_RAY_SOURCE == MUTANT_SOURCE and COSMIC_RAY_SOURCE in SOURCE_INSTALL
+    assert COSMIC_RAY_SOURCE in SOURCE_INSTALL
     pyproject = Path(__file__).resolve().parents[2] / "ix-cosmic-ray" / "pyproject.toml"
     if pyproject.is_file():  # in the repository's workspace
         version = tomllib.loads(pyproject.read_text(encoding="utf-8"))["project"]["version"]
-        assert f"@ix-cosmic-ray-v{version}#" in MUTANT_SOURCE
-    reference = ix.skill("mutation")
-    assert f'--with "{MUTANT_SOURCE}"' in reference and "<its git URL>" not in reference
+        assert f"@ix-cosmic-ray-v{version}#" in COSMIC_RAY_SOURCE
+    reference = " ".join(ix.skill("mutation").split())
+    assert "comes with `gnx-sdk`: there is nothing to install" in reference
+    assert "its `fix` names the source" in reference and "git+https" not in reference
     # A uv environment has no pip: the uv form comes first.
     assert "uv pip install --python <suite python> pytest-cov" in reference
 

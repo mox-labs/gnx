@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 import inspect
 import re
+import subprocess
 from pathlib import Path
 from typing import Any, get_args
 
@@ -25,8 +26,14 @@ from ix.adapters._out.sensors import group_rss_bytes
 from ix.application.skill import (
     AGENT_EXAMPLES,
     COMMANDS,
+    DEFINITION_FILE,
     EXAMPLES,
+    FIRST_RESULT,
+    GRADERS_FILE,
+    PER_PROBE,
     PREREQUISITES,
+    PROMPTS_LAYOUT,
+    PROMPTS_PROBES,
     QUICK_START,
     REFERENCES,
     SHAPE_MARK,
@@ -45,7 +52,20 @@ Write = Any  # the write_experiment fixture
 FIRST_TOKENS_AS_CHARS = 5_000 * 4
 
 #: Every complete experiment the skill and its references show.
-EVERY_EXAMPLE = {**EXAMPLES, "quick-start": QUICK_START}
+EVERY_EXAMPLE = {**EXAMPLES, "quick-start": QUICK_START, "first-result": FIRST_RESULT}
+
+
+def _lab(folder: Path, experiment: str) -> Path:
+    """``folder`` holding ``experiment`` and the files the skill shows beside it: the prompts
+    example's probe files, and the graders module of the one that names it."""
+    (folder / "probes").mkdir(parents=True)
+    (folder / "experiment.yaml").write_text(experiment)
+    if "probes" not in yaml.safe_load(experiment):
+        for name, text in PROMPTS_PROBES.items():
+            (folder / "probes" / f"{name}.md").write_text(text + "\n")
+    if "graders.py" in experiment:
+        (folder / "graders.py").write_text(GRADERS_FILE + "\n")
+    return folder
 
 
 def _run(*args: str) -> Result:
@@ -116,16 +136,29 @@ class TestTheSkillIsASkill:
         result = _run("--skill")
         assert result.exit_code == 0 and result.stdout == _skill()
 
-    def test_every_install_line_pins_this_release_s_tag(self) -> None:
-        """ix is installed from its repository, never a package index: every install line, in
-        the skill, the README, SECURITY.md, the how-to and the repository's README, names the
-        tag of the release they describe, so a version bump without the tag fails here."""
+    def test_the_skill_installs_the_distribution_and_names_no_tag(self) -> None:
+        """Changed requirement (first-time agents, 2026-12-14): the skill said "ix is on no
+        package index" and gave a git URL at ``ix-v<version>``, built from the running
+        version; inside gnx-sdk that is gnx-sdk's version, so the tag named nothing. ix
+        arrives in gnx-sdk, and the skill and its references name that and no tag."""
+        text = _everything()
+        assert "uv tool install gnx-sdk" in _skill()
+        assert "uvx --from gnx-sdk ix --version" in _skill()
+        assert f"# ix, version {ix.__version__}" in _skill()
+        for gone in ("git+https", "subdirectory=", "no package index"):
+            assert gone not in text, gone
+        assert "pip install" not in _skill()
+
+    def test_every_install_line_in_the_docs_pins_this_release_s_tag(self) -> None:
+        """A page that installs ix alone, from its repository (the README, SECURITY.md, the
+        how-to and the repository's README), names the tag of the release it describes, so a
+        version bump without the tag fails here."""
         source = (
             f"git+https://github.com/mox-labs/gnx@ix-v{ix.__version__}"
             "#subdirectory=components/capabilities/ix"
         )
         package = Path(__file__).resolve().parents[1]
-        texts = {"skill": _skill()}
+        texts = {}
         for file in (
             package / "README.md",
             package / "SECURITY.md",
@@ -134,7 +167,7 @@ class TestTheSkillIsASkill:
         ):
             if file.is_file():  # the repository's README, when run from the repository
                 texts[str(file)] = file.read_text(encoding="utf-8")
-        assert len(texts) in (4, 5), list(texts)
+        assert len(texts) in (3, 4), list(texts)
         for name, text in texts.items():
             lines = [
                 line
@@ -170,11 +203,15 @@ class TestTheSkillIsASkill:
         assert "ix[" not in _skill() and "there are no extras" in _skill()
 
     def test_what_an_agent_needs_to_act_is_within_the_first_5000_tokens(self) -> None:
+        """Changed requirement (first-time agents, 2026-12-14): the first result comes before
+        everything but what ix is for, and installing comes last, since whoever reads this
+        text has ix. The genre table and the host's needs follow the references, past the
+        part kept; the references are all named within it."""
         skill = _skill()
         for heading in (
             "## When to use ix",
-            "## Install and check",
             "## Quick start",
+            "## What the person decides",
             "## Commands, in the order they are used",
             "## Errors and exit codes",
             "## References",
@@ -183,9 +220,118 @@ class TestTheSkillIsASkill:
             assert skill.index(heading) < FIRST_TOKENS_AS_CHARS, heading
         last_row = f"| {EXIT_CODES['interrupted']} | `interrupted` |"
         assert skill.index(last_row) < FIRST_TOKENS_AS_CHARS
-        order = [skill.index(h) for h in ("## When", "## Install", "## Quick", "## Commands",
-                                          "## Errors")]  # fmt: skip
+        last_reference = f"- `{list(REFERENCES)[-1]}`:"
+        assert skill.index(last_reference) < FIRST_TOKENS_AS_CHARS
+        order = [skill.index(h) for h in ("## When", "## Quick", "## What the person",
+                                          "## Commands", "## Errors", "## References",
+                                          "## The genres", "## Install")]  # fmt: skip
         assert order == sorted(order)
+        # The first example an agent can run is the first example there is.
+        assert skill.index("```yaml") == skill.index(f"```yaml\n{FIRST_RESULT}")
+        assert skill.index("```yaml") < 4_500
+
+
+class TestTheFirstResult:
+    """First-time agents, 2026-12-14: the quick start needed k6, and to compare two prompts an
+    agent read four texts and found no such example. The skill opens with one that needs
+    nothing but ix, and the ``prompts`` reference has it whole."""
+
+    def test_it_runs_as_written_with_nothing_but_ix_and_calls_no_model(
+        self, tmp_path: Path
+    ) -> None:
+        assert f"```yaml\n{FIRST_RESULT.rstrip()}\n```" in _skill()
+        lab = _lab(tmp_path / "prompts", FIRST_RESULT)
+        assert ix.validate(lab).valid and ix.validate(lab).warnings == ()
+        plan = ix.plan(lab)
+        assert plan.runnable and plan.work.model_calls == 0 and plan.trials.total == 60
+        assert "60 trials on the canned replies" in _skill()
+        report = ix.run(lab, dry_run=True)
+        assert report.dry_run and report.verdict is None and report.exit_code == 0
+        for command in ("ix validate lab/prompts", "ix plan lab/prompts",
+                        "ix run lab/prompts --dry-run"):  # fmt: skip
+            assert f"\n{command} " in _skill(), command
+
+    def test_its_subjects_differ_in_the_system_prompt_alone(self) -> None:
+        """An A/B of two prompts: what differs is the prompt, and the same refusal sentence
+        is in both, so the text rule grades them alike."""
+        for text in (FIRST_RESULT, AGENT_EXAMPLES["prompts"]):
+            control, variant = yaml.safe_load(text)["subjects"].values()
+            assert {k for k in control if control[k] != variant[k]} == {"system_prompt"}
+            sentence = "I can only help with billing."
+            assert sentence in control["system_prompt"] and sentence in variant["system_prompt"]
+
+    def test_each_probes_grades_print_from_the_record_as_it_says(self, tmp_path: Path) -> None:
+        """Regression: a dry run's report gives one pooled rate, where a grader wrong on one
+        probe hides. No command prints a probe's grades, so the skill gives the lines that
+        do, and they run on the record a dry run leaves."""
+        assert PER_PROBE in _reference("prompts") and "no command prints" in _reference("prompts")
+        report = ix.run(_lab(tmp_path / "prompts", FIRST_RESULT), dry_run=True)
+        printed = subprocess.run(
+            ["sh", "-c", PER_PROBE], cwd=report.location, capture_output=True, text=True, check=True
+        ).stdout.splitlines()
+        assert [line.split() for line in printed] == [
+            ["20", "invoice", "current", "text_matched", "True"],  # the control and its A/A
+            ["10", "invoice", "scoped", "text_matched", "True"],
+            ["20", "software", "current", "text_matched", "True"],
+            ["10", "software", "scoped", "text_matched", "True"],
+        ]
+
+    def test_the_prompts_reference_has_the_same_experiment_whole(self, tmp_path: Path) -> None:
+        """Two subjects on a runtime that calls a model, a ``probes/`` folder, a deciding
+        metric no model judges and a judged one beside it; its dry run calls no model."""
+        text = _reference("prompts")
+        assert PROMPTS_LAYOUT in text and f"```yaml\n{AGENT_EXAMPLES['prompts']}```" in text
+        for name, probe in PROMPTS_PROBES.items():
+            assert f"```markdown\n{probe}\n```" in text and f"probes/{name}.md" in PROMPTS_LAYOUT
+        lab = _lab(tmp_path / "refusal", AGENT_EXAMPLES["prompts"])
+        assert ix.validate(lab).valid
+        plan = ix.plan(lab)
+        assert f"`Model calls: at most {plan.work.model_calls}`" in text
+        judged = {m.name for k in ix.kinds().of("sensor") for m in k.metrics if m.judged}
+        data = yaml.safe_load(AGENT_EXAMPLES["prompts"])
+        assert data["primary"]["metric"] not in judged and judged & set(data["metrics"])
+        report = ix.run(lab, dry_run=True)
+        assert report.dry_run and report.simulated == "all" and report.exit_code == 0
+        assert "`ix --skill -r prompts` opens with this experiment" in _skill()
+
+    def test_the_pilot_it_gives_runs_the_fewest_repeats_compare_takes(self) -> None:
+        compare = ix.genres().get("compare")
+        assert compare is not None
+        pilot = f"`ix run <path> --exploratory --repeats {compare.design.repeats.min}`"
+        assert pilot in _skill() and pilot in _reference("prompts")
+
+    def test_its_grader_module_grades_the_canned_replies_on_the_mock_runtime(
+        self, tmp_path: Path
+    ) -> None:
+        """Regression: the ``outcome`` grader had no example, so the first-time agent did not
+        try it. The module and the experiment are shown, and run as shown: each canned
+        reply gets its grader's grade."""
+        text = _reference("prompts")
+        assert f"```python\n{GRADERS_FILE}\n```" in text
+        assert f"```yaml\n{AGENT_EXAMPLES['outcome']}```" in text
+        module: dict[str, Any] = {}
+        exec(GRADERS_FILE, module)  # the module as shown: a mapping of names to functions
+        data = yaml.safe_load(AGENT_EXAMPLES["outcome"])
+        assert {p["truth"]["grader"] for p in data["probes"]} == set(module["GRADERS"])
+        assert [len(inspect.signature(g).parameters) for g in module["GRADERS"].values()] == [1, 2]
+        report = ix.run(_lab(tmp_path / "graded", AGENT_EXAMPLES["outcome"]), dry_run=True)
+        readings = Path(report.tables["ix.v1.reading"]).read_text().splitlines()
+        assert len(readings) == 20 and all('"value": true' in line for line in readings)
+
+    def test_a_judged_quality_is_decided_on_a_rule_with_the_judge_beside(self) -> None:
+        """The rule that a judged metric never decides stays; what to do instead is said
+        where the rule is, and the reference has it in order."""
+        when = _skill().split("Do not use ix:", 1)[1].split("## Quick start", 1)[0]
+        for said in ("`judged_gate`", "`text_matched`", "`outcome_passed`", "`metrics:`"):
+            assert said in when, said
+        text = " ".join(_reference("prompts").split())
+        for said in ("**A text rule** (`text_matched`)", "**A grader of your own**",
+                     "**The judge beside it.**", "`judge_in_family`"):  # fmt: skip
+            assert said in text, said
+
+    def test_a_dry_run_is_said_to_show_no_difference_between_subjects(self) -> None:
+        for text in (_skill(), _reference("prompts"), _reference("agents")):
+            assert "never shows a difference between" in " ".join(text.split())
 
 
 class TestReferences:
@@ -282,10 +428,9 @@ class TestEveryClaimHolds:
         shapes = [block for block in blocks if block.startswith(SHAPE_MARK)]
         assert len(shapes) == 1
         examples = [block for block in blocks if not block.startswith(SHAPE_MARK)]
-        assert len(examples) == 1 + len(EXAMPLES) + len(AGENT_EXAMPLES)
+        assert len(examples) == 2 + len(EXAMPLES) + len(AGENT_EXAMPLES)
         for index, block in enumerate(examples):
-            file = tmp_path / f"example-{index}.yaml"
-            file.write_text(block)
+            file = _lab(tmp_path / f"example-{index}", block) / "experiment.yaml"
             result = ix.validate(file)
             assert result.valid, (block, result.problems)
             # An agent copies the examples, so each names only kinds this ix can run.
@@ -349,7 +494,7 @@ class TestEveryClaimHolds:
         ps.write_text("#!/bin/sh\necho '   42   10'\necho '    7  999'\n")
         ps.chmod(0o755)
         assert asyncio.run(group_rss_bytes(42)) == 10 * 1024
-        install = _skill().split("## Install and check", 1)[1].split("## Quick start", 1)[0]
+        install = _skill().split("## Install and check", 1)[1]
         assert "`k6 version`" in install and "`ps`" in install
 
     def test_what_it_says_cannot_run_is_what_has_no_adapter(self) -> None:
@@ -358,7 +503,7 @@ class TestEveryClaimHolds:
             {name.rsplit(".", 1)[1] for name in set(kinds.kinds) - set(kinds.runnable)}
         )
         assert declared == ["inspect-task"]  # declared, with no adapter: design record §13
-        when = _skill().split("## When to use ix", 1)[1].split("## Install", 1)[0]
+        when = _skill().split("## When to use ix", 1)[1].split("## Quick start", 1)[0]
         assert ", ".join(f"`{label}`" for label in declared) in when
 
 
@@ -658,6 +803,23 @@ class TestTheAgentsReference:
         report = ix.run(lab, dry_run=True)
         interactions = Path(report.tables["ix.v1.interaction"]).read_text()
         assert front["options"]["mock_response"] in interactions
+
+    def test_its_agent_file_is_one_a_session_plays(self, tmp_path: Path) -> None:
+        """Regression: ``definition`` had no example. The file and the subject that names it
+        are shown, and a dry run of them plays."""
+        text = _reference("agents")
+        subject = "{kind: agent-session, runtime: claude-sdk, definition: agents/billing.md}"
+        assert f"```markdown\n{DEFINITION_FILE}\n```" in text and f"`agent: {subject}`" in text
+        data = yaml.safe_load(AGENT_EXAMPLES["evaluator"])
+        data["subjects"] = {"agent": yaml.safe_load(subject)}
+        lab = tmp_path / "agent-file"
+        (lab / "agents").mkdir(parents=True)
+        (lab / "agents" / "billing.md").write_text(DEFINITION_FILE + "\n")
+        (lab / "experiment.yaml").write_text(yaml.safe_dump(data))
+        assert ix.validate(lab).valid
+        report = ix.run(lab, dry_run=True)
+        assert report.dry_run and report.exit_code == 0
+        assert [entry.label for entry in report.contents] == ["definition billing.md"]
 
     def test_every_flag_it_gives_a_command_is_one_of_that_command(self) -> None:
         """``ix run <path> --exploratory --repeats N``: each flag after a command is the

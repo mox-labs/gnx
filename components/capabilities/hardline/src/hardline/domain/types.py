@@ -70,6 +70,16 @@ _SECRET_SCHEMES = ("env:", "file:")
 _TOOL_NAME = r"^[A-Za-z0-9_-]{1,64}$"
 
 
+def shown_url(url: str | None) -> str | None:
+    """``url`` as hardline shows or records it: whatever stands before its last ``@`` (a user
+    and password) is ``***``. The request is sent to the URL as the row wrote it."""
+    if url is None:
+        return None
+    scheme, sep, rest = url.rpartition("://")
+    _, at, after = rest.rpartition("@")
+    return f"{scheme}{sep}***@{after}" if at else url
+
+
 class ToolSpec(BaseModel):
     """A tool a request offers the model. hardline offers it and runs nothing: when the model
     asks for it, the call comes back on the completion (``tool_calls``) for the caller to run."""
@@ -199,6 +209,11 @@ class Endpoint(BaseModel):
     has_key: bool = False
 
     @property
+    def shown_base_url(self) -> str | None:
+        """``base_url`` for a message: a password in it masked (:func:`shown_url`)."""
+        return shown_url(self.base_url)
+
+    @property
     def provider_name(self) -> str:
         """Who serves this row: its ``provider``, else the backend's entry-point name, which for
         an OpenAI-compatible backend says the protocol, not the server. What telemetry calls
@@ -248,6 +263,12 @@ class ModelSpec(BaseModel):
     #: Bounds on a call that asks for this row, across its retries, fallbacks and repairs.
     limits: CallLimits = CallLimits()
     options: dict[str, Any] = {}
+
+    def shown(self) -> dict[str, Any]:
+        """The row as hardline lists it: its JSON values without ``api_key``, a password in
+        ``base_url`` or ``proxy`` masked (:func:`shown_url`)."""
+        row = self.model_dump(mode="json", exclude={"api_key"})
+        return {**row, "base_url": shown_url(self.base_url), "proxy": shown_url(self.proxy)}
 
     def endpoint(self) -> Endpoint:
         """This row as a backend sees it: what one attempt needs, and nothing of the runtime's

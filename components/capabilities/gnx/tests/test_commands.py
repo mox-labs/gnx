@@ -15,6 +15,7 @@ from pathlib import Path
 import pytest
 from click.testing import CliRunner, Result
 
+from gnx import PURPOSE, Commands, Declaration, skill
 from gnx.adapters._in.cli import main
 
 
@@ -176,10 +177,57 @@ def test_the_skill_names_the_installed_commands_and_where_each_guide_is(site: Pa
     result = gnx("--skill")
 
     assert result.exit_code == 0
-    assert "| `gnx guided` | probe-skill |" in result.stdout
-    assert "gnx <command> --skill" in result.stdout
+    assert "| `gnx guided` | | from probe-skill |" in result.stdout
+    assert "gnx guided --skill" in result.stdout
     assert "Refused: `list`, name reserved by gnx; declared by probe-list." in result.stdout
     assert "gnx_probe_guided" not in sys.modules
+
+
+def test_the_skill_says_what_each_family_command_is_for_and_who_declares_it() -> None:
+    """Regression: 0.0.1 listed each command by the distribution that declared it and nothing
+    else, so a first reader could not tell which tool a job was for."""
+    found = Commands({"ix": Declaration("ix", "probe-family", "probe:main")}, {}, {})
+
+    rows = {
+        line.split("|")[2].strip(): line for line in skill(found).splitlines() if "| `gnx " in line
+    }
+
+    assert "by experiment" in rows["`gnx ix`"] and rows["`gnx ix`"].endswith(
+        "| from probe-family |"
+    )
+    assert rows["`gnx recon`"].endswith("| not installed |")
+    assert "<!-- commands -->" not in skill(found)
+
+
+def test_the_help_says_what_a_family_command_is_for(
+    site: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    install(site, "probe-family", {"probed": "gnx_probe_fam:main"}, {"gnx_probe_fam": ECHO})
+    monkeypatch.setitem(PURPOSE, "probed", "does one probing job")
+
+    listed = " ".join(gnx("--help").stdout.split())
+
+    assert "does one probing job (probe-family; gnx probed --skill)" in listed
+
+
+def test_the_distribution_s_own_name_prints_the_guide_and_runs_a_command(
+    site: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """``uvx gnx-sdk`` is what a person types, and it must be where an agent starts."""
+    from gnx.adapters._in.cli import sdk
+
+    install(site, "probe-run", {"probe": "gnx_probe_run:main"}, {"gnx_probe_run": ECHO})
+
+    monkeypatch.setattr(sys, "argv", ["gnx-sdk"])
+    with pytest.raises(SystemExit) as bare:
+        sdk()
+    guide = capsys.readouterr().out
+    monkeypatch.setattr(sys, "argv", ["gnx-sdk", "probe", "x"])
+    with pytest.raises(SystemExit) as ran:
+        sdk()
+
+    assert bare.value.code == 0 and guide == gnx("--skill").stdout
+    assert ran.value.code == 4 and "['x']" in capsys.readouterr().out
 
 
 def test_a_distribution_whose_entry_points_cannot_be_read_stops_no_other_command(

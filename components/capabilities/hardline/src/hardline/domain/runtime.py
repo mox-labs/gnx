@@ -70,6 +70,7 @@ from hardline.domain.types import (
     Structured,
     ToolSpec,
     Usage,
+    shown_url,
 )
 
 if TYPE_CHECKING:
@@ -188,7 +189,8 @@ def _shared_fate(registry: ModelRegistry) -> list[Problem]:
                         path=f"models.{spec.name}.fallbacks",
                         kind="shared_fate",
                         message=f"fallback {name!r} sends where {spec.name!r} does "
-                        f"({spec.backend} → {spec.base_url}): when that server is down, both fail",
+                        f"({spec.backend} → {shown_url(spec.base_url)}): when that server is down, "
+                        "both fail",
                         fix="name a fallback on another server or backend, or keep this one "
                         "knowing it guards against a failing model only",
                         got=name,
