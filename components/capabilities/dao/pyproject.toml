@@ -1,6 +1,6 @@
 [project]
 name = "dao"
-version = "0.1.0"
+version = "0.1.1"
 description = "Audit a project's Directed Agentic Organization against the eleven-component dao spec: each part present, partial or absent"
 readme = "README.md"
 requires-python = ">=3.12"

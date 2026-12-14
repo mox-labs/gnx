@@ -878,7 +878,7 @@ wheels = [
 
 [[package]]
 name = "dao"
-version = "0.1.0"
+version = "0.1.1"
 source = { editable = "dao" }
 dependencies = [
     { name = "click" },
@@ -1158,7 +1158,7 @@ wheels = [
 
 [[package]]
 name = "gnx"
-version = "0.1.0"
+version = "0.2.0"
 source = { editable = "gnx" }
 dependencies = [
     { name = "click" },

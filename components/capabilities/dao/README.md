@@ -10,7 +10,7 @@ package stands one up.
 ## Install
 
 ```bash
-uv tool install "git+https://github.com/mox-labs/gnx@dao-v0.1.0#subdirectory=components/capabilities/dao"
+uv tool install "git+https://github.com/mox-labs/gnx@dao-v0.1.1#subdirectory=components/capabilities/dao"
 ```
 
 From a clone of the repository: `uv --project components/capabilities run dao --help`.

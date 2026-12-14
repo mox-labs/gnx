@@ -38,7 +38,7 @@ def commands(own: Collection[str]) -> Commands:
 
 
 def version() -> str:
-    """``<distribution> <version>`` of the distribution that installed gnx: ``gnx 0.1.0``
+    """``<distribution> <version>`` of the distribution that installed gnx: ``gnx 0.2.0``
     installed alone, ``gnx-sdk 0.0.1`` inside the one wheel."""
     return " ".join(installed.owner("gnx"))
 

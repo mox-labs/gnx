@@ -1,23 +1,8 @@
 # Changelog — gnx
 
-## 0.1.0 — 2026-12-14
+## 0.2.0 — 2026-12-14
 
-The first version. It has been in this repository since 2026-08-18, and this is its first release tag.
-
-### What it holds
-
-- `gnx.__version__` is the version of the distribution that installs gnx, as `gnx --version` is.
-- `gnx list`: the components under `components/`, with each one's kind, type URL and what it
-  provides, and any component whose declared kind disagrees with its directory.
-- `gnx build`: projects the components into Claude Code plugins, `plugins/` and
-  `.claude-plugin/marketplace.json`, as `components/bundles.yaml` declares. It builds into a
-  staging directory and swaps, so an interrupted build leaves no half-written tree, and it
-  removes the directory of a plugin no longer declared. Skills are copied whole, and every
-  relative link in a built plugin must resolve inside that plugin.
-- `gnx build --check`: exits 1 when the committed projection differs from a fresh build. It is
-  a commit gate (`just projection`).
-
-### Changed since it arrived
+### Changed
 
 - **gnx is the command line of the components installed beside it** (2026-12-11). A
   distribution that declares a command in the `gnx.commands` entry-point group, with its
@@ -31,7 +16,7 @@ The first version. It has been in this repository since 2026-08-18, and this is 
   listed as `(unreadable)`, their text never shown. `gnx --help` says, for each exit code, what
   to do next. ix, recon, matrix, hardline and dao declare theirs.
 - **`gnx --version` names the distribution that installed gnx**, as `<distribution>
-  <version>`: `gnx 0.1.0` installed alone, `gnx-sdk 0.0.1` inside the one wheel. It read the
+  <version>`: `gnx 0.2.0` installed alone, `gnx-sdk 0.0.1` inside the one wheel. It read the
   distribution named `gnx`, which the one wheel does not have, and printed `gnx, version 0.1.0`.
 - **`gnx --skill`**: gnx's guide for an agent, ending with the commands installed here.
 - **`gnx list --json`**: the components as one `gnx.v1.components` document, a misplaced
@@ -43,6 +28,26 @@ The first version. It has been in this repository since 2026-08-18, and this is 
   the command line in `adapters/_in`, checked by `layers.json`. The script is
   `gnx.adapters._in.cli:main`; `gnx.cli` is gone. `gnx list` and `gnx build` print what they
   printed, byte for byte.
+- **`gnx.__version__`** is the version of the distribution that installs gnx, as `gnx --version` is.
+
+## 0.1.0 — 2026-11-07
+
+The first version. It has been in this repository since 2026-08-18.
+
+### What it holds
+
+- `gnx list`: the components under `components/`, with each one's kind, type URL and what it
+  provides, and any component whose declared kind disagrees with its directory.
+- `gnx build`: projects the components into Claude Code plugins, `plugins/` and
+  `.claude-plugin/marketplace.json`, as `components/bundles.yaml` declares. It builds into a
+  staging directory and swaps, so an interrupted build leaves no half-written tree, and it
+  removes the directory of a plugin no longer declared. Skills are copied whole, and every
+  relative link in a built plugin must resolve inside that plugin.
+- `gnx build --check`: exits 1 when the committed projection differs from a fresh build. It is
+  a commit gate (`just projection`).
+
+### Changed since it arrived
+
 - **The help text and the package description say what ships** (2026-11-07): a CLI that lists
   the components and projects them into plugins. They named a registry and an agentic CLI,
   which are not built.
