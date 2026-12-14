@@ -7,11 +7,10 @@ install it, and ``type: matrix-hardline.v1.model-runtime`` under ``matrix.model_
 one model call through hardline, in any model family it has a registry row for.
 """
 
-from importlib.metadata import PackageNotFoundError, version
-
 from .runtime import (
     FAILED_CALL_TYPE_URL,
     TYPE_URL,
+    VERSION,
     FailedCall,
     HardlineModelRuntime,
     HardlineModelRuntimeConfig,
@@ -19,10 +18,7 @@ from .runtime import (
     register,
 )
 
-try:
-    __version__ = version("matrix-hardline")
-except PackageNotFoundError:  # running from a source tree that was never installed
-    __version__ = "0+unknown"
+__version__ = VERSION
 
 __all__ = [
     "FAILED_CALL_TYPE_URL",

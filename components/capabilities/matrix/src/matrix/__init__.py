@@ -24,8 +24,6 @@ A type URL is ``<namespace>.v<N>.<name>``: lowercase segments joined by dots, ch
 :func:`check_type_url`.
 """
 
-from importlib.metadata import PackageNotFoundError, version
-
 from . import process
 from .adapters._in.signals import cancel_on_signals
 from .adapters._in.skill import render as _render_skill
@@ -157,11 +155,11 @@ from .domain.session import (
     digest,
     record_session,
 )
+from .installed import distribution_of
 
-try:
-    __version__ = version("matrix")
-except PackageNotFoundError:  # running from a source tree that was never installed
-    __version__ = "0+unknown"
+#: The version of the distribution that installs matrix (``gnx-sdk``'s, from its wheel);
+#: ``0+unknown`` from a source tree that was never installed.
+__version__: str = getattr(distribution_of("matrix"), "version", "0+unknown")
 
 
 def skill(reference: str | None = None) -> str:
@@ -307,6 +305,7 @@ __all__ = [
     "default_registry",
     "describe_extension",
     "digest",
+    "distribution_of",
     "discover_sources",
     "is_type_url",
     "list_agents",

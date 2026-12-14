@@ -56,7 +56,7 @@ from recon.adapters._out.http_source import (
     build_url,
     described_credential,
 )
-from recon.adapters._out.user_agent import DEFAULT_USER_AGENT
+from recon.adapters._out.user_agent import default_user_agent
 from recon.core.domain.collector import Dropped, Record, source_needed
 from recon.core.domain.errors import CollectionError, Problem
 from recon.core.domain.http import LONG_LINE, reported_url
@@ -287,7 +287,7 @@ def _describe(run: Run) -> dict[str, Any]:
     params = dict(settings.params) | secret_params
     query = "&".join(f"{key}={value}" for key, value in params.items())
     url = build_url(source.url, settings.endpoint, {}) + (f"?{query}" if query else "")
-    headers = {"User-Agent": source.user_agent or DEFAULT_USER_AGENT,
+    headers = {"User-Agent": source.user_agent or default_user_agent(),
                "Accept": "text/event-stream"}  # fmt: skip
     described: dict[str, Any] = {
         "method": "GET",

@@ -73,7 +73,7 @@ is a package of its own, `ix-cosmic-ray` the first.
 
 | Name | What |
 |---|---|
-| `MUTANT_SOURCE` | the point, `"ix.mutant-source"`, declared by ix's entry point; a source registers there under a type URL of its own namespace, from a `matrix.extensions` entry point named `ix.mutant-source` |
+| `MUTANT_SOURCE` | the point, `"ix.mutant-source"`, declared by ix's entry point; a source registers there under a type URL of its own namespace, from a `matrix.extensions` entry point named `<its top-level package>.ix.mutant-source` |
 | `MutantSource` | the port: `mutations(text) -> Mutations`. Pure: it reads only `text`, starts and writes nothing, and gives the same mutants under the same keys for the same text |
 | `Mutation` | `key` (the mutant among the source's of that text), `operator`, `start` and `end` (`(line, column)`, line from 1, column in characters from 0), `replacement` |
 | `Mutations` | `made` and `unmade` |

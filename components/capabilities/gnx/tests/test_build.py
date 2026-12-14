@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from gnx.cli import build_plugin
+from gnx.adapters._out.projection import build_plugin
 
 
 def _skill(root: Path, slug: str) -> None:

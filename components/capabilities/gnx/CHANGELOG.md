@@ -18,6 +18,30 @@ The first version. It has been in this repository since 2026-08-18 and has no re
 
 ### Changed since it arrived
 
+- **gnx is the command line of the components installed beside it** (2026-12-11). A
+  distribution that declares a command in the `gnx.commands` entry-point group, with its
+  console script's value, adds `gnx <name>`, which runs exactly as its own executable does.
+  `gnx --help` lists the declared commands from metadata and imports none of them. A name two
+  distributions declare is refused for both (exit 7). gnx's own command names are reserved: a
+  declaration of one is refused, listed as refused in `--help` and `--skill`, and gnx's own
+  command still runs. A declaration that does not import is reported with its distribution
+  (exit 10), and every other command still works. A name that is not a plain one (letters,
+  digits, `.`, `_`, `-`), and a distribution whose entry points cannot be read, are refused and
+  listed as `(unreadable)`, their text never shown. `gnx --help` says, for each exit code, what
+  to do next. ix, recon, matrix, hardline and dao declare theirs.
+- **`gnx --version` names the distribution that installed gnx**, as `<distribution>
+  <version>`: `gnx 0.1.0` installed alone, `gnx-sdk 0.0.1` inside the one wheel. It read the
+  distribution named `gnx`, which the one wheel does not have, and printed `gnx, version 0.1.0`.
+- **`gnx --skill`**: gnx's guide for an agent, ending with the commands installed here.
+- **`gnx list --json`**: the components as one `gnx.v1.components` document, a misplaced
+  component as a warning.
+- **gnx's own failures print the `gnx.v1.error` envelope** with the workspace's agreed exit
+  codes, one JSON line on stderr under `--json`. A missing or empty `components/bundles.yaml`
+  is `config`, exit 3; it was exit 1. `build`'s projection problems and drift keep exit 1.
+- **The package takes its siblings' layout**: domain, driven adapters, a composition root and
+  the command line in `adapters/_in`, checked by `layers.json`. The script is
+  `gnx.adapters._in.cli:main`; `gnx.cli` is gone. `gnx list` and `gnx build` print what they
+  printed, byte for byte.
 - **The help text and the package description say what ships** (2026-11-07): a CLI that lists
   the components and projects them into plugins. They named a registry and an agentic CLI,
   which are not built.

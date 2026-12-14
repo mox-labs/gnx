@@ -72,8 +72,18 @@ clone, so keep it.
 
 ## Install a release
 
-Each package installs from this repository at its release tag. None is on a package index:
-the names `matrix` and `ix` on PyPI belong to other projects.
+From `gnx-sdk` 0.0.1 on, every component is released together, at one version, as one package on
+PyPI. It installs the `gnx` command, every component's own command, and every library:
+
+```
+uv tool install gnx-sdk     # the commands: gnx, ix, recon, matrix, hardline, dao
+uv add gnx-sdk              # the libraries, in a project
+```
+
+`gnx-sdk` cannot share an environment with the unrelated PyPI projects named `matrix`, `ix`,
+`recon`, `hardline`, `dao` or `gnx`: they install modules of the same names.
+
+Releases before `gnx-sdk` install from this repository at each package's tag:
 
 ```
 uv tool install "git+https://github.com/mox-labs/gnx@ix-v0.9.0#subdirectory=components/capabilities/ix"

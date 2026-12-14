@@ -152,9 +152,10 @@ def register(registry):
 """
 
 ENTRY_POINT = """\
-# One line per point the extension registers at: a session loads only what declares its points.
+# One line per point the extension registers at, named <its top-level package>.<point>:
+# a session loads only what declares its points.
 [project.entry-points."matrix.extensions"]
-component = "acme.matrix_extension:register"
+"acme.component" = "acme.matrix_extension:register"
 """
 
 CONFIG_EXAMPLE = """\

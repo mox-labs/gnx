@@ -1,11 +1,4 @@
-"""gnx CLI — load components, project them as Claude Code plugins.
-
-`gnx list`  — show the registered components.
-`gnx build` — project components/ → .claude-plugin/marketplace.json + plugins/.
-
-Operates on the current working directory (the gnx repo): reads ./components, writes
-./plugins + ./.claude-plugin. slick manifests are parsed as YAML directly (slickit's
-Python binding is broken upstream; ground-truth §3).
+"""The projection: components/ → Claude Code plugins (plugins/ + .claude-plugin/marketplace.json).
 
 Projection grain: components are per-unit (D21/D23), plugins are coarser. The regrouping
 is declared in components/bundles.yaml, never inferred — see that file's header. plugins/
@@ -23,27 +16,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-import click
 import yaml
-from rich.console import Console
-from rich.table import Table
 
-console = Console()
-
-
-@dataclass
-class Component:
-    type_url: str
-    kind: str
-    source: str
-    provides: list[str] = field(default_factory=list)
-    requires: list[str] = field(default_factory=list)
-    relations: dict[str, list[str]] = field(default_factory=dict)
-    dir: Path = field(default=Path("."))
-
-    @property
-    def slug(self) -> str:
-        return self.dir.name
+from gnx.domain.errors import Problem
 
 
 def _frontmatter(md: str) -> dict[str, object]:
@@ -55,78 +30,6 @@ def _frontmatter(md: str) -> dict[str, object]:
 def _one_line(text: str) -> str:
     """Collapse a (possibly multi-line) description to one tight line."""
     return " ".join((text or "").split())
-
-
-def _strip_dot_slash(p: str) -> str:
-    """Remove a leading './' — once, as a prefix.
-
-    Not `lstrip('./')`: lstrip strips a *character set*, so './.claude/x' loses the
-    dot of the hidden directory and becomes 'claude/x'.
-    """
-    return p[2:] if p.startswith("./") else p.lstrip("/")
-
-
-def kind_dir(kind: str) -> str:
-    """The directory a component of this `kind` belongs in: components/<kind-plural>/<slug>/.
-
-    GEP-0009 §1. The vocabulary is open (D25) — anything pluralises by the same rule, so a
-    new kind needs no code change here. Only the -y → -ies irregular is special-cased.
-    """
-    k = kind.lower()
-    return f"{k[:-1]}ies" if k.endswith("y") else f"{k}s"
-
-
-def load_components(root: Path) -> list[Component]:
-    """Load every components/<kind-plural>/<slug>/manifest.yaml."""
-    comps: list[Component] = []
-    cdir = root / "components"
-    if not cdir.exists():
-        return comps
-    for kd in sorted(p for p in cdir.iterdir() if p.is_dir()):
-        for d in sorted(p for p in kd.iterdir() if p.is_dir()):
-            mf = d / "manifest.yaml"
-            if not mf.exists():
-                continue
-            m = yaml.safe_load(mf.read_text()) or {}
-            comps.append(
-                Component(
-                    type_url=m.get("type_url", d.name),
-                    kind=m.get("kind", "Component"),
-                    source=m.get("source", "./SKILL.md"),
-                    provides=m.get("provides") or [],
-                    requires=m.get("requires") or [],
-                    relations=m.get("relations") or {},
-                    dir=d,
-                )
-            )
-    return comps
-
-
-def check_layout(comps: list[Component]) -> list[str]:
-    """Every component's declared `kind` must agree with the directory holding it.
-
-    Without this the layout is convention, and convention drifts silently.
-    """
-    return [
-        f"{c.dir.parent.name}/{c.slug}: kind '{c.kind}' belongs in components/{kind_dir(c.kind)}/"
-        for c in comps
-        if c.dir.parent.name != kind_dir(c.kind)
-    ]
-
-
-# --------------------------------------------------------------------------- projection
-
-
-def load_bundles(root: Path) -> dict[str, Any]:
-    path = root / "components" / "bundles.yaml"
-    if not path.exists():
-        raise click.ClickException(
-            "components/bundles.yaml not found — it declares the plugin projections"
-        )
-    doc = yaml.safe_load(path.read_text()) or {}
-    if not doc.get("plugins"):
-        raise click.ClickException("components/bundles.yaml declares no plugins")
-    return doc
 
 
 def _copy_tree(src: Path, dst: Path) -> None:
@@ -291,30 +194,6 @@ def _tree_differs(a: Path, b: Path) -> list[str]:
     return diffs
 
 
-@click.group()
-@click.version_option(package_name="gnx")
-def main() -> None:
-    """gnx — the catalog CLI: list the components and project them into Claude Code plugins."""
-
-
-@main.command("list")
-def list_cmd() -> None:
-    """List the registered components."""
-    comps = load_components(Path.cwd())
-    if not comps:
-        console.print("[yellow]no components found under ./components[/]")
-        return
-    t = Table(title="gnx components", title_style="bold")
-    t.add_column("kind", style="cyan")
-    t.add_column("type_url")
-    t.add_column("provides", style="dim")
-    for c in comps:
-        t.add_row(c.kind, c.type_url, ", ".join(c.provides))
-    console.print(t)
-    for p in check_layout(comps):
-        console.print(f"[red]layout:[/] {p}")
-
-
 def _git_dir(root: Path) -> Path:
     """The repository's git directory: `.git` itself, or what a worktree's `.git` file names.
 
@@ -331,23 +210,25 @@ def _git_dir(root: Path) -> Path:
     return dot_git
 
 
-@main.command("build")
-@click.option(
-    "--check",
-    is_flag=True,
-    help="Build to a temp dir and diff against the committed projection; exit 1 on drift.",
-)
-def build_cmd(check: bool) -> None:
-    """Project components/ → Claude Code plugins (marketplace.json + plugins/)."""
-    root = Path.cwd()
-    doc = load_bundles(root)
+@dataclass
+class Projection:
+    """What a build found and did. ``layout`` set: nothing was staged. ``problems`` set:
+    nothing was written. ``drift`` is None unless the build only checked."""
+
+    layout: list[Problem] = field(default_factory=list)
+    entries: list[dict[str, Any]] = field(default_factory=list)
+    problems: list[str] = field(default_factory=list)
+    link_problems: list[str] = field(default_factory=list)
+    drift: list[str] | None = None
+    counts: dict[str, list[str]] = field(default_factory=dict)
+
+
+def project(root: Path, doc: dict[str, Any], check: bool) -> Projection:
+    """Build every plugin ``doc`` declares; with ``check``, diff against the committed
+    projection, else replace it."""
     defaults = doc.get("defaults") or {}
     mp_meta = doc.get("marketplace") or {}
-
-    if problems := check_layout(load_components(root)):
-        for p in problems:
-            console.print(f"[red]layout:[/] {p}")
-        raise SystemExit(1)
+    result = Projection()
 
     # Build into a staging directory, then swap. The previous implementation rmtree'd
     # plugins/ up front, so any failure mid-build left the repo with no projection at all.
@@ -356,28 +237,19 @@ def build_cmd(check: bool) -> None:
         stage_plugins = staging / "plugins"
         stage_plugins.mkdir(parents=True)
 
-        entries: list[dict[str, Any]] = []
-        all_problems: list[str] = []
         for spec in doc["plugins"]:
             entry, problems = build_plugin(root, spec, defaults, stage_plugins)
-            all_problems += problems
+            result.problems += problems
             if entry:
-                entries.append(entry)
+                result.entries.append(entry)
 
         # Links can only be checked once every member of a bundle is in place.
-        link_problems: list[str] = []
         for spec in doc["plugins"]:
             pdir = stage_plugins / spec["name"]
             if pdir.exists():
-                link_problems += check_links(pdir)
-
-        if all_problems or link_problems:
-            for p in all_problems:
-                console.print(f"[red]projection:[/] {p}")
-            for p in link_problems:
-                console.print(f"[yellow]link:[/] {p}")
-            if all_problems:
-                raise SystemExit(1)
+                result.link_problems += check_links(pdir)
+        if result.problems:
+            return result
 
         marketplace: dict[str, Any] = {"name": mp_meta.get("name", "gnx")}
         if mp_meta.get("owner"):
@@ -387,32 +259,18 @@ def build_cmd(check: bool) -> None:
             if md.get("description"):
                 md["description"] = _one_line(md["description"])
             marketplace["metadata"] = md
-        marketplace["plugins"] = entries
+        marketplace["plugins"] = result.entries
         mp_text = json.dumps(marketplace, indent=2) + "\n"
-        (staging / "marketplace.json").write_text(mp_text)
 
         live_plugins = root / "plugins"
         live_mp = root / ".claude-plugin" / "marketplace.json"
 
         if check:
-            drift = _tree_differs(live_plugins, stage_plugins)
+            result.drift = _tree_differs(live_plugins, stage_plugins)
             existing_mp = live_mp.read_text() if live_mp.exists() else None
             if existing_mp != mp_text:
-                drift.append("changed: .claude-plugin/marketplace.json")
-            if drift:
-                console.print(
-                    f"[red]drift[/] — {len(drift)} difference(s) vs the committed projection:"
-                )
-                for d in drift[:40]:
-                    console.print(f"  {d}")
-                if len(drift) > 40:
-                    console.print(f"  … and {len(drift) - 40} more")
-                raise SystemExit(1)
-            console.print(
-                f"[green]clean[/] — {len(entries)} plugin(s); "
-                "committed projection matches components/"
-            )
-            return
+                result.drift.append("changed: .claude-plugin/marketplace.json")
+            return result
 
         if live_plugins.exists():
             shutil.rmtree(live_plugins)
@@ -422,19 +280,12 @@ def build_cmd(check: bool) -> None:
     finally:
         shutil.rmtree(staging, ignore_errors=True)
 
-    console.print(
-        f"[green]projected[/] {len(entries)} plugin(s) → "
-        f"[bold].claude-plugin/marketplace.json[/] + [bold]plugins/[/]"
-    )
-    for e in entries:
+    for e in result.entries:
         counts = []
         pdir = root / "plugins" / e["name"]
         for sub, label in (("agents", "agent"), ("skills", "skill")):
             n = len(list((pdir / sub).glob("*"))) if (pdir / sub).exists() else 0
             if n:
                 counts.append(f"{n} {label}{'s' if n != 1 else ''}")
-        console.print(f"  • {e['name']:<20} [dim]{', '.join(counts) or 'no components'}[/]")
-
-
-if __name__ == "__main__":
-    main()
+        result.counts[e["name"]] = counts
+    return result

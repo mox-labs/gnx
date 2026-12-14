@@ -31,7 +31,6 @@ from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from recon import __version__
 from recon.adapters._out.archive_files import ArchiveFiles
 from recon.adapters._out.capture_files import MissionCaptureLogs
 from recon.adapters._out.cli_collector import PopenRunner
@@ -53,7 +52,8 @@ from recon.adapters._out.schedulers import (
 )
 from recon.adapters._out.subscription_files import SubscriptionFiles
 from recon.adapters._out.system_clock import SystemClock
-from recon.adapters._out.user_agent import DEFAULT_USER_AGENT
+from recon.adapters._out.user_agent import default_user_agent
+from recon.adapters._out.user_agent import recon_version as recon_version
 from recon.core.application.collection import Collection
 from recon.core.application.collectors import (
     ActCollectors,
@@ -144,7 +144,7 @@ def load_plugins(extensions: Iterable[Register] = ()) -> Plugins:
     that takes a type URL registered already."""
     from recon import _matrix
 
-    return _matrix.plugins(extensions, stand_ins=stand_ins(SystemClock(), DEFAULT_USER_AGENT))
+    return _matrix.plugins(extensions, stand_ins=stand_ins(SystemClock(), default_user_agent()))
 
 
 def root(
@@ -205,7 +205,7 @@ def root(
     ports = CollectorPorts(
         requester=requester or partial(_http_requester, clock),
         shell=runner,
-        user_agent=DEFAULT_USER_AGENT,
+        user_agent=default_user_agent(),
         clock=clock,
         project=missions.project,
     )
@@ -213,7 +213,7 @@ def root(
     def telemetry(
         events: EventSink | None, channel: Channel | None, reads: Clock | None = None, /
     ) -> Telemetry:
-        otel = OtelEvents(__version__)
+        otel = OtelEvents(recon_version())
         sinks: list[EventSink] = [otel if channel is None else channel.sink(otel)]
         if events is not None:
             sinks.insert(0, events)
@@ -247,7 +247,7 @@ def root(
         build_collectors=collectors,
         telemetry=telemetry,
         env=process_env,
-        version=__version__,
+        version=recon_version(),
         root_found_by=found_by,
         channel=channel or ThreadChannel,
     )
@@ -342,4 +342,4 @@ def configure_telemetry(env: Mapping[str, str] | None = None) -> list[Problem]:
     """For an application: install OpenTelemetry's SDK from the ``OTEL_*`` variables in
     ``env`` (default: the process environment), for each signal they ask for whose provider
     is not installed yet; return warnings for what they ask and cannot get."""
-    return export_from_env(os.environ if env is None else env, __version__)
+    return export_from_env(os.environ if env is None else env, recon_version())

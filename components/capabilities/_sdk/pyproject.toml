@@ -1,0 +1,156 @@
+# gnx-sdk: written by sdk.py from the workspace members' pyproject.toml files. Do not
+# edit it: change a member, or sdk.py for the name, version and description, then
+# run `uv --directory components/capabilities run python _sdk/sdk.py write`.
+# `just sdk-check` fails when this file differs from what sdk.py writes.
+
+[project]
+name = "gnx-sdk"
+version = "0.0.1"
+description = "Tools and libraries that make agents more effective and their work inspectable: every gnx capability in one distribution"
+readme = "README.md"
+requires-python = ">=3.12"
+license = "MIT"
+license-files = [
+    "LICENSE",
+]
+authors = [
+    { name = "yzavyas", email = "yza.vyas@gmail.com" },
+]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Developers",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Topic :: Software Development :: Testing",
+    "Typing :: Typed",
+]
+dependencies = [
+    "claude-agent-sdk>=0.1.51",
+    "click>=8.5.1",
+    "cosmic-ray==8.9.*",
+    "duckdb>=1.0,<2",
+    "fastmcp-slim[client]>=4.1.8,<5",
+    "httpx2>=2.12,<3",
+    "jsonschema>=4.20",
+    "markitdown[docx,outlook,pdf,pptx,xls,xlsx]>=0.1.7",
+    "opentelemetry-api>=1.45.1",
+    "opentelemetry-exporter-otlp-proto-http>=1.27",
+    "opentelemetry-sdk>=1.27",
+    "pydantic>=2.14.3",
+    "pydantic-ai-slim>=2.68,<3",
+    "pydantic-evals>=2.68,<3",
+    "pytz>=2024.1",
+    "pyyaml>=6",
+    "referencing>=0.28",
+    "rich>=15.0.0",
+    "rich-click>=1.9.9",
+    "tenacity>=9.0",
+    "xmltodict>=0.13",
+]
+
+[project.urls]
+Documentation = "https://mox-labs.github.io/gnx"
+Issues = "https://github.com/mox-labs/gnx/issues"
+Repository = "https://github.com/mox-labs/gnx"
+Changelog = "https://github.com/mox-labs/gnx/blob/main/components/capabilities/_sdk/CHANGELOG.md"
+
+[project.scripts]
+dao = "dao.adapters._in.cli:main"
+gnx = "gnx.adapters._in.cli:main"
+hardline = "hardline.adapters._in.cli:main"
+ix = "ix.adapters._in.cli:main"
+matrix = "matrix.adapters._in.cli:run"
+recon = "recon.adapters._in.cli:main"
+
+[project.entry-points."gnx.commands"]
+dao = "dao.adapters._in.cli:main"
+hardline = "hardline.adapters._in.cli:main"
+ix = "ix.adapters._in.cli:main"
+matrix = "matrix.adapters._in.cli:run"
+recon = "recon.adapters._in.cli:main"
+
+[project.entry-points."hardline.backends"]
+anthropic = "hardline.adapters._out.anthropic_native:AnthropicBackend"
+mock = "hardline.adapters._out.mock:MockBackend"
+openai-compat = "hardline.adapters._out.openai_compat:OpenAICompatBackend"
+
+[project.entry-points."ix.genre"]
+ix = "ix.builtin.genres"
+
+[project.entry-points."ix.kind"]
+ix = "ix.builtin.kinds"
+
+[project.entry-points."matrix.extensions"]
+"ix.component" = "ix.composition.entry_point:register"
+"ix.ix.environment" = "ix.composition.entry_point:register"
+"ix.ix.mutant-source" = "ix.composition.entry_point:register"
+"ix.ix.probe" = "ix.composition.entry_point:register"
+"ix.ix.sensor" = "ix.composition.entry_point:register"
+"ix.ix.subject" = "ix.composition.entry_point:register"
+"ix.payload-type" = "ix.composition.entry_point:register"
+"ix_cosmic_ray.ix.mutant-source" = "ix_cosmic_ray.source:register"
+"matrix.agent-runtime" = "matrix.composition.builtins:register"
+"matrix.component" = "matrix.composition.builtins:register"
+"matrix.model-runtime" = "matrix.composition.builtins:register"
+"matrix.observer" = "matrix.composition.builtins:register"
+"matrix.payload-type" = "matrix.composition.builtins:register"
+"matrix.store" = "matrix.composition.builtins:register"
+"matrix_hardline.model-runtime" = "matrix_hardline.runtime:register"
+"matrix_hardline.payload-type" = "matrix_hardline.runtime:register"
+"recon.component" = "recon._matrix:register"
+"recon.payload-type" = "recon._matrix:register"
+"recon.recon.collector" = "recon._matrix:register"
+"recon.recon.converter" = "recon._matrix:register"
+"recon.recon.source" = "recon._matrix:register"
+"recon.recon.transform" = "recon._matrix:register"
+
+[build-system]
+requires = [
+    "hatchling",
+]
+build-backend = "hatchling.build"
+
+[tool.hatch.build]
+include = [
+    "src/dao/**/*.py",
+    "src/dao/**/*.md",
+    "src/dao/py.typed",
+    "src/gnx/**/*.py",
+    "src/gnx/py.typed",
+    "src/gnx/assets/SKILL.md",
+    "src/hardline/**/*.py",
+    "src/hardline/py.typed",
+    "src/hardline/assets/*.md",
+    "src/ix/**/*.py",
+    "src/ix/**/*.md",
+    "src/ix/**/*.yaml",
+    "src/ix/py.typed",
+    "src/ix_cosmic_ray/**/*.py",
+    "src/ix_cosmic_ray/py.typed",
+    "src/matrix/**/*.py",
+    "src/matrix/py.typed",
+    "src/matrix_hardline/**/*.py",
+    "src/matrix_hardline/py.typed",
+    "src/recon/**/*.py",
+    "src/recon/configs/*.yaml",
+    "src/recon/**/*.md",
+    "src/recon/py.typed",
+]
+
+[tool.hatch.build.targets.wheel]
+packages = [
+    "src/dao",
+    "src/gnx",
+    "src/hardline",
+    "src/ix",
+    "src/ix_cosmic_ray",
+    "src/matrix",
+    "src/matrix_hardline",
+    "src/recon",
+]
+
+[tool.hatch.build.targets.wheel.sources]
+src = ""

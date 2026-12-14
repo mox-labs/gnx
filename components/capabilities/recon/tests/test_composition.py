@@ -15,7 +15,7 @@ from recon.adapters._out.capture_files import MissionCaptureLogs
 from recon.adapters._out.cli_collector import PopenRunner
 from recon.adapters._out.credentials import Credentials
 from recon.adapters._out.system_clock import SystemClock
-from recon.adapters._out.user_agent import DEFAULT_USER_AGENT
+from recon.adapters._out.user_agent import default_user_agent
 from recon.composition import load_plugins
 from recon.core.application.collectors import (
     ActCollectors,
@@ -58,7 +58,7 @@ BUILTINS = {"api", "cli", "capture", "mcp", "tail", "sse"}
 PORTS = CollectorPorts(
     requester=lambda telemetry, deadline, rate_limiter: ScriptedRequester({}),
     shell=PopenRunner(),
-    user_agent=DEFAULT_USER_AGENT,
+    user_agent=default_user_agent(),
     clock=SystemClock(),
 )
 
@@ -382,7 +382,7 @@ def test_the_api_collector_still_reads_its_source_s_key(tmp_path: Path) -> None:
     collector = ApiCollector(
         requester=requester,
         credentials=Credentials(ScopedEnv(PROCESS_ENV, {"S2_KEY"}, "api")),
-        user_agent=DEFAULT_USER_AGENT,
+        user_agent=default_user_agent(),
     )
     records(collector, run_for(config.collectors[0], SourceEntry.model_validate(CATALOG[0])))
     assert requester.params == {"k": "s2-secret"}

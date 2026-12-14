@@ -20,6 +20,10 @@ dependencies = [
 [project.scripts]
 dao = "dao.adapters._in.cli:main"
 
+# `gnx dao`: gnx runs this entry as the script above runs (gnx/docs/design).
+[project.entry-points."gnx.commands"]
+dao = "dao.adapters._in.cli:main"
+
 [build-system]
 requires = ["hatchling"]
 build-backend = "hatchling.build"

@@ -509,7 +509,7 @@ class TestAudioIsNeverSentAnywhere:
     ) -> None:
         from recon.adapters._out.api_collector import ApiCollector
         from recon.adapters._out.credentials import Credentials
-        from recon.adapters._out.user_agent import DEFAULT_USER_AGENT
+        from recon.adapters._out.user_agent import default_user_agent
         from recon.core.domain.http import HttpResponse
         from recon.core.domain.models import SourceEntry
         from recon.testing import records
@@ -530,7 +530,7 @@ class TestAudioIsNeverSentAnywhere:
                 )
 
         collector = ApiCollector(requester=Requester(), credentials=Credentials({}),  # type: ignore[arg-type]
-                                 user_agent=DEFAULT_USER_AGENT)  # fmt: skip
+                                 user_agent=default_user_agent())  # fmt: skip
         entry = {"name": "c", "type": "api", "source": "s", "endpoint": "/talk.wav",
                  "response_format": "document"}  # fmt: skip
         run = run_for(entry, {"name": "s", "url": "https://x.test"})

@@ -13,8 +13,9 @@ Not an agent runtime: no tool loop, no permissions, no trajectory. Those live on
     s = await rt.extract("haiku", "...", output=MyModel)   # s.value is a validated MyModel
 """
 
-from importlib.metadata import PackageNotFoundError, version
+from typing import TYPE_CHECKING
 
+from hardline.adapters._out._installed import installed_version
 from hardline.composition import (
     build_runtime,
     configure_telemetry,
@@ -74,10 +75,17 @@ from hardline.domain.types import (
 )
 from hardline.skill import get_skill
 
-try:
-    __version__ = version("hardline")
-except PackageNotFoundError:  # running from a source tree that was never installed
-    __version__ = "0+unknown"
+if TYPE_CHECKING:
+    #: The version of the distribution that installs hardline (``gnx-sdk``'s, from its wheel).
+    __version__: str
+else:
+
+    def __getattr__(name: str) -> str:
+        """``__version__``, read from the installed metadata on first use, not on import."""
+        if name == "__version__":
+            return installed_version()
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
 
 __all__ = [
     "CALL_TYPE_URL",

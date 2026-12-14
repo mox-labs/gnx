@@ -1,7 +1,7 @@
 """matrix's own extensions, registered through the same entry point as anyone else's.
 
 ``pyproject.toml`` declares one ``[project.entry-points."matrix.extensions"]`` line per point
-it registers at, each naming :func:`register`, so
+it registers at, named ``matrix.<point>``, each naming :func:`register`, so
 :func:`~matrix.composition.container.load_extensions` finds the built-ins exactly as it finds a
 third party's: one discovery path, no special case. A runtime's or an observer's
 dependencies are imported only when an entry is built, so registering costs nothing, and an

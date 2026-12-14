@@ -23,14 +23,18 @@ Read the `--skill` text before writing a config: it matches the installed versio
 README may be ahead of it. `matrix-hardline` and `ix-cosmic-ray` are libraries with no command;
 their READMEs say when they are needed.
 
+Each tool also runs as a subcommand of `gnx`: `gnx ix ...` is `ix ...`, and `gnx --skill` lists
+what is installed. `gnx` is the one command installed with `gnx-sdk`.
+
 ## Running the tools from a clone
 
 ```
 uv --project components/capabilities run <tool> ...
 ```
 
-Never `pip install matrix` or `ix`: those names on PyPI are other projects. Released installs
-pin a tag; the [README](README.md#install-a-release) has the lines.
+Never `pip install matrix`, `ix`, `recon`, `hardline`, `dao` or `gnx`: those names on PyPI are other
+projects. Every component is released together in one distribution, `gnx-sdk`; the
+[README](README.md#install-a-release) has the lines.
 
 ## Which file answers what
 

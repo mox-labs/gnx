@@ -1,0 +1,61 @@
+{
+  "language": "python",
+  "about": "gnx's layers, checked by tests/test_gnx_layering.py on every test run with the shared checker (components/capabilities/_testing/layers.py). The domain decides which command names gnx answers to and what a failure is; the driven adapters read the catalog, write the projection and read the gnx.commands group; the composition root alone wires them; the command line reaches gnx only by the names gnx declares. 'why' keys are read by neither checker.",
+  "scan": ["src/gnx/**/*.py"],
+  "scan_why": "Every Python file in the package. Tests are out of scan.",
+  "layers": [
+    {
+      "name": "domain",
+      "files": ["src/gnx/domain/**/*.py"],
+      "allow": ["__future__", "collections", "dataclasses", "pathlib", "typing", "gnx.domain"],
+      "forbid": ["click", "rich", "yaml", "importlib", "open"],
+      "why": {
+        "allow": "the catalog's model, the rule that settles a contested command name, and the error kinds: data and decisions, no I/O",
+        "pathlib": "a component knows the directory it was read from, as a value",
+        "forbid": "no command line, no file format, no installed metadata, no file read"
+      }
+    },
+    {
+      "name": "driven",
+      "files": ["src/gnx/adapters/__init__.py", "src/gnx/adapters/_out/**/*.py"],
+      "allow": ["*", "gnx.domain"],
+      "forbid": ["click", "rich"],
+      "why": {
+        "*": "the file system, YAML and importlib.metadata are what these adapters are for",
+        "gnx.domain": "each returns the domain's values; none reaches another adapter or the command line"
+      }
+    },
+    {
+      "name": "root",
+      "files": ["src/gnx/composition.py"],
+      "allow": ["*", "gnx.domain", "gnx.adapters._out"],
+      "forbid": ["click", "rich"],
+      "why": {
+        "gnx.adapters._out": "the one module that wires the driven adapters, so what is present is decided in one place"
+      }
+    },
+    {
+      "name": "facade",
+      "files": ["src/gnx/__init__.py", "src/gnx/skill.py"],
+      "allow": ["__future__", "importlib", "typing", "gnx.composition", "gnx.domain", "gnx.skill"],
+      "forbid": ["click", "rich", "yaml"],
+      "why": {
+        "allow": "the names gnx declares, re-exported from the root and the domain; importlib.resources reads the skill text"
+      }
+    },
+    {
+      "name": "driving",
+      "files": ["src/gnx/adapters/_in/**/*.py"],
+      "allow": ["*", "gnx"],
+      "forbid": ["yaml", "importlib"],
+      "why": {
+        "gnx": "the command line over gnx's declared names alone; tests/test_gnx_layering.py holds it to gnx.__all__, which a prefix allowance cannot say",
+        "forbid": "it reads no file format and loads no entry point: both are the driven adapters'"
+      }
+    }
+  ],
+  "single_importer": [
+    {"name": "click", "only": "src/gnx/adapters/_in/cli.py"}
+  ],
+  "single_importer_why": "the command line is the one module that speaks click, so no layer below it depends on how gnx is driven"
+}

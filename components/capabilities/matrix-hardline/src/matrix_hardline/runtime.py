@@ -49,6 +49,7 @@ from matrix import (
     Problem,
     TokenUsage,
     ToolCall,
+    distribution_of,
 )
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -59,6 +60,10 @@ if TYPE_CHECKING:
 
 #: This runtime's type URL, under this distribution's own namespace.
 TYPE_URL = "matrix-hardline.v1.model-runtime"
+
+#: The version of the distribution that installs this package (``gnx-sdk``'s, from its wheel);
+#: ``0+unknown`` from a source tree that was never installed.
+VERSION: str = getattr(distribution_of("matrix_hardline"), "version", "0+unknown")
 #: What a failed call's ``provenance`` holds: :class:`FailedCall`.
 FAILED_CALL_TYPE_URL: Literal["matrix-hardline.v1.failed-call"] = "matrix-hardline.v1.failed-call"
 #: The label hardline gives the registry a config holds, the tier its rows' rungs name.

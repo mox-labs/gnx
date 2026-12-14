@@ -2,8 +2,26 @@
 
 ## 0.9.1 — unreleased
 
+### Changed (breaking)
+
+- **ix's `matrix.extensions` entry points are named `ix.<point>`** (`ix.ix.sensor`,
+  `ix.component`), as matrix 0.10.1 requires: an extension of ix's points names its own the same
+  way (`"acme.ix.sensor" = "acme.ix_ext:register"`).
+
 ### Changed
 
+- **A run's provenance names the distribution that installs ix and matrix, with its version**
+  (`gnx-sdk 0.0.1` from the one wheel; `ix` and `matrix`, as before, installed apart), and each
+  runtime the distribution that installs the package that registered it. The registration's,
+  the manifest's and a selection map's `ix_version` is that distribution's version.
+- **`ix.__version__` is the version of the distribution that installs the `ix` package** when
+  the metadata names exactly one (`gnx-sdk`'s from its wheel), else of the one named `ix`, read
+  on first use rather than on `import ix`; `ix --version` reads it only when asked.
+- **An installed genre or kind owns its namespace when the distribution declaring its entry
+  point alone installs the package it is in**, read through `matrix.distribution_of`; one
+  pointed into another distribution's package owns nothing.
+- **`gnx ix` runs this command line** (2026-12-11): ix declares it in the `gnx.commands`
+  entry-point group, with the `ix` script's value; `ix` is unchanged.
 - **`ix validate` refuses `FunctionEvaluator`** (`option_invalid`), saying it takes a Python
   function, which a spec cannot give. pydantic-evals exports it from 2.66, and ix offered every
   evaluator that package exports. The evaluators a spec can name are listed in the refusal as

@@ -74,7 +74,6 @@ Type URL: ``matrix.v1.observer.otel``.
 from __future__ import annotations
 
 from contextlib import contextmanager
-from importlib.metadata import PackageNotFoundError, version
 from typing import TYPE_CHECKING, Any
 
 from opentelemetry import context, metrics, trace
@@ -94,6 +93,7 @@ from matrix.domain.observer import (
     TOOL_END,
     TOOL_START,
 )
+from matrix.installed import distribution_of
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
@@ -106,10 +106,9 @@ SCOPE = "matrix"
 
 
 def _version() -> str:
-    try:
-        return version("matrix")
-    except PackageNotFoundError:
-        return "0+unknown"
+    """The version of the distribution that installs matrix."""
+    found = distribution_of("matrix")
+    return found.version if found is not None else "0+unknown"
 
 
 def _ns(at: datetime) -> int:

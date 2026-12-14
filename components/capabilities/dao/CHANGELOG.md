@@ -16,6 +16,8 @@ The first version. It has been in this repository since 2026-08-18 and has no re
 
 ### Changed since it arrived
 
+- **`gnx dao` runs this command line** (2026-12-11): dao declares it in the `gnx.commands`
+  entry-point group, with the `dao` script's value; `dao` is unchanged.
 - **The help text and the package description say what ships: an audit** (2026-11-07). They
   said dao would "stand up and audit" an organization; nothing in the package stands one up.
 - **A copy of the repository's LICENSE ships in the package** (2026-11-07), so a wheel built

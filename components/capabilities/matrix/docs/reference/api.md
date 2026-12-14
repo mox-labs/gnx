@@ -91,6 +91,7 @@ from matrix import (
     Failure,
     default_registry,
     load_extensions,
+    distribution_of,
     agent_runtime_type_url,
     model_runtime_type_url,
     observer_type_url,
@@ -1005,7 +1006,7 @@ declare their own with `add_point`, named under their own root (ix declares `ix.
 | `needs` | `frozenset[str]` | shared things composition must hand it: [the needs](#needs-and-need), and keys of `compose(context=...)` |
 | `summary` | `str` | |
 | `stability` | `"stable" \| "beta" \| "experimental"` | default `beta` |
-| `origin` | `str` | the distribution that registered it; `(direct)` for a direct call |
+| `origin` | `str` | the top-level package that registered it, by its normalized name (`matrix-hardline`); `(direct)` for a direct call |
 | `stand_in` | `bool` | whether it stands in for the real thing (the mock runtimes): its answers are canned, not a model's. Declared, never inferred. Default `False` |
 | `drives` | `tuple[str, ...]` | the distributions it drives, by their installed names: `claude-sdk` drives `claude-agent-sdk`, `pydantic-ai` drives `pydantic-ai-slim`, and `matrix-hardline`'s model runtime `hardline`. What a record of the versions behind a run reads, rather than a table of runtime names. Default `()` |
 | `capabilities_of` | `Callable[[Any], AgentCapabilities] \| None` | for an agent runtime, what it registered as `capabilities=`. Default `None` |
@@ -1018,7 +1019,8 @@ with `config` (see `AgentRuntime`), computed from the validated config without b
 
 `Failure(*, extension, origin, error)` records an extension that failed to load or a
 refused registration: `extension` is its `register`'s entry-point value
-(`acme.matrix_ext:register`), `origin` its distribution.
+(`acme.matrix_ext:register`), `origin` its top-level package (`acme`), or, for an
+extension refused before it was imported, the distribution that declared it.
 
 `Extension(*, name, origin, register, points=None)` is one extension to load:
 `register(registry)` is called with the registry, and anything it raises, importing included,
@@ -1030,7 +1032,7 @@ line to add. `None`, for an extension given in code, declares nothing and is tru
 
 | Method | Signature | Behaviour |
 |--------|-----------|-----------|
-| `add_point` | `(point, *, port=None) -> Registry` | Declares an extension point, owned by the distribution declaring it; with `port`, a Protocol whatever is registered there must keep. `ConfigError` when another distribution owns the point already, or when the extension loading did not declare it |
+| `add_point` | `(point, *, port=None) -> Registry` | Declares an extension point, owned by the origin declaring it; with `port`, a Protocol whatever is registered there must keep. `ConfigError` when another origin owns the point already, or when the extension loading did not declare it |
 | `register` | `(point, type_url, build, *, config=None, needs=(), summary="", stability="beta", stand_in=False, drives=(), capabilities=None) -> Registry` | `capabilities`, for an `agent-runtime` with a `config`, is a pure function of the validated config giving its `AgentCapabilities`. `ConfigError` for an undeclared point, an invalid type URL or one without a version segment, a class `build` that does not keep its point's port (naming each member it lacks), `capabilities` at another point or without a `config`, a point the extension loading did not declare, or a type URL already registered at that point (naming both origins), unless namespace ownership resolves it (see below). At a point outside `scope`, registers nothing |
 | `register_payload` | `(type_url, model, summary="") -> Registry` | Registers a pydantic model at `payload-type`; summary defaults to the first line of the model's docstring |
 | `entry` | `(point, type_url) -> Entry` | `NotFoundError` listing what is registered at that point |
@@ -1043,25 +1045,46 @@ line to add. `None`, for an extension given in code, declares nothing and is tru
 Attributes: `points: set[str]`, `ports: dict[str, type]` (point to the Protocol its entries
 keep: `agent-runtime` to `AgentRuntime`, `model-runtime` to `ModelRuntime`, `store` to
 `ConstructStore`, `observer` to `Observer`), `owners: dict[str, str]` (point to the
-distribution that declared it: `matrix` for matrix's own, `(direct)` for one declared by the
+origin that declared it: `matrix` for matrix's own, `(direct)` for one declared by the
 code composing the registry), `failures: list[Failure]`, `scope: frozenset[str] | None` (the
 points the session it serves reads: it keeps entries at those, and a registration at any
 other is ignored, so an extension serving two owners' points loads in a session of either;
 `None`, every point). A port is held by its required
 members: each must be there and callable, and one the port awaits must be a coroutine
-function; a port's [optional members](#optional-members) are not required. A point under a
-distribution's name (`ix.subject`) belongs to
-that distribution whoever declared it first: an impostor that did is quarantined whole, as for
-type URLs. Any other point belongs to the distribution that declared it first. Another that
+function; a port's [optional members](#optional-members) are not required. A point under an
+origin's name (`ix.subject`) belongs to
+that origin whoever declared it first: an impostor that did is quarantined whole, as for
+type URLs. Any other point belongs to the origin that declared it first. Another that
 declares an owned point again, with or without a port, is refused and quarantined whole; the
 owner, and code composing the registry directly, may.
 
 `load_extensions(registry, group="matrix.extensions") -> Registry` loads into `registry` the
 extensions installed in the group that declare a point of its `scope` (every one, when it has
-none); one that declares none of them is not imported. An entry point's **name is a point**
-its extension registers at or declares, and its value the extension's `register(registry)`:
-an extension at three points has three entry points naming one `register`, which are one
-extension. The names are read from the installed metadata, importing nothing.
+none); one that declares none of them is not imported. An entry point's **name is its
+extension's top-level package, a dot, and a point** it registers at or declares
+(`"acme.component" = "acme.matrix_ext:register"`; `"acme.ix.sensor"` for ix's point
+`ix.sensor`), and its value the extension's `register(registry)`: an extension at three points
+has three entry points naming one `register`, which are one extension. The names are read from
+the installed metadata, importing nothing.
+
+**An extension's origin is that package**, by its normalized name, once the installed metadata
+shows the distribution declaring the entry point alone installs it. A distribution installs a
+package when the file Python would import as that package sits directly where the distribution
+is installed and its installed record lists that file, or, for an editable install, sits
+directly in a directory its `.pth` file lists (a `.pth` file with any line that is not a plain
+absolute directory path shows nothing). Nothing is imported to find this out. Otherwise the
+extension is refused without being imported, and recorded in `failures` under the origin
+`distribution:<name>`, which is no package's: when its entry points are named after another
+package (or after none), when another distribution installs the package (an entry point
+pointed into someone else's package), when two record the same file, or when none does (a
+namespace package, a package shadowed on the path, a record that cannot be read). One wheel
+installing several packages (`gnx-sdk`) gives each its own origin, so a quarantine drops one
+package's entries, not the wheel's.
+
+`distribution_of(module) -> Distribution | None` is the one distribution that installs
+`module`'s top-level package by that rule (`None` when none or several do), read once a
+process: the distribution the running code came from, whose version `__version__` reports
+(`gnx-sdk`'s, when one wheel installs matrix).
 
 `load` rules:
 
@@ -1069,7 +1092,7 @@ extension. The names are read from the installed metadata, importing nothing.
   entries or points stay, and the failure is recorded in `failures`.
 - An extension that registers at an undeclared point is retried once every other extension
   has loaded; if the point is still undeclared, it is recorded as a failure.
-- Namespaces have owners: a distribution owns the type URLs whose root segment is its own
+- Namespaces have owners: an origin owns the type URLs whose root segment is its own
   name (`matrix` owns `matrix.*`, `ix` owns `ix.*`). When two extensions register the same
   type URL at one point, the owner keeps it whichever loads first, and the other extension is
   quarantined whole, so an extension cannot replace a built-in by sorting before it. Between

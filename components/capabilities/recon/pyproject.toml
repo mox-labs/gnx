@@ -69,16 +69,20 @@ Changelog = "https://github.com/mox-labs/gnx/blob/main/components/capabilities/r
 [project.scripts]
 recon = "recon.adapters._in.cli:main"
 
+# `gnx recon`: gnx runs this entry as the script above runs (gnx/docs/design).
+[project.entry-points."gnx.commands"]
+recon = "recon.adapters._in.cli:main"
+
 # recon's extension points (recon.collector, recon.transform) are matrix registry points, and
 # recon's built-ins register at them through matrix's one group, exactly as a third party's do:
 # a callable register(registry), here recon._matrix's.
 [project.entry-points."matrix.extensions"]
-"recon.collector" = "recon._matrix:register"
-"recon.source" = "recon._matrix:register"
-"recon.converter" = "recon._matrix:register"
-"recon.transform" = "recon._matrix:register"
-component = "recon._matrix:register"
-payload-type = "recon._matrix:register"
+"recon.recon.collector" = "recon._matrix:register"
+"recon.recon.source" = "recon._matrix:register"
+"recon.recon.converter" = "recon._matrix:register"
+"recon.recon.transform" = "recon._matrix:register"
+"recon.component" = "recon._matrix:register"
+"recon.payload-type" = "recon._matrix:register"
 
 [build-system]
 requires = ["hatchling"]

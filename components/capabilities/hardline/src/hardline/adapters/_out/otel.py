@@ -42,7 +42,6 @@ import sys
 import time
 from dataclasses import dataclass
 from dataclasses import field as _field
-from importlib.metadata import PackageNotFoundError, version
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
 
@@ -50,6 +49,7 @@ from opentelemetry import metrics, trace
 from opentelemetry.metrics import MeterProvider
 from opentelemetry.trace import SpanKind, Status, StatusCode, TracerProvider
 
+from hardline.adapters._out._installed import installed_version
 from hardline.domain.errors import BackendError
 from hardline.domain.types import AttemptFailed, FellBack, Problem, RawCompletion
 
@@ -95,10 +95,7 @@ _USAGE_ATTRIBUTES = {
 
 
 def _version() -> str:
-    try:
-        return version("hardline")
-    except PackageNotFoundError:
-        return "0+unknown"
+    return installed_version()
 
 
 class Telemetry:

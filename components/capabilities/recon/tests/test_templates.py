@@ -41,7 +41,7 @@ from recon.adapters._out.capture_files import FilesystemCaptureLog, MissionCaptu
 from recon.adapters._out.credentials import Credentials
 from recon.adapters._out.mcp_collector import McpCollector
 from recon.adapters._out.system_clock import SystemClock
-from recon.adapters._out.user_agent import DEFAULT_USER_AGENT
+from recon.adapters._out.user_agent import default_user_agent
 from recon.core.application.captures import record_hook_payload
 from recon.core.domain.deadline import Deadline
 from recon.core.domain.http import HttpResponse
@@ -121,7 +121,7 @@ def _records(template: str, raw: dict[str, Any], fixture: Path, tmp_path: Path) 
     ]
     requester = RecordedRequester(fixture)
     api = ApiCollector(requester=requester, credentials=Credentials({}),
-                       user_agent=DEFAULT_USER_AGENT)  # fmt: skip
+                       user_agent=default_user_agent())  # fmt: skip
     found = records(api, run_for(entry, source))
     assert requester.urls, "the collector asked its source"
     return found
@@ -137,7 +137,7 @@ def _replayed(entry: CollectorEntry, recording: Path, tmp_path: Path) -> list[An
         deadline=Deadline(clock),
         rate_limiter=RateLimiter(clock),
         credentials=Credentials({}, tmp_path, ScriptedShell({}), Deadline(clock)),
-        user_agent=DEFAULT_USER_AGENT,
+        user_agent=default_user_agent(),
     )
     try:
         return records(collector, run_for(entry, source))

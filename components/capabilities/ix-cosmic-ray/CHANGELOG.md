@@ -1,5 +1,12 @@
 # Changelog — ix-cosmic-ray
 
+## Unreleased
+
+### Changed
+
+- Its entry point is named `ix_cosmic_ray.ix.mutant-source`, as matrix 0.10.1 requires.
+- `__version__` is the version of the distribution that installs it (`gnx-sdk`'s from its wheel).
+
 ## 0.1.0 — 2026-11-07
 
 The first release: cosmic-ray's mutation operators as a mutant source at ix 0.9's `ix.mutant-source`

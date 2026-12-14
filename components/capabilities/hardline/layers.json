@@ -52,12 +52,13 @@
       "files": ["src/hardline/adapters/__init__.py", "src/hardline/adapters/_out/**/*.py"],
       "allow": ["*", "hardline.domain.errors", "hardline.domain.types",
                 "hardline.adapters._out._classify", "hardline.adapters._out._clients",
-                "hardline.adapters._out._http", "hardline.adapters._out._options",
+                "hardline.adapters._out._http",
+        "hardline.adapters._out._installed", "hardline.adapters._out._options",
                 "hardline.adapters._out._scrub"],
       "why": {
         "*": "an adapter's own technology: httpx2, yaml, os, pathlib, opentelemetry (each confined to one file by single_importer)",
         "hardline.domain.errors, hardline.domain.types": "adapters build RawCompletion and raise BackendError, ConfigError, SecretError",
-        "the underscored helpers": "shared by the provider adapters: one HTTP client policy, one status classifier, one options reader",
+        "the underscored helpers": "shared by the provider adapters: one HTTP client policy, one status classifier, one options reader; and the installed version the telemetry reports",
         "not hardline.domain.ports": "a backend satisfies ModelBackend structurally, so no adapter needs the port module",
         "not composition, the runtime or a sibling backend": "an adapter reaching the root or another technology is a finding"
       }

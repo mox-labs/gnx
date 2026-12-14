@@ -629,5 +629,6 @@ def test_the_published_surface_is_pinned() -> None:
         if point.dist is not None and point.dist.name == "matrix-hardline"
     }
     assert declared == dict.fromkeys(
-        ("model-runtime", "payload-type"), "matrix_hardline.runtime:register"
+        ("matrix_hardline.model-runtime", "matrix_hardline.payload-type"),
+        "matrix_hardline.runtime:register",
     )

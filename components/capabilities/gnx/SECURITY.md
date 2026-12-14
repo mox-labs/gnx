@@ -1,10 +1,13 @@
 # Security — gnx
 
-gnx reads a catalog and writes a plugin tree. It runs no model, opens no socket, and holds no
-credential. Its whole security surface is **what it writes, where, and on whose say-so** —
-and the output it writes is a directory that other people install and execute.
+gnx reads a catalog and writes a plugin tree, and runs the commands installed packages declare
+to it. Of its own it runs no model, opens no socket, and holds no credential. Its security
+surface is **what it writes, where, and on whose say-so** — and the output it writes is a
+directory that other people install and execute — and **which package's code a `gnx <name>`
+runs** (boundary 4).
 
-Audience: anyone running `gnx build`, and anyone reviewing a `bundles.yaml` change.
+Audience: anyone running `gnx build`, anyone reviewing a `bundles.yaml` change, and anyone
+installing a package beside gnx.
 
 ## Blast radius
 
@@ -50,6 +53,35 @@ resolves.
 
 Paths derive from bundle names and component directory names, both from the repository. gnx
 does not accept an output path from the environment or a flag.
+
+### 4. An installed package → a gnx command
+
+Any distribution installed in gnx's environment can add `gnx <name>` by declaring it in the
+`gnx.commands` entry-point group. Invoking that name imports and runs the distribution's code,
+with the caller's privileges, as running its own executable would. **An installed package is
+trusted as much as its own executable**; gnx widens nothing here, since the package's code
+already runs whenever anything in the environment imports it.
+
+What gnx checks:
+- **gnx's own command names are reserved.** A package that declares `list`, `build` or any
+  later command of gnx's own is refused, that declaration alone. gnx's own command keeps
+  running, so no installed package can take over or disable `gnx build` through metadata.
+  The refusal is listed in `gnx --help` and `gnx --skill` with the package's name.
+- **A name two packages declare is refused for both** and reported with both, so which code
+  runs never depends on install order.
+- **Listing reads metadata only.** `gnx --help`, `gnx --skill` and `gnx --version` import no
+  package's code.
+- **A declaration that does not import** is reported with its distribution.
+- **A name that is not a plain one is never shown.** A command's name and its distribution's
+  name are text the distribution chose, and `gnx --help` and `gnx --skill` put them in front
+  of an agent before any of its code runs. A name outside letters, digits, `.`, `_` and `-`,
+  or a value that is no `module:attribute`, is refused and listed as `(unreadable)`; so is a distribution whose entry points cannot be
+  read, which stops no other command.
+
+What gnx does not check: who published a declaring distribution, whether its command does what
+its name suggests, or whether a name is one the user expected. A package can declare a name
+that shadows nothing and looks like a familiar tool's. A second distribution of the same name
+earlier on `sys.path` replaces the first, as it does for every reader of installed metadata.
 
 ## Why the projection is committed at all
 

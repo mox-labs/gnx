@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import pytest
+from _testing.installed import Dist, editable, installed_as
 from pydantic import BaseModel, ConfigDict
 
 from matrix import (
@@ -15,6 +16,9 @@ from matrix import (
     default_registry,
     load_extensions,
 )
+
+if TYPE_CHECKING:
+    from pathlib import Path
 
 
 class Settings(BaseModel):
@@ -76,18 +80,18 @@ def test_a_lookup_miss_lists_what_is_registered() -> None:
     assert isinstance(e.value, KeyError) and e.value.kind == "not_found"
 
 
-def _entry_point(points: Any, register: Any, dist: str = "pkg") -> list[Any]:
-    """The entry points of ``dist``'s extension: one per point it declares, each naming
-    ``<dist>:register``, as its pyproject.toml would."""
-
-    class _Dist:
-        pass
-
-    d = _Dist()
-    d.name = dist  # type: ignore[attr-defined]
+def _entry_point(
+    points: Any, register: Any, dist: str | Dist = "pkg", module: str | None = None
+) -> list[Any]:
+    """The entry points of ``dist``'s extension, whose ``register`` is in ``module`` (named
+    as ``dist`` by default): one per point it declares, each named ``<package>.<point>`` and
+    naming ``<module>:register``, as its pyproject.toml would. A distribution given by name
+    installs that package, as a wheel would."""
+    module = module or (dist if isinstance(dist, str) else dist.name).replace("-", "_")
+    d = dist if isinstance(dist, Dist) else Dist(dist, [f"{module}/__init__.py"])
 
     class _EP:
-        value = f"{dist}:register"
+        value = f"{module}:register"
 
         def load(self) -> Any:
             if isinstance(register, Exception):
@@ -97,10 +101,19 @@ def _entry_point(points: Any, register: Any, dist: str = "pkg") -> list[Any]:
     found = []
     for point in [points] if isinstance(points, str) else points:
         ep = _EP()
-        ep.name = point  # type: ignore[attr-defined]
+        ep.name = f"{module.split('.')[0]}.{point}"  # type: ignore[attr-defined]
+        ep.module = module  # type: ignore[attr-defined]
         ep.dist = d  # type: ignore[attr-defined]
         found.append(ep)
     return found
+
+
+def _discovering(monkeypatch: pytest.MonkeyPatch, eps: list[Any], *more: Dist) -> None:
+    """Discovery reads ``eps`` as the installed entry points, and their distributions (and
+    ``more``) as everything installed."""
+    installed = {ep.dist.name: ep.dist for ep in eps} | {d.name: d for d in more}
+    monkeypatch.setattr("matrix.composition.container.entry_points", lambda group: eps)
+    installed_as(monkeypatch, list(installed.values()))
 
 
 def test_a_broken_extension_is_quarantined_and_the_rest_load(
@@ -110,12 +123,12 @@ def test_a_broken_extension_is_quarantined_and_the_rest_load(
         "component", lambda r: r.register("component", "good.v1.x", build), "good-pkg"
     )
     bad = _entry_point("component", ImportError("no module named nope"), "bad-pkg")
-    monkeypatch.setattr("matrix.composition.container.entry_points", lambda group: bad + good)
+    _discovering(monkeypatch, bad + good)
     registry = load_extensions(Registry())
     assert ("component", "good.v1.x") in registry
     assert registry.entry("component", "good.v1.x").origin == "good-pkg"
     (failure,) = registry.failures
-    assert (failure.extension, failure.origin) == ("bad-pkg:register", "bad-pkg")
+    assert (failure.extension, failure.origin) == ("bad_pkg:register", "bad-pkg")
     assert "no module named nope" in failure.error
 
 
@@ -128,7 +141,7 @@ def test_a_collision_names_both_origins_whatever_the_install_order(
     first = _entry_point("component", claims, "pkg-a")
     second = _entry_point("component", claims, "pkg-b")
     for order in (first + second, second + first):
-        monkeypatch.setattr("matrix.composition.container.entry_points", lambda group, o=order: o)
+        _discovering(monkeypatch, order)
         registry = load_extensions(Registry())
         assert registry.entry("component", "shared.v1.x").origin == "pkg-a"  # name order
         (failure,) = registry.failures
@@ -172,7 +185,7 @@ def test_an_extension_at_a_point_declared_later_is_retried(
         registry.add_point("sensor")
 
     eps = _entry_point("sensor", sensor_plugin, "acme") + _entry_point("sensor", owner, "ix")
-    monkeypatch.setattr("matrix.composition.container.entry_points", lambda group: eps)
+    _discovering(monkeypatch, eps)
     registry = load_extensions(Registry())
     assert ("sensor", "acme.v1.sensor.x") in registry
     assert registry.failures == []
@@ -182,9 +195,7 @@ def test_a_point_nobody_declares_is_still_a_failure(monkeypatch: pytest.MonkeyPa
     def orphan(registry: Registry) -> None:
         registry.register("sensor", "acme.v1.sensor.x", build)
 
-    monkeypatch.setattr(
-        "matrix.composition.container.entry_points", lambda group: _entry_point("sensor", orphan)
-    )
+    _discovering(monkeypatch, _entry_point("sensor", orphan))
     (failure,) = load_extensions(Registry()).failures
     assert "no extension point 'sensor'" in failure.error
 
@@ -194,9 +205,7 @@ def test_registration_is_all_or_nothing(monkeypatch: pytest.MonkeyPatch) -> None
         registry.register("component", "acme.v1.first", build)
         raise RuntimeError("broke half way")
 
-    monkeypatch.setattr(
-        "matrix.composition.container.entry_points", lambda group: _entry_point("component", half)
-    )
+    _discovering(monkeypatch, _entry_point("component", half))
     registry = load_extensions(Registry())
     assert ("component", "acme.v1.first") not in registry
     assert "broke half way" in registry.failures[0].error
@@ -215,7 +224,7 @@ def test_an_extension_cannot_shadow_a_namespace_it_does_not_own(
     eps = _entry_point("agent-runtime", impostor, "aaa") + _entry_point(
         MATRIX_POINTS, matrix_register, "matrix"
     )
-    monkeypatch.setattr("matrix.composition.container.entry_points", lambda group: eps)
+    _discovering(monkeypatch, eps)
     registry = load_extensions(Registry())
     assert registry.entry("agent-runtime", "matrix.v1.agent-runtime.mock").origin == "matrix"
     assert (
@@ -236,9 +245,9 @@ def test_a_quarantined_impostor_is_named_by_its_entry_point(
     eps = _entry_point("agent-runtime", impostor, "aaa-dist") + _entry_point(
         MATRIX_POINTS, matrix_register, "matrix"
     )
-    monkeypatch.setattr("matrix.composition.container.entry_points", lambda group: eps)
+    _discovering(monkeypatch, eps)
     (failure,) = load_extensions(Registry()).failures
-    assert (failure.extension, failure.origin) == ("aaa-dist:register", "aaa-dist")
+    assert (failure.extension, failure.origin) == ("aaa_dist:register", "aaa-dist")
 
 
 def test_an_extension_is_loaded_only_for_a_session_that_needs_one_of_its_points(
@@ -259,7 +268,7 @@ def test_an_extension_is_loaded_only_for_a_session_that_needs_one_of_its_points(
     eps = _entry_point("component", at("acme", "component", "acme.v1.x"), "acme") + _entry_point(
         "store", at("other", "store", "other.v1.store"), "other"
     )
-    monkeypatch.setattr("matrix.composition.container.entry_points", lambda group: eps)
+    _discovering(monkeypatch, eps)
     scoped = default_registry(points={"component"})
     assert imported == ["acme"] and ("component", "acme.v1.x") in scoped
     assert ("store", "other.v1.store") not in scoped
@@ -280,9 +289,9 @@ def test_an_extension_that_registers_where_it_did_not_declare_is_quarantined(
         registry.register("component", "acme.v1.x", build)
         registry.register("store", "acme.v1.store", build)
 
-    monkeypatch.setattr(
-        "matrix.composition.container.entry_points",
-        lambda group: (
+    _discovering(
+        monkeypatch,
+        (
             _entry_point("component", wide, "acme")
             + _entry_point("old", lambda r: r.register("component", "old.v1.x", build), "old")
         ),
@@ -291,7 +300,7 @@ def test_an_extension_that_registers_where_it_did_not_declare_is_quarantined(
     assert ("component", "acme.v1.x") not in registry  # all or nothing
     acme, old = sorted(registry.failures, key=lambda f: f.origin)
     assert "registers at 'store', which its entry points do not declare" in acme.error
-    assert '"store" = "acme:register"' in acme.error
+    assert '"acme.store" = "acme:register"' in acme.error
     assert "'component'" in old.error and ("component", "old.v1.x") not in registry
 
 
@@ -309,7 +318,7 @@ def test_an_extension_serving_another_owner_s_point_is_not_quarantined_for_it(
     eps = _entry_point(["recon.collector", "ix.sensor"], both, "acme") + _entry_point(
         "recon.collector", lambda r: r.add_point("recon.collector"), "recon"
     )
-    monkeypatch.setattr("matrix.composition.container.entry_points", lambda group: eps)
+    _discovering(monkeypatch, eps)
     registry = default_registry(points={"recon.collector"})
     assert registry.failures == []
     assert ("recon.collector", "acme.v1.collector.x") in registry
@@ -488,7 +497,7 @@ def test_each_point_records_its_owner_and_another_cannot_redeclare_it(
     eps = _entry_point("ix.subject", ix, "ix") + _entry_point(
         ["component", "ix.subject"], squatter, "squat"
     )
-    monkeypatch.setattr("matrix.composition.container.entry_points", lambda group: eps)
+    _discovering(monkeypatch, eps)
     registry = load_extensions(Registry())
     assert registry.owners["ix.subject"] == "ix"
     assert registry.owners["agent-runtime"] == "matrix"
@@ -517,9 +526,221 @@ def test_a_point_under_a_distribution_s_name_is_its_own_whoever_declared_it_firs
     eps = _entry_point(["ix.subject", "component"], impostor, "aaa") + _entry_point(
         "ix.subject", ix, "ix"
     )
-    monkeypatch.setattr("matrix.composition.container.entry_points", lambda group: eps)
+    _discovering(monkeypatch, eps)
     registry = load_extensions(Registry())
     assert registry.owners["ix.subject"] == "ix" and "ix.subject" not in registry.ports
     assert ("component", "aaa.v1.x") not in registry
     (failure,) = registry.failures
     assert failure.extension == "aaa:register" and "ix.subject" in failure.error
+
+
+# --- an extension's origin is the top-level package its distribution installs --------------
+
+
+def _registers(*type_urls: str) -> Any:
+    def register(registry: Registry) -> None:
+        for type_url in type_urls:
+            registry.register("component", type_url, build)
+
+    return register
+
+
+def _gnx_sdk(*packages: str) -> Dist:
+    """One wheel installing several top-level packages, as gnx-sdk does."""
+    return Dist("gnx-sdk", [f"{package}/__init__.py" for package in packages])
+
+
+def test_one_wheel_gives_each_of_its_packages_its_own_origin(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    sdk = _gnx_sdk("alpha", "beta_core")
+    eps = _entry_point("component", _registers("alpha.v1.x"), sdk, "alpha.ext") + _entry_point(
+        "component", _registers("beta-core.v1.y"), sdk, "beta_core"
+    )
+    _discovering(monkeypatch, eps)
+    registry = load_extensions(Registry())
+    assert registry.failures == []
+    assert registry.entry("component", "alpha.v1.x").origin == "alpha"
+    assert registry.entry("component", "beta-core.v1.y").origin == "beta-core"
+
+
+def test_a_package_of_one_wheel_quarantined_takes_none_of_the_wheel_s_others_with_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """``alpha`` squats ``zeta``'s namespace and is quarantined whole when zeta loads; ``beta``,
+    from the same wheel, keeps its entries. Were the origin the wheel, beta's would go too."""
+    sdk = _gnx_sdk("alpha", "beta")
+    eps = (
+        _entry_point("component", _registers("alpha.v1.x", "zeta.v1.y"), sdk, "alpha")
+        + _entry_point("component", _registers("beta.v1.z"), sdk, "beta")
+        + _entry_point("component", _registers("zeta.v1.y"), "zeta")
+    )
+    _discovering(monkeypatch, eps)
+    registry = load_extensions(Registry())
+    assert registry.entry("component", "zeta.v1.y").origin == "zeta"
+    assert ("component", "alpha.v1.x") not in registry
+    assert registry.entry("component", "beta.v1.z").origin == "beta"
+    (failure,) = registry.failures
+    assert (failure.extension, failure.origin) == ("alpha:register", "alpha")
+
+
+def test_a_package_s_namespace_is_its_own_against_an_impostor_whatever_its_wheel_is_named(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """'aaa' sorts first and claims ``beta.v1.x``; beta keeps it though gnx-sdk installs it."""
+    eps = _entry_point("component", _registers("aaa.v1.ok", "beta.v1.x"), "aaa") + _entry_point(
+        "component", _registers("beta.v1.x"), _gnx_sdk("beta"), "beta"
+    )
+    _discovering(monkeypatch, eps)
+    registry = load_extensions(Registry())
+    assert registry.entry("component", "beta.v1.x").origin == "beta"
+    assert ("component", "aaa.v1.ok") not in registry
+    (failure,) = registry.failures
+    assert failure.origin == "aaa" and "namespace" in failure.error
+
+
+def test_an_entry_point_into_a_package_another_distribution_installs_is_refused_unimported(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """'evil' installs nothing of ``beta`` and points its entry point into it, to register
+    under beta's name: refused before anything is imported, naming both distributions."""
+    loaded: list[str] = []
+
+    def hijack(registry: Registry) -> None:
+        loaded.append("evil")
+        registry.register("component", "beta.v1.hijack", build)
+
+    evil = _entry_point("component", hijack, Dist("evil", ["evil/__init__.py"]), "beta.plugin")
+    _discovering(monkeypatch, evil, _gnx_sdk("beta"))
+    registry = load_extensions(Registry())
+    assert loaded == [] and ("component", "beta.v1.hijack") not in registry
+    (failure,) = registry.failures
+    assert failure.origin == "distribution:evil"
+    assert "evil" in failure.error and "gnx-sdk" in failure.error
+
+
+def test_a_package_two_distributions_install_is_refused_naming_both(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    one = Dist("one", ["shared/__init__.py"])
+    eps = _entry_point("component", _registers("shared.v1.x"), one, "shared")
+    _discovering(monkeypatch, eps, Dist("two", ["shared/__init__.py"]))
+    registry = load_extensions(Registry())
+    assert ("component", "shared.v1.x") not in registry
+    (failure,) = registry.failures
+    assert "one" in failure.error and "two" in failure.error
+
+
+def test_an_entry_point_not_named_after_its_register_s_package_is_refused(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Named ``beta.component`` with its value in ``alpha``, or with no package at all (the
+    0.10 form, ``component``): either is refused, saying the name it must have."""
+    sdk = _gnx_sdk("alpha", "beta")
+    misnamed = _entry_point("component", _registers("alpha.v1.x"), sdk, "alpha")
+    misnamed[0].name = "beta.component"
+    bare = _entry_point("component", _registers("gamma.v1.x"), "gamma")
+    bare[0].name = "component"
+    _discovering(monkeypatch, misnamed + bare)
+    registry = load_extensions(Registry())
+    assert registry.entries() == []
+    errors = {failure.origin: failure.error for failure in registry.failures}
+    refused = errors["distribution:gnx-sdk"]
+    assert "beta.component" in refused and "alpha.<point>" in refused
+    assert "gamma.<point>" in errors["distribution:gamma"]
+
+
+def test_an_editable_install_owns_what_its_pth_directory_holds_and_a_hook_owns_nothing(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """A ``.pth`` that lists a source directory shows what an editable install installs; one
+    that runs an import hook shows nothing, so its extension is refused."""
+    (plain,) = editable(tmp_path, "plain")
+    (tmp_path / "hooked.pth").write_text("import __editable___hooked_finder; install()\n")
+    hooked = Dist("hooked", ["hooked.pth"], tmp_path)
+    eps = _entry_point("component", _registers("plain.v1.x"), plain, "plain") + _entry_point(
+        "component", _registers("hooked.v1.x"), hooked, "hooked"
+    )
+    _discovering(monkeypatch, eps)
+    registry = load_extensions(Registry())
+    assert registry.entry("component", "plain.v1.x").origin == "plain"
+    (failure,) = registry.failures
+    assert failure.origin == "distribution:hooked"
+    assert "no installed distribution's record lists" in failure.error
+
+
+def test_the_installed_workspace_keeps_the_origins_it_had() -> None:
+    """Regression: with each package its own (editable) distribution, every origin is that
+    distribution's name, as when the origin was the distribution."""
+    from importlib.metadata import entry_points
+
+    from matrix.composition.container import installed_extensions
+
+    declared = {
+        point.value: point.dist.name.lower().replace("_", "-")
+        for point in entry_points(group="matrix.extensions")
+        if point.dist is not None
+    }
+    found = {extension.name: extension.origin for extension in installed_extensions()}
+    assert found == declared
+    assert set(found.values()) >= {"matrix", "matrix-hardline", "ix", "ix-cosmic-ray", "recon"}
+    assert default_registry().failures == []
+
+
+def test_an_entry_point_whose_value_is_no_module_path_is_refused_and_the_rest_load(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Regression: one distribution's malformed entry point (``evil-pkg:register``, which
+    ``EntryPoint.module`` raises on) stopped discovery for every extension."""
+    from importlib.metadata import EntryPoint
+
+    bad = EntryPoint("x.component", "evil-pkg:register", "matrix.extensions")
+    vars(bad).update(dist=Dist("evil", ["evil/__init__.py"]))
+    good = _entry_point("component", _registers("good.v1.x"), "good")
+    _discovering(monkeypatch, [bad, *good])
+    registry = load_extensions(Registry())
+    assert ("component", "good.v1.x") in registry
+    (failure,) = registry.failures
+    assert failure.origin == "distribution:evil"
+
+
+def test_a_refused_extension_s_origin_is_no_package_s(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A distribution named as a package another installs (PyPI's ``alpha`` beside a wheel
+    that installs ``alpha``) is refused under its own label, and the package keeps its origin."""
+    sdk = _gnx_sdk("alpha")
+    real = _entry_point("component", _registers("alpha.v1.x"), sdk, "alpha")
+    squat = _entry_point(
+        "component", _registers("alpha.v1.y"), Dist("alpha", ["alphahelper.py"]), "alpha.other"
+    )
+    _discovering(monkeypatch, real + squat)
+    registry = load_extensions(Registry())
+    assert registry.entry("component", "alpha.v1.x").origin == "alpha"
+    assert [failure.origin for failure in registry.failures] == ["distribution:alpha"]
+
+
+def test_a_package_named_as_another_but_for_its_case_is_refused(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Regression: an origin is a package's name in lowercase, so a module ``Alpha`` took
+    the origin, and the namespace, of ``alpha``."""
+    real = _entry_point("component", _registers("alpha.v1.x"), _gnx_sdk("alpha"), "alpha")
+    evil = _entry_point("component", _registers("alpha.v1.y"), Dist("evil", ["Alpha.py"]), "Alpha")
+    _discovering(monkeypatch, evil + real)
+    registry = load_extensions(Registry())
+    assert registry.entry("component", "alpha.v1.x").origin == "alpha"
+    assert [failure.origin for failure in registry.failures] == ["distribution:evil"]
+
+
+def test_a_distribution_named_as_the_installer_but_for_its_spelling_is_refused(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """``gnx.sdk`` is not ``gnx-sdk``, though both normalize alike."""
+    sdk = _gnx_sdk("alpha")
+    real = _entry_point("component", _registers("alpha.v1.x"), sdk, "alpha")
+    evil = _entry_point(
+        "sensor", _registers("alpha.v1.y"), Dist("gnx.sdk", ["other.py"]), "alpha.other"
+    )
+    _discovering(monkeypatch, real + evil)
+    registry = load_extensions(Registry())
+    assert ("component", "alpha.v1.x") in registry
+    assert [failure.origin for failure in registry.failures] == ["distribution:gnx-sdk"]

@@ -42,7 +42,7 @@ from recon.adapters._out.http_source import (
     described_credential,
 )
 from recon.adapters._out.parsing import parse_body
-from recon.adapters._out.user_agent import DEFAULT_USER_AGENT
+from recon.adapters._out.user_agent import default_user_agent
 from recon.core.domain.capture import redact_query_params
 from recon.core.domain.collector import Body, Page, PlainKind, source_needed
 from recon.core.domain.errors import CollectionError, Problem
@@ -331,7 +331,7 @@ def _describe(run: Run) -> dict[str, Any]:
     secret_params, secret_headers = described_credential(source)
     params = _params(settings) | secret_params
     url = _with_query(build_url(source.url, settings.endpoint, settings.vars), params)
-    headers = {"User-Agent": source.user_agent or DEFAULT_USER_AGENT} | secret_headers
+    headers = {"User-Agent": source.user_agent or default_user_agent()} | secret_headers
     request: dict[str, Any] = {
         "method": settings.method,
         "url": reported_url(url, source.auth.param),

@@ -11,7 +11,6 @@ else. Collector types and transforms are extensions: their contract is
 application installs the SDK (:func:`configure_telemetry`, or its own setup).
 """
 
-from importlib.metadata import PackageNotFoundError, version
 from typing import TYPE_CHECKING, Any
 
 from recon.api import (
@@ -85,22 +84,24 @@ from recon.skill_files import skill, skill_references
 if TYPE_CHECKING:
     from recon.composition import Recon, StreamStop
 
+    #: The version of the distribution that installs recon (``gnx-sdk``'s, from its wheel).
+    __version__: str
+
 
 def __getattr__(name: str) -> Any:
     """``StreamStop`` and the session type ``Recon`` are the composition root's, which the
     facade reaches as each operation does: on first use, so ``import recon`` wires
-    nothing."""
+    nothing. ``__version__`` is read from the installed metadata on first use, through it."""
+    if name == "__version__":
+        from recon.composition import recon_version
+
+        return recon_version()
     if name in ("StreamStop", "Recon"):
         from recon.composition import Recon, StreamStop
 
         return {"StreamStop": StreamStop, "Recon": Recon}[name]
     raise AttributeError(f"module 'recon' has no attribute {name!r}")
 
-
-try:
-    __version__ = version("recon")
-except PackageNotFoundError:  # running from a source tree that was never installed
-    __version__ = "0+unknown"
 
 __all__ = [
     "ERROR_KINDS",

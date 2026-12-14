@@ -200,7 +200,7 @@ def test_the_extension_example_registers_wires_runs_and_refuses_an_unknown_key()
     assert f"```python\n{EXTENSION_EXAMPLE.rstrip()}\n```" in skill
     assert f"```toml\n{ENTRY_POINT.rstrip()}\n```" in skill
     group = tomllib.loads(ENTRY_POINT)["project"]["entry-points"]["matrix.extensions"]
-    assert group == {"component": "acme.matrix_extension:register"}
+    assert group == {"acme.component": "acme.matrix_extension:register"}
     namespace: dict[str, Any] = {}
     exec(compile(EXTENSION_EXAMPLE, "<skill>", "exec"), namespace)
     registry = matrix.default_registry(discover=False)
@@ -210,7 +210,7 @@ def test_the_extension_example_registers_wires_runs_and_refuses_an_unknown_key()
         name="acme.matrix_extension:register",
         origin="acme",
         register=namespace["register"],
-        points=frozenset(group),
+        points=frozenset(name.split(".", 1)[1] for name in group),
     )
     assert registry.load([example]).failures == []
     container = compose(MatrixConfig(), registry=registry)

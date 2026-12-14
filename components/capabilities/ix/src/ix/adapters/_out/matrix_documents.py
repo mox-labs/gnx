@@ -13,7 +13,9 @@ errors into ix's:
 * **Genres and kinds.** A package registers its own at the ``ix.genre`` or ``ix.kind`` entry
   point, which ix owns and registers its own at; the entry point names a package of
   ``*.yaml`` files, one record a file, and is never called. A declaration whose name is in
-  the namespace of the distribution that installed it (``ix`` owns ``ix.*``) is *owned*. A
+  the namespace of the package's top-level package (``ix`` owns ``ix.*``) is *owned*, when the
+  distribution declaring the entry point alone installs that package (``matrix.installed``):
+  an entry point pointed into another distribution's package owns nothing. A
   lab's own are the ``genres/`` and ``kinds/`` folders beside its experiments; they own
   nothing. Each file is read alone, so one that cannot be read hides no other.
 
@@ -132,8 +134,9 @@ class _Declaration(BaseModel):
 
 
 def _owns(owner: str | None, data: dict[str, Any] | None) -> bool:
-    """Whether the distribution ``owner`` owns the namespace of the name ``data`` declares;
-    a package named directly (``owner`` None) is trusted as the owner."""
+    """Whether the top-level package ``owner`` owns the namespace of the name ``data``
+    declares; a package named directly (``owner`` None) is trusted as the owner, and ``""``
+    owns nothing."""
     name = None if data is None else data.get("name")
     if not isinstance(name, str):
         return False
@@ -182,6 +185,16 @@ def _package(package: str, *, label: str, owner: str | None) -> list[Declaration
     return [_declaration(file, f"{package}/{file.name}", owner=owner, owned=True) for file in files]
 
 
+def _owner(point: metadata.EntryPoint) -> str:
+    """The top-level package of the package ``point`` names, when the distribution declaring
+    ``point`` alone installs it; else ``""``, which owns nothing."""
+    package = point.value.partition(":")[0].split(".", 1)[0].strip()
+    found = matrix.distribution_of(package)
+    declaring = point.dist.name if point.dist is not None else None
+    alone = found is not None and found.name == declaring
+    return package if alone and package == package.lower() else ""
+
+
 def _read(
     group: str, *, folder: str, packages: Sequence[str] | None, lab: str | None
 ) -> tuple[DeclarationFile, ...]:
@@ -194,8 +207,7 @@ def _read(
         points = sorted(metadata.entry_points(group=group), key=lambda point: point.name)
         for point in points:
             label = f"{group} entry point {point.name!r} ({point.value})"
-            owner = point.dist.name if point.dist is not None else point.name
-            found += _package(point.value, label=label, owner=owner)
+            found += _package(point.value, label=label, owner=_owner(point))
     if lab is not None and (Path(lab) / folder).is_dir():
         found += [
             _declaration(file, str(file), owner=None, owned=False)

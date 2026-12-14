@@ -1,0 +1,257 @@
+name: release
+
+# gnx-sdk, the one distribution gnx publishes (components/capabilities/_sdk/README.md), released
+# by pushing the tag gnx-sdk-v<version>. The sdist and the wheel are built once, with the build
+# backend pinned by hash, and stored before anything else runs. A second job checks the stored
+# files; they are then given GitHub build provenance and published to TestPyPI and, the same
+# files, to PyPI. Each later job checks that it holds exactly the files, by digest, that the
+# build job stated.
+#
+# What this file checks, a tag pushed with an edited copy of this file does not. Who may push
+# a gnx-sdk-v* tag, and who must approve the `pypi` environment, are repository settings: the
+# README's "Before the first release" lists them, and nothing is to be published before they
+# exist.
+#
+# The Actions allowlist permits only actions/*, pinned to a full commit SHA (ci.yml's header),
+# so pypa's publish action is out: `uv publish` uploads, by trusted publishing (OIDC, no token),
+# and uv installs from its pinned release URL with its SHA256 checked, as in ci.yml.
+#
+# PEP 740 attestations on PyPI are not made yet. `uv publish` uploads attestation files it finds
+# beside the distributions but makes none, and no signer has been verified for this workflow;
+# the provenance here is GitHub's (`gh attestation verify <file> --repo mox-labs/gnx`).
+
+on:
+  push:
+    tags: ["gnx-sdk-v*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  JUST_VERSION: "1.58.0"
+  JUST_SHA256: "4a5cc2f53e6f0f8c59092a6cc38291eb729d46a7dd95d3ae582008881b84931d"
+  UV_VERSION: "0.13.8"
+  UV_SHA256: "5acfd9177cfecf0bf87578f059728215ccc884388988f55f7a65041b57387d91"
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read # to read ci.yml's run for the tagged commit
+    outputs:
+      sha256: ${{ steps.digest.outputs.sha256 }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The whole history, so the tagged commit can be found on main.
+          fetch-depth: 0
+          persist-credentials: false
+
+      # Through the environment, never `${{ }}` in the script: a tag name is text the shell
+      # would otherwise run.
+      - name: the tag names the version the sources build, on main, with a changelog entry
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          sdk=components/capabilities/_sdk
+          version="$(python3 -c 'import sys, tomllib; print(tomllib.load(open(sys.argv[1], "rb"))["project"]["version"])' "$sdk/pyproject.toml")"
+          [ "$TAG" = "gnx-sdk-v$version" ] \
+            || { echo "::error::tag $TAG, but $sdk/pyproject.toml is version $version"; exit 1; }
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/main \
+            || { echo "::error::$TAG is not on main"; exit 1; }
+          python3 - "$sdk/CHANGELOG.md" "$version" <<'PY' \
+            || { echo "::error::$sdk/CHANGELOG.md has no dated entry for $version"; exit 1; }
+          import re, sys
+          heading = re.compile(rf"## {re.escape(sys.argv[2])} — \d{{4}}-\d{{2}}-\d{{2}}")
+          sys.exit(not any(heading.fullmatch(line.strip()) for line in open(sys.argv[1])))
+          PY
+
+      # ci.yml ran the tests, the secret scan and the vulnerability audit on this commit when
+      # it reached main. A release of a commit its latest run there did not pass, or has not
+      # finished, stops. The run is asked for by workflow file, so no other check's name counts.
+      - name: ci passed on the tagged commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          result="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$GITHUB_SHA&branch=main&event=push" \
+            --jq '.workflow_runs | max_by(.run_number) | .conclusion // "unfinished"')"
+          [ "$result" = "success" ] \
+            || { echo "::error::ci on main for $GITHUB_SHA: ${result:-never ran}"; exit 1; }
+
+      - name: uv (pinned + checksummed)
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          curl --proto '=https' --tlsv1.2 -fsSL --retry 3 -o uv.tar.gz \
+            "https://github.com/astral-sh/uv/releases/download/${UV_VERSION}/uv-x86_64-unknown-linux-gnu.tar.gz"
+          echo "$UV_SHA256  uv.tar.gz" | sha256sum -c -
+          tar -xzf uv.tar.gz --strip-components=1 uv-x86_64-unknown-linux-gnu/uv
+          echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
+
+      # The sdist, then the wheel from the sdist. The build backend and what it needs are the
+      # versions build-constraints.txt names, by hash; nothing else from an index runs here.
+      - name: build
+        run: |
+          uv build --directory components/capabilities/_sdk --out-dir "$GITHUB_WORKSPACE/dist" \
+            --build-constraints build-constraints.txt --require-build-hashes
+
+      - name: digests
+        id: digest
+        run: |
+          set -euo pipefail
+          cd dist
+          [ "$(echo *)" = "$(echo *.whl *.tar.gz)" ] || { echo "::error::dist holds: $(echo *)"; exit 1; }
+          sha256sum -- *
+          echo "sha256=$(sha256sum -- * | base64 -w0)" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dist
+          path: |
+            dist/*.tar.gz
+            dist/*.whl
+          if-no-files-found: error
+
+  # The checks install and run what an index serves today (the wheel's dependencies, pytest),
+  # so they run here, on a copy, after the files to publish are stored.
+  verify:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dist
+          path: dist
+      - name: the files are the ones the build job made
+        env:
+          SHA256: ${{ needs.build.outputs.sha256 }}
+        run: cd dist && diff <(echo "$SHA256" | base64 -d) <(sha256sum -- *)
+
+      # No cache: a release builds from nothing a previous run left behind.
+      - name: toolchain (just, uv — pinned + checksummed)
+        run: |
+          set -euo pipefail
+          BIN="$HOME/.gnx-tools"
+          mkdir -p "$BIN" "$RUNNER_TEMP/dl"
+          cd "$RUNNER_TEMP/dl"
+          fetch() { # url  expected-sha256  filename
+            curl --proto '=https' --tlsv1.2 -fsSL --retry 3 -o "$3" "$1"
+            echo "$2  $3" | sha256sum -c -
+          }
+          fetch "https://github.com/casey/just/releases/download/${JUST_VERSION}/just-${JUST_VERSION}-x86_64-unknown-linux-musl.tar.gz" \
+                "$JUST_SHA256" just.tar.gz
+          tar -xzf just.tar.gz just && mv just "$BIN/"
+          fetch "https://github.com/astral-sh/uv/releases/download/${UV_VERSION}/uv-x86_64-unknown-linux-gnu.tar.gz" \
+                "$UV_SHA256" uv.tar.gz
+          tar -xzf uv.tar.gz --strip-components=1 -C "$BIN" uv-x86_64-unknown-linux-gnu/uv uv-x86_64-unknown-linux-gnu/uvx
+          chmod +x "$BIN"/*
+          echo "$BIN" >> "$GITHUB_PATH"
+
+      - name: generated files match the members
+        run: just sdk-check
+      - name: the wheel is the union of the members' wheels
+        run: just sdk-build dist
+      - name: the wheel installed alone, and every command through its smoke test
+        run: just sdk-standalone dist
+
+  # Its own job, so that only these steps hold a token that can sign.
+  provenance:
+    needs: [build, verify]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      id-token: write # the OIDC token Sigstore signs the provenance with
+      attestations: write # to store the provenance with the repository's attestations
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dist
+          path: dist
+      - name: the files are the ones the build job made
+        env:
+          SHA256: ${{ needs.build.outputs.sha256 }}
+        run: cd dist && diff <(echo "$SHA256" | base64 -d) <(sha256sum -- *)
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: |
+            dist/*.tar.gz
+            dist/*.whl
+
+  testpypi:
+    needs: [build, provenance]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment:
+      name: testpypi
+      url: https://test.pypi.org/p/gnx-sdk
+    permissions:
+      id-token: write # trusted publishing: the OIDC token the index exchanges for an upload
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dist
+          path: dist
+      - name: the files are the ones the build job made
+        env:
+          SHA256: ${{ needs.build.outputs.sha256 }}
+        run: cd dist && diff <(echo "$SHA256" | base64 -d) <(sha256sum -- *)
+      - name: uv (pinned + checksummed)
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          curl --proto '=https' --tlsv1.2 -fsSL --retry 3 -o uv.tar.gz \
+            "https://github.com/astral-sh/uv/releases/download/${UV_VERSION}/uv-x86_64-unknown-linux-gnu.tar.gz"
+          echo "$UV_SHA256  uv.tar.gz" | sha256sum -c -
+          tar -xzf uv.tar.gz --strip-components=1 uv-x86_64-unknown-linux-gnu/uv
+          echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
+      # --check-url skips a file the index has already, so a rerun after a partial upload
+      # finishes it instead of failing.
+      - name: publish to TestPyPI
+        run: |
+          uv publish --trusted-publishing always \
+            --publish-url https://test.pypi.org/legacy/ --check-url https://test.pypi.org/simple/ \
+            dist/*.tar.gz dist/*.whl
+
+  pypi:
+    needs: [build, testpypi]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment:
+      name: pypi
+      url: https://pypi.org/p/gnx-sdk
+    permissions:
+      id-token: write # trusted publishing: the OIDC token the index exchanges for an upload
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dist
+          path: dist
+      - name: the files are the ones the build job made
+        env:
+          SHA256: ${{ needs.build.outputs.sha256 }}
+        run: cd dist && diff <(echo "$SHA256" | base64 -d) <(sha256sum -- *)
+      - name: uv (pinned + checksummed)
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          curl --proto '=https' --tlsv1.2 -fsSL --retry 3 -o uv.tar.gz \
+            "https://github.com/astral-sh/uv/releases/download/${UV_VERSION}/uv-x86_64-unknown-linux-gnu.tar.gz"
+          echo "$UV_SHA256  uv.tar.gz" | sha256sum -c -
+          tar -xzf uv.tar.gz --strip-components=1 uv-x86_64-unknown-linux-gnu/uv
+          echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
+      - name: publish to PyPI
+        run: |
+          uv publish --trusted-publishing always --check-url https://pypi.org/simple/ \
+            dist/*.tar.gz dist/*.whl

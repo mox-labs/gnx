@@ -212,7 +212,7 @@ def test_the_published_surface_is_pinned() -> None:
         for point in entry_points(group="matrix.extensions")
         if point.dist is not None and point.dist.name == "ix-cosmic-ray"
     }
-    assert declared == {"ix.mutant-source": "ix_cosmic_ray.source:register"}
+    assert declared == {"ix_cosmic_ray.ix.mutant-source": "ix_cosmic_ray.source:register"}
     registry = matrix.default_registry(discover=False)
     from ix.composition.entry_point import register_run_path
 

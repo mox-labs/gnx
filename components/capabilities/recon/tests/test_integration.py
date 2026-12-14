@@ -16,7 +16,7 @@ from recon.adapters._out.api_collector import ApiCollector
 from recon.adapters._out.credentials import Credentials
 from recon.adapters._out.http_requester import HttpRequester
 from recon.adapters._out.system_clock import SystemClock
-from recon.adapters._out.user_agent import DEFAULT_USER_AGENT
+from recon.adapters._out.user_agent import default_user_agent
 from recon.core.domain.errors import CollectionError
 from recon.core.domain.models import CollectorEntry, RateLimitConfig, ReconConfig, SourceEntry
 from recon.core.domain.ratelimit import RateLimiter
@@ -42,7 +42,7 @@ def _requester() -> HttpRequester:
 def _api_records(entry: CollectorEntry, source: SourceEntry | None) -> list[dict[str, Any]]:
     """The records recon makes of the run, as an act does."""
     api = ApiCollector(requester=_requester(), credentials=Credentials({}),
-                       user_agent=DEFAULT_USER_AGENT)  # fmt: skip
+                       user_agent=default_user_agent())  # fmt: skip
     return records(api, run_for(entry, source))
 
 
@@ -225,7 +225,7 @@ class TestZenodoLive:
             name="zenodo",
             url="https://zenodo.org/api",
             rate_limit=RateLimitConfig(rps=1, burst=2),
-            user_agent=DEFAULT_USER_AGENT,
+            user_agent=default_user_agent(),
         )
         entry = collector_entry(
             name="test",

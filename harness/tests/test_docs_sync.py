@@ -74,8 +74,10 @@ def test_overviews_pass_on_capabilities_and_skills_and_leave_the_incubator_alone
 ) -> None:
     root = repo(tmp_path, "pass")
     assert whats(docs_sync.check_overviews(root)) == []
+    # Neither is capabilities/_sdk, a `_` directory that builds the packages and is none.
     names = [name for name, _ in docs_sync.components(root)]
     assert names == ["demo", "demo-skill"]
+    assert list(docs_sync.packages(root)) == ["demo"]
 
 
 def test_overviews_name_each_missing_or_misshapen_overview(tmp_path: Path) -> None:
