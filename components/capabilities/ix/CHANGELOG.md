@@ -1,6 +1,6 @@
 # Changelog — ix
 
-## 0.10.0 — unreleased
+## 0.10.0 — 2026-12-14
 
 ### Changed (breaking)
 

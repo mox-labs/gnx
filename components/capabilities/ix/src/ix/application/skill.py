@@ -57,7 +57,7 @@ SOURCE = "git+https://github.com/mox-labs/gnx@ix-v{version}#subdirectory=compone
 #: release's tag, as the mutation adapters' ``COSMIC_RAY_SOURCE`` names it (a test holds the
 #: two to ix-cosmic-ray's version).
 MUTANT_SOURCE = (
-    "git+https://github.com/mox-labs/gnx@ix-cosmic-ray-v0.1.0"
+    "git+https://github.com/mox-labs/gnx@ix-cosmic-ray-v0.2.0"
     "#subdirectory=components/capabilities/ix-cosmic-ray"
 )
 

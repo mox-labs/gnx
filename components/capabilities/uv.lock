@@ -1205,7 +1205,7 @@ wheels = [
 
 [[package]]
 name = "hardline"
-version = "0.3.1"
+version = "0.3.2"
 source = { editable = "hardline" }
 dependencies = [
     { name = "httpx2" },
@@ -1326,7 +1326,7 @@ requires-dist = [
 
 [[package]]
 name = "ix-cosmic-ray"
-version = "0.1.0"
+version = "0.2.0"
 source = { editable = "ix-cosmic-ray" }
 dependencies = [
     { name = "cosmic-ray" },
@@ -3000,7 +3000,7 @@ wheels = [
 
 [[package]]
 name = "recon"
-version = "0.19.1"
+version = "0.20.0"
 source = { editable = "recon" }
 dependencies = [
     { name = "duckdb" },

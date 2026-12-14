@@ -1,6 +1,6 @@
 # Changelog — recon
 
-## Unreleased
+## 0.20.0 — 2026-12-14
 
 ### Changed (breaking)
 

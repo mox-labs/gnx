@@ -92,7 +92,7 @@ CHECK_TIMEOUT_S = 60.0
 #: release's tag. The skill's mutation reference names the same (``MUTANT_SOURCE``), and a
 #: test holds both to ix-cosmic-ray's version.
 COSMIC_RAY_SOURCE = (
-    "git+https://github.com/mox-labs/gnx@ix-cosmic-ray-v0.1.0"
+    "git+https://github.com/mox-labs/gnx@ix-cosmic-ray-v0.2.0"
     "#subdirectory=components/capabilities/ix-cosmic-ray"
 )
 

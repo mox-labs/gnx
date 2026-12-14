@@ -83,13 +83,13 @@ uv add gnx-sdk              # the libraries, in a project
 `gnx-sdk` cannot share an environment with the unrelated PyPI projects named `matrix`, `ix`,
 `recon`, `hardline`, `dao` or `gnx`: they install modules of the same names.
 
-Releases before `gnx-sdk` install from this repository at each package's tag:
+Each package also installs alone, from this repository at its own tag:
 
 ```
 uv tool install "git+https://github.com/mox-labs/gnx@ix-v0.10.0#subdirectory=components/capabilities/ix"
-uv tool install "git+https://github.com/mox-labs/gnx@recon-v0.19.1#subdirectory=components/capabilities/recon"
+uv tool install "git+https://github.com/mox-labs/gnx@recon-v0.20.0#subdirectory=components/capabilities/recon"
 uv tool install "git+https://github.com/mox-labs/gnx@matrix-v0.11.0#subdirectory=components/capabilities/matrix"
-uv tool install "git+https://github.com/mox-labs/gnx@hardline-v0.3.1#subdirectory=components/capabilities/hardline"
+uv tool install "git+https://github.com/mox-labs/gnx@hardline-v0.3.2#subdirectory=components/capabilities/hardline"
 uv tool install "git+https://github.com/mox-labs/gnx@dao-v0.1.0#subdirectory=components/capabilities/dao"
 ```
 
@@ -97,7 +97,7 @@ uv takes each package's dependencies from this repository too. Mutation testing 
 `ix-cosmic-ray` beside ix:
 
 ```
-uv tool install "git+https://github.com/mox-labs/gnx@ix-v0.10.0#subdirectory=components/capabilities/ix" --with "git+https://github.com/mox-labs/gnx@ix-cosmic-ray-v0.1.0#subdirectory=components/capabilities/ix-cosmic-ray"
+uv tool install "git+https://github.com/mox-labs/gnx@ix-v0.10.0#subdirectory=components/capabilities/ix" --with "git+https://github.com/mox-labs/gnx@ix-cosmic-ray-v0.2.0#subdirectory=components/capabilities/ix-cosmic-ray"
 ```
 
 Each README has the line for using the package as a library (`uv add`). Every version is

@@ -13,7 +13,7 @@ Install it beside ix, and `ix mutants sample` draws its mutants from cosmic-ray'
 With `uv tool install`, run ix's install again with `--with`:
 
 ```sh
-uv tool install "git+https://github.com/mox-labs/gnx@ix-v0.10.0#subdirectory=components/capabilities/ix" --with "git+https://github.com/mox-labs/gnx@ix-cosmic-ray-v0.1.0#subdirectory=components/capabilities/ix-cosmic-ray"
+uv tool install "git+https://github.com/mox-labs/gnx@ix-v0.10.0#subdirectory=components/capabilities/ix" --with "git+https://github.com/mox-labs/gnx@ix-cosmic-ray-v0.2.0#subdirectory=components/capabilities/ix-cosmic-ray"
 ```
 
 It is on no package index: a package named `ix-cosmic-ray` there is not this one. From a
