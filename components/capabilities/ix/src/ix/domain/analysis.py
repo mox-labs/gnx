@@ -82,6 +82,21 @@ carried out. It needs no fewer trials than one. Its method, which a report print
 what one observation cannot show: how often the predicate holds. The Wilson interval of the
 observed share is said beside each finding, for a subject whose result can vary.
 
+**A search falsifies; it never confirms.** The analysis ``ix.v1.analysis.falsify``
+(:data:`FALSIFY`) reads trials that are each a campaign (:mod:`ix.domain.campaign`): one search
+for an input that breaks the property the boolean primary names. The inputs of one campaign are
+not independent, since a tool picks each from what the earlier ones did, so nothing is
+estimated over them; the campaigns of one probe are, when each starts from its own seed and
+shares no state. So each probe, for each subject in each cell, is decided on its own
+(:class:`Searched`), and never pooled with another, whose chance of finding something differs:
+``falsified`` when a campaign found a counterexample that failed again when it was run again;
+``not falsified`` when every campaign was carried out and none found one, with the upper
+confidence limit that leaves on the chance that one such campaign finds one
+(:func:`~ix.domain.intervals.clean_limit`), left out when the campaigns share something
+(:attr:`~ix.domain.design.Design.shared`); and ``inconclusive`` when a campaign could not be
+carried out, or found a counterexample that did not fail again. The word ``holds`` is never
+used: a search that found nothing shows nothing about the inputs it did not try.
+
 Limits:
 
 * Fewer than :data:`MIN_BLOCKS` usable blocks (trials, for one subject) decide nothing; a
@@ -111,6 +126,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Literal
 
 from ix.domain import intervals
+from ix.domain.campaign import Counterexample
 from ix.domain.errors import ConfigError
 from ix.domain.experiment import STATISTICS, Level, default_estimator
 from ix.domain.genre import CONTROL
@@ -127,7 +143,9 @@ if TYPE_CHECKING:
     from ix.domain.kind import Metric
     from ix.domain.run import Interaction, Reading, Trial
 
-Outcome = Literal["holds", "fails", "inconclusive"]
+#: The outcome of a decision, a finding or a run. A genre that falsifies gives the last three
+#: only; every other that decides gives the first three.
+Outcome = Literal["holds", "fails", "inconclusive", "falsified", "not falsified"]
 
 #: The confidence each decision is held to, and the level of every reported interval.
 CONFIDENCE = 0.95
@@ -161,17 +179,57 @@ _ALPHA = round(1 - CONFIDENCE, 12)
 #: docstring): a check, not an estimate.
 CHECK = "ix.v1.analysis.check"
 
+#: The analysis that reads each trial as a search for an input that breaks the primary (see
+#: the module docstring): it falsifies, and never confirms.
+FALSIFY = "ix.v1.analysis.falsify"
+
 #: The analyses ix has, by the id a genre names. None of them takes a parameter.
 ANALYSES: frozenset[str] = frozenset(
-    {"ix.v1.analysis.evaluate", "ix.v1.analysis.compare", "ix.v1.analysis.characterize", CHECK}
+    {
+        "ix.v1.analysis.evaluate",
+        "ix.v1.analysis.compare",
+        "ix.v1.analysis.characterize",
+        CHECK,
+        FALSIFY,
+    }
 )
 
 
 def observes(analysis: AnalysisRef) -> bool:
     """Whether ``analysis`` observes rather than estimates: it decides on a boolean primary
-    alone, held on every trial, with no interval, so it needs no minimum of trials and reads
-    no threshold, margin or guardrail."""
-    return analysis.id == CHECK
+    alone, held on every trial, with no interval over the trials' values, so it needs no
+    minimum of trials and reads no threshold, margin or guardrail."""
+    return analysis.id in (CHECK, FALSIFY)
+
+
+def _campaigns(n: int) -> str:
+    return f"{n} campaign{'' if n == 1 else 's'}"
+
+
+def limit_text(campaigns: int) -> str:
+    """What ``campaigns`` clean campaigns of one probe show, in words: the upper confidence
+    limit on the chance that one such campaign finds a counterexample, rounded up."""
+    limit = f"{math.ceil(intervals.clean_limit(campaigns) * 1000) / 10:g}%"
+    row = "one clean campaign" if campaigns == 1 else f"{campaigns} clean campaigns in a row"
+    return (
+        f"an upper limit of {limit} on the chance that one such campaign finds a counterexample "
+        f"(one-sided, {1 - intervals.CLEAN_LEVEL:.0%}): at {limit} or more, {row} would happen "
+        "less than one time in twenty"
+    )
+
+
+#: The method of a search, in the words a report prints.
+FALSIFY_METHOD: tuple[str, ...] = (
+    "Each trial is one campaign: a search from a seed of its own for an input that breaks the "
+    "property. falsified means a campaign found one that broke it again when it was run again, "
+    "in a process of its own; not falsified means every campaign was carried out and none found "
+    "one; inconclusive means a campaign could not be carried out, or what it found did not "
+    "break the property again.",
+    "not falsified is not evidence that no input breaks the property. Its limit is on what "
+    "campaigns like these find: this generator, at this effort. It holds only where campaigns "
+    "share nothing, is given for each probe alone, and is not corrected for how many probes "
+    "there are.",
+)
 
 
 def check_method(trials: int) -> tuple[str, ...]:
@@ -275,14 +333,36 @@ class Decision(Record):
     reason: str = ""
 
 
+class Searched(Record):
+    """What the campaigns of one probe showed, for one subject in one cell."""
+
+    probe: str
+    outcome: Outcome
+    reason: str = ""
+    #: The campaigns planned, those that found nothing, and those whose counterexample failed
+    #: again.
+    campaigns: int
+    clean: int
+    found: int
+    #: The one-sided upper confidence limit, at ``1 - CLEAN_LEVEL``, on the chance that one
+    #: such campaign finds a counterexample. None unless every campaign was clean and they
+    #: share nothing; ``reason`` says which.
+    limit: float | None = None
+    #: The shortest input a campaign found.
+    counterexample: Counterexample | None = None
+
+
 class Finding(Record):
-    """The outcome for one subject in one cell: it holds only if every decision does."""
+    """The outcome for one subject in one cell: it holds only if every decision does, and is
+    not falsified only if no probe's campaigns falsified it."""
 
     subject: str
     cell: dict[str, Level] = {}
     outcome: Outcome
     reason: str = ""
     decisions: tuple[Decision, ...] = ()
+    #: For a genre that falsifies: what each probe's campaigns showed.
+    searches: tuple[Searched, ...] = ()
 
 
 class FailureCount(Record):
@@ -791,11 +871,14 @@ def _against_control(
     )
 
 
-def _combine_outcomes(outcomes: Sequence[Outcome]) -> Outcome:
-    if any(outcome == "fails" for outcome in outcomes):
-        return "fails"
-    if outcomes and all(outcome == "holds" for outcome in outcomes):
-        return "holds"
+def _combine_outcomes(
+    outcomes: Sequence[Outcome], *, against: Outcome = "fails", for_: Outcome = "holds"
+) -> Outcome:
+    """``against`` when any outcome is, ``for_`` when every one is, inconclusive otherwise."""
+    if against in outcomes:
+        return against
+    if outcomes and all(outcome == for_ for outcome in outcomes):
+        return for_
     return "inconclusive"
 
 
@@ -1135,6 +1218,115 @@ def _observations(data: _Data, base: Analysis, primary: _Measure) -> Analysis:
     )
 
 
+def _unread(reading: Reading) -> str:
+    """Why a campaign's reading decides nothing: what it found did not fail again (its detail's
+    ``unrepeated``), or it could not be read."""
+    once, failure = reading.detail.get("unrepeated"), reading.failure
+    if once is not None:
+        found = Counterexample.model_validate(once)
+        return (
+            f"a counterexample did not fail again when run again ({found.failure} on "
+            f"{found.input}; seed {reading.detail.get('seed')})"
+        )
+    why = "no reading" if failure is None else failure.message or failure.reason
+    return f"{reading.metric} could not be read ({why})"
+
+
+def _searched(data: _Data, who: _SubjectInCell, metric: str, probe: str) -> Searched:
+    """What the campaigns of ``probe`` on ``who`` showed. A campaign its sensor read false
+    counts only with the counterexample that failed again (its reading's detail)."""
+    clean = planned = 0
+    found: list[Counterexample] = []
+    unread: list[str] = []
+    for trial in data.trials.values():
+        if trial.probe != probe or not data._belongs(trial, who):
+            continue
+        planned += 1
+        interaction = data.interactions.get(trial.seq)
+        reading = data.readings.get((trial.seq, metric))
+        if interaction is None:
+            unread.append("a campaign was not carried out")
+        elif (failure := interaction.failure) is not None:
+            unread.append(
+                f"the {failure.owner} failed a campaign ({failure.message or failure.reason})"
+            )
+        elif reading is None or reading.value is None:
+            unread.append(_unread(reading) if reading else f"{metric} has no reading")
+        elif reading.value:
+            clean += 1
+        elif (shown := reading.detail.get("counterexample")) is not None:
+            found.append(Counterexample.model_validate(shown))
+        else:
+            unread.append(f"{metric} read false, and nothing shows it fails again when run again")
+    seen = Searched(
+        probe=probe, outcome="inconclusive", campaigns=planned, clean=clean, found=len(found)
+    )
+    if found:
+        return seen.model_copy(
+            update={
+                "outcome": "falsified",
+                "reason": f"{len(found)} of {_campaigns(planned)} found a counterexample that "
+                "failed again",
+                "counterexample": min(found, key=lambda one: len(one.input)),
+            }
+        )
+    if unread:
+        why = "; ".join(dict.fromkeys(unread))
+        return seen.model_copy(
+            update={"reason": f"{len(unread)} of {_campaigns(planned)} showed nothing: {why}"}
+        )
+    shared = data.design.shared
+    return seen.model_copy(
+        update={
+            "outcome": "not falsified",
+            "reason": f"{_campaigns(clean)} found no counterexample"
+            + (
+                f"; no limit is given, since campaigns that share {' and '.join(shared)} are not "
+                "independent"
+                if shared
+                else ""
+            ),
+            "limit": None if shared else intervals.clean_limit(clean),
+        }
+    )
+
+
+def _falsification(data: _Data, base: Analysis, primary: _Measure) -> Analysis:
+    """The analysis of searches: see the module docstring."""
+    metric = primary.metric.name
+    findings: list[Finding] = []
+    for who in _decided(data):
+        probes = dict.fromkeys(t.probe for t in data.trials.values() if data._belongs(t, who))
+        searches = tuple(_searched(data, who, metric, probe) for probe in probes)
+        outcome = _combine_outcomes(
+            [one.outcome for one in searches], against="falsified", for_="not falsified"
+        )
+        findings.append(
+            Finding(
+                subject=who.subject,
+                cell=data.cells[who.cell],
+                outcome=outcome,
+                searches=searches,
+            )
+        )
+    said = [note for r in data.readings.values() for note in r.detail.get("notes") or ()]
+    return base.model_copy(
+        update={
+            "method": FALSIFY_METHOD,
+            "outcome": _combine_outcomes(
+                [finding.outcome for finding in findings],
+                against="falsified",
+                for_="not falsified",
+            ),
+            "reason": "" if findings else "no campaign was carried out, so nothing was searched",
+            "findings": tuple(findings),
+            # A rate of the primary over every probe's campaigns would pool them.
+            "estimates": tuple(e for e in base.estimates if e.metric != metric),
+            "notes": tuple(dict.fromkeys(str(note) for note in said)),
+        }
+    )
+
+
 def analyze(
     design: Design,
     trials: Sequence[Trial],
@@ -1165,6 +1357,8 @@ def analyze(
         )
 
     primary = _measure("primary", design.primary, metric)
+    if design.analysis.id == FALSIFY:
+        return _falsification(data, base, primary)
     if observes(design.analysis):
         return _observations(data, base, primary)
     asked = _Asked()

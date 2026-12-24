@@ -23,10 +23,10 @@ build20's by 29.6% [26.2%, 33.1%]``. ``best_case`` says when the run was too sma
 every trial passing to show its threshold.
 
 ``exit_code`` is what a command that printed the report exits with: 0 when the verdict
-holds or there is none to give, and a code of its own for ``fails``, ``inconclusive``, an
-interrupted run, a failed one, one that is still running, one whose experiment had changed
-since its registration (``deviations``), and a registered run a stand-in answered
-(``simulated``): neither of the last two is ever 0, so no gate passes on it.
+holds or is ``not falsified``, or there is none to give, and a code of its own for ``fails``,
+``falsified``, ``inconclusive``, an interrupted run, a failed one, one that is still running,
+one whose experiment had changed since its registration (``deviations``), and a registered run
+a stand-in answered (``simulated``): neither of the last two is ever 0, so no gate passes on it.
 ``exit`` is the same with what it means and what to do next, as :data:`EXIT_NEXT` says;
 for a report that exits 0, the next step is the report's own (:func:`next_step`): what a
 holding verdict, an indication, a dry run, or a genre that gives estimates calls for.
@@ -39,7 +39,7 @@ from typing import TYPE_CHECKING, Literal
 from pydantic import Field, ValidationError, computed_field
 
 from ix.domain import schema
-from ix.domain.analysis import Analysis, Decision, Finding, Outcome, analyze
+from ix.domain.analysis import Analysis, Decision, Finding, Outcome, analyze, limit_text
 from ix.domain.design import Design, metric_text
 from ix.domain.errors import EXIT_CODES, EXIT_MEANINGS, EXIT_NEXT, ConfigError
 from ix.domain.genre import VerdictForm
@@ -192,7 +192,7 @@ class Report(Record):
         if self.simulated != "none" and not self.exploratory:
             # Run as a gate, but a stand-in answered: it measured the harness. Never exit 0.
             return "simulated"
-        return "ok" if self.verdict in (None, "holds") else self.verdict
+        return "ok" if self.verdict in (None, "holds", "not falsified") else self.verdict
 
     @property
     def exit_code(self) -> int:
@@ -233,6 +233,11 @@ def next_step(design: Design, *, verdict: Outcome | None, stood_in: bool) -> str
         return (
             "this is an indication, not a verdict: `ix register <path>`, then `ix run <path>` "
             "for one"
+        )
+    if verdict == "not falsified":
+        return (
+            "no counterexample was found, which is not evidence that there is none: act on it "
+            "within the limit each finding gives; `ix report <run directory>` prints it again"
         )
     return (
         "the claim holds as registered: act on it within what the findings and the warrant "
@@ -419,10 +424,18 @@ def _against_threshold(subject: str, design: Design, decision: Decision) -> str:
 
 def shows(design: Design, findings: Sequence[Finding]) -> tuple[str, ...]:
     """What the evidence shows, a sentence per primary decision with an interval, in the
-    direction it points; the verdict is not changed by it and does not change it."""
+    direction it points, or per probe whose campaigns showed something; the verdict is not
+    changed by it and does not change it."""
     found = []
     for finding in findings:
         where = f"in {cell_key(finding.cell)}: " if finding.cell else ""
+        for search in finding.searches:
+            if search.counterexample is not None:
+                broke = search.counterexample
+                found.append(f"{where}{search.probe}: {broke.failure}, on {broke.input}")
+            elif search.outcome == "not falsified":
+                limit = f": {limit_text(search.clean)}" if search.limit is not None else ""
+                found.append(f"{where}{search.probe}: {search.reason}{limit}")
         for decision in finding.decisions:
             if decision.part != "primary" or decision.interval is None:
                 continue

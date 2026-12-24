@@ -117,3 +117,8 @@ python_version = "3.12"
 strict = true
 warn_return_any = true
 warn_unused_configs = true
+
+# Imported only by ix's pytest plugin, which a project's own Python runs: ix does not depend on it.
+[[tool.mypy.overrides]]
+module = ["hypothesis.*"]
+ignore_missing_imports = true

@@ -18,6 +18,7 @@ import pytest
 import yaml
 from click import unstyle
 from click.testing import CliRunner, Result
+from ix_fakes import declare_a_probe
 
 import ix
 from ix.adapters._in.cli import main
@@ -801,7 +802,6 @@ class TestGenresAndKindsCommands:
         ]  # fmt: skip
         assert "ix.v1.probe.http-load" in document["runnable"]
         assert "ix.v1.subject.agent-session" in document["runnable"]
-        assert "ix.v1.probe.inspect-task" not in document["runnable"]
         assert document["schema"] == "ix.v1.kinds"
         load = document["kinds"]["ix.v1.probe.http-load"]
         assert load["schema"] == "ix.v1.kind"
@@ -1101,13 +1101,14 @@ class TestRunReportAndRunsCommands:
         assert invalid.exit_code == 3
         assert _error(invalid)["problems"][0]["kind"] == "margin_required"
         evaluate_data["probes"][0] = {
-            "id": "ask", "kind": "inspect-task", "task": "humaneval",
+            "id": "ask", "kind": "lab.v1.probe.ask",
             "truth": {"expectation": "must_trigger", "expected_skill": "review"},
         }  # fmt: skip
-        other = str(write_experiment(evaluate_data, "agent"))
-        agent = _run("run", other, "--exploratory", "--json")
+        other = write_experiment(evaluate_data, "agent")
+        declare_a_probe(other.parent)
+        agent = _run("run", str(other), "--exploratory", "--json")
         assert agent.exit_code == 3 and "no adapter for" in _error(agent)["message"]
-        assert "ix.v1.probe.inspect-task" in _error(agent)["message"]
+        assert "lab.v1.probe.ask" in _error(agent)["message"]
 
     def test_report_and_runs_before_any_run(
         self, compare_data: dict[str, Any], write_experiment: Write

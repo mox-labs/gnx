@@ -556,7 +556,13 @@ def deviations(path: str, as_json: bool) -> None:
 
 # --- run, report and runs ----------------------------------------------------------------
 
-_MARK = {"holds": "green", "fails": "red", "inconclusive": "yellow"}
+_MARK = {
+    "holds": "green",
+    "fails": "red",
+    "inconclusive": "yellow",
+    "falsified": "red",
+    "not falsified": "cyan",
+}
 
 
 def _progress(
@@ -731,6 +737,25 @@ def _print_findings(report: ix.Report) -> None:
             + (f" [dim]({escape(finding.reason)})[/dim]" if finding.reason else ""),
             soft_wrap=True,
         )
+        for search in finding.searches:
+            said = f"{escape(search.probe)}: {search.outcome}"
+            out.print(
+                f"    {said} [dim]({escape(search.reason)})[/dim]",
+                soft_wrap=True,
+                highlight=False,
+            )
+            broke = search.counterexample
+            if broke is not None:
+                kept = [("kept in", broke.artifact)] if broke.artifact else []
+                for label, said in [
+                    ("input", broke.input),
+                    ("failure", broke.failure),
+                    ("repeat it", broke.repeat),
+                    *kept,
+                ]:
+                    out.print(
+                        f"      {label}: {said}", soft_wrap=True, highlight=False, markup=False
+                    )
         for decision in finding.decisions:
             measure = f"{decision.metric} {decision.statistic} ({decision.estimator})"
             out.print(
@@ -975,11 +1000,12 @@ metric is contended and the genre allows it (`trials_in_flight_refused` names wh
 PATH may be - for an experiment on standard input, which
 runs only with `--exploratory` or `--dry-run` and keeps its runs under the current
 directory. The exit code
-is the verdict: {_CODE["ok"]} holds (or no verdict to give), {_CODE["fails"]} fails,
-{_CODE["inconclusive"]} inconclusive; a registered run a stand-in answered (`runtime: mock`
-written in) gives none and exits {_CODE["simulated"]}, never {_CODE["ok"]}. Ctrl-C stops the
-trial in flight, releases what was started and exits {_CODE["run_interrupted"]} with the
-partial report; a run the harness could not finish exits {_CODE["run_failed"]}. Either way
+is the verdict: {_CODE["ok"]} holds or not falsified (or no verdict to
+give), {_CODE["fails"]} fails, {_CODE["falsified"]} falsified, {_CODE["inconclusive"]}
+inconclusive; a registered run a stand-in answered (`runtime: mock` written in) gives none and
+exits {_CODE["simulated"]}, never {_CODE["ok"]}. Ctrl-C stops the trial in flight, releases what
+was started and exits {_CODE["run_interrupted"]} with the partial report; a run the harness
+could not finish exits {_CODE["run_failed"]}. Either way
 the record is kept and `ix report` reads it. Without --json the exit code, what it means and
 the next step follow the report on stderr.
 
@@ -997,11 +1023,11 @@ _REPORT_HELP = f"""Print the report of a run, computed again from its record. Ru
 
 RUN is a run's directory (as `ix run` and `ix runs` print it), or an experiment file or
 directory, meaning its latest run. Works on a run in any state: finished, stopped, failed,
-killed or still running. Exits as `ix run` would have: {_CODE["ok"]} holds (or no verdict to
-give), {_CODE["fails"]} fails, {_CODE["inconclusive"]} inconclusive, {_CODE["run_interrupted"]}
-for a run that was stopped or killed, {_CODE["run_failed"]} for one the harness could not
-finish and {_CODE["simulated"]} for a registered run a stand-in answered; and
-{_CODE["running"]} for a run that is still running."""
+killed or still running. Exits as `ix run` would have: {_CODE["ok"]} holds or not falsified
+(or no verdict to give), {_CODE["fails"]} fails, {_CODE["falsified"]} falsified,
+{_CODE["inconclusive"]} inconclusive, {_CODE["run_interrupted"]} for a run that was stopped or
+killed, {_CODE["run_failed"]} for one the harness could not finish and {_CODE["simulated"]} for a
+registered run a stand-in answered; and {_CODE["running"]} for a run that is still running."""
 
 
 @main.command(epilog=EXIT_CODES, help=_RUN_HELP)

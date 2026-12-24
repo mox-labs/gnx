@@ -144,6 +144,9 @@ class Design(Record):
     #: 30s}}}``): what a run carries the entry out with besides what is written, and what a
     #: registration freezes.
     defaults: dict[str, Filled] = {}
+    #: What one trial can leave behind for the next: each subject not started for each trial,
+    #: and an environment, brought up once for the run. Trials are independent only without any.
+    shared: tuple[str, ...] = ()
     provenance: tuple[SourcedValue, ...] = ()
 
     def metric(self, name: str) -> Metric | None:
@@ -902,6 +905,20 @@ def _settings(experiment: Experiment, genre: Genre, control: str | None) -> _Set
     return _Settings(repeats=repeats, seed=seed, comparison=comparison, sourced=tuple(sourced))
 
 
+def _shared(experiment: Experiment, kinds: Kinds) -> tuple[str, ...]:
+    """What the trials of a run share (:attr:`Design.shared`), as its kinds declare
+    (``fresh``)."""
+    found = [
+        f"subject {name} ({subject.kind})"
+        for name, subject in experiment.subjects.items()
+        if (kind := kinds.get("subject", subject.kind)) is not None and not kind.fresh
+    ]
+    environment = kinds.get("environment", experiment.environment.kind)
+    if environment is not None and not environment.fresh:
+        found.append(f"the environment ({experiment.environment.kind})")
+    return tuple(found)
+
+
 def resolve(
     experiment: Experiment,
     genre: Genre,
@@ -977,6 +994,7 @@ def resolve(
         verdict_form=genre.verdict_form,
         report=genre.report,
         defaults=defaults,
+        shared=_shared(experiment, kinds),
         provenance=tuple(provenance),
     )
     return design.model_copy(update={"hypotheses": _hypotheses(experiment, genre, design)})

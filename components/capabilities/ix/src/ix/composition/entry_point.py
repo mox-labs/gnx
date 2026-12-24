@@ -19,10 +19,17 @@ from ix.adapters._out.agent_sensors import (
     ToolUsageSensor,
     UsageSensor,
 )
-from ix.adapters._out.commands import CommandProbe, ExitStatusSensor
+from ix.adapters._out.commands import CommandProbe, ExitStatusSensor, WallTimeSensor
 from ix.adapters._out.compose import ComposeEnvironment
 from ix.adapters._out.environments import NoEnvironment, ProcessEnvironment
 from ix.adapters._out.evaluators import EvaluatorSensor
+from ix.adapters._out.fuzz import (
+    ApiFuzzProbe,
+    CodeSubject,
+    CounterexampleSensor,
+    FuzzTargetProbe,
+    PropertyProbe,
+)
 from ix.adapters._out.k6_load import K6Load
 from ix.adapters._out.matrix_agents import AgentSessionSubject, PromptProbe
 from ix.adapters._out.matrix_calls import ModelCallSubject
@@ -94,6 +101,14 @@ def register(registry: Registry) -> None:
         ("sensor", "usage", UsageSensor, "What a session consumed and how it ended", set()),
         ("sensor", "exit-status", ExitStatusSensor, "Whether a command exited with its code",
          set()),
+        ("sensor", "wall-time", WallTimeSensor, "How long a command took", set()),
+        ("subject", "code", CodeSubject, "Code with nothing to start", set()),
+        ("probe", "property", PropertyProbe, "One campaign of a Hypothesis test", {LAUNCHER}),
+        ("probe", "api-fuzz", ApiFuzzProbe, "One campaign of Schemathesis against an API",
+         {LAUNCHER}),
+        ("probe", "fuzz-target", FuzzTargetProbe, "One campaign of a libFuzzer target",
+         {LAUNCHER}),
+        ("sensor", "counterexample", CounterexampleSensor, "What a campaign found", set()),
         ("sensor", "judge", JudgeSensor, "A model scores against a rubric; never decides",
          {RUNTIMES}),
         ("sensor", "evaluator", EvaluatorSensor, "A pydantic-evals evaluator reads the trial",

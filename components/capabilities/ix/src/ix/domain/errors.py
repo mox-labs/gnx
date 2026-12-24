@@ -40,14 +40,15 @@ EXIT_CODES: dict[str, int] = {
     "deviations": 14,
     "unregistered": 15,
     "simulated": 16,
+    "falsified": 17,
     "interrupted": 130,
 }
 
 #: What each kind in :data:`EXIT_CODES` means.
 EXIT_MEANINGS: dict[str, str] = {
     "ok": "done; for validate, the experiment is valid; for run and report, the verdict "
-    "holds, or there is no verdict to give and none was asked for (exploratory or dry); for "
-    "status, events and stop, the run completed, which is no verdict",
+    "holds or is not falsified, or there is no verdict to give and none was asked for "
+    "(exploratory or dry); for status, events and stop, the run completed, which is no verdict",
     "unknown": "a failure ix did not classify",
     "usage": "a bad flag or argument",
     "config": "the experiment is invalid, or it cannot be carried out here as written (a kind "
@@ -61,6 +62,7 @@ EXIT_MEANINGS: dict[str, str] = {
     "deviations": "the experiment differs from its registration; from run and report, the "
     "run was not held to it and gives no gate result",
     "fails": "the verdict is fails",
+    "falsified": "the verdict is falsified: an input broke the property, and did again",
     "inconclusive": "the verdict is inconclusive",
     "run_interrupted": "the run stopped before it finished; the record is kept and it gives no "
     "verdict",
@@ -91,6 +93,7 @@ EXIT_NEXT: dict[str, str] = {
     'the registration with a reason (`ix register <path> --amend --reason "<why>"`), and run '
     "again",
     "fails": "the claim does not hold: do not act on it; read the findings",
+    "falsified": "repeat the counterexample, fix its cause, keep it as a test",
     "inconclusive": "nothing was shown either way, and it does not pass a gate: report it as "
     "inconclusive; extend the experiment only if the person decides to, amending with a reason "
     "that names this result",

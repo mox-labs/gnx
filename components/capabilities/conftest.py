@@ -88,6 +88,11 @@ EXPECTED_SKIPS: frozenset[str] = frozenset(
     {
         # ix's calibration across every scenario: minutes of simulation, run by hand.
         "the full simulation: IX_SLOW=1 pytest -m slow",
+        # ix's fuzzing adapters against the tools themselves, which live in
+        # environments ix does not have: run by hand, naming one. The rest of their tests read
+        # output the tools wrote.
+        "real Hypothesis: IX_TEST_HYPOTHESIS_PYTHON=<a python that has it>",
+        "real Schemathesis: IX_TEST_SCHEMATHESIS=<the program>",
         # recon against third-party APIs, which a gate must not depend on: `just recon-live`.
         "calls live APIs; set RECON_LIVE=1 to run",
         # dao's check of its parser against the real catalog, which lives outside this repo.

@@ -315,9 +315,9 @@ class Option(Record):
     #: open (unlike ``allowed``, another value is accepted). A missing option's fix lists
     #: them, so an author picks one knowingly rather than inheriting a default.
     choices: dict[str, str] = {}
-    #: For a ``command``: the option that holds the directory its relative paths are
-    #: relative to (``cwd``), itself relative to the experiment. Absent: the experiment's
-    #: directory.
+    #: For a ``command``, or a ``string`` that names a program or a file: the option that
+    #: holds the directory its relative paths are relative to (``cwd``), itself relative to the
+    #: experiment. Absent: the experiment's directory. Only a command's files are digested.
     within: str = ""
     #: The placeholders the adapter fills in this option's value itself, at run time (a
     #: loop's ``{prompt}`` and ``{response}``): validation reads them as bound, and a
@@ -473,10 +473,14 @@ class _Declared(Record):
 
 
 class SubjectKind(_Declared):
-    """A subject kind: what is reached for each trial. It declares nothing a kind of every
-    family does not."""
+    """A subject kind: what is reached for each trial."""
 
     family: ClassVar[Family] = "subject"
+
+    #: Whether each trial reaches one of its own (a program started for it, a new session), so
+    #: that what one trial leaves behind in it does not reach the next. Trials are independent
+    #: only when it does; a kind that does not say is taken not to.
+    fresh: bool = False
 
 
 class ProbeKind(_Declared):
@@ -520,6 +524,9 @@ class EnvironmentKind(_Declared):
 
     family: ClassVar[Family] = "environment"
 
+    #: Whether it carries nothing from one trial to the next. It is brought up once for the
+    #: run, so only one that brings nothing up does.
+    fresh: bool = False
     #: The keys each service it brings up is bound with (``host``, ``port``, ``url``), which a
     #: subject's or a probe's option names as ``{<service>.<key>}``.
     service_keys: tuple[str, ...] = ()
@@ -580,8 +587,11 @@ def _coherent(
         unknown = sorted(set(option.required_when) - set(declared))
         if unknown:
             raise ValueError(f"{name} is required_when {unknown}, which are not options")
-        if option.within and (option.type != "command" or option.within not in declared):
-            raise ValueError(f"{name} is within {option.within!r}: a command names an option")
+        placed = option.type in ("command", "string")
+        if option.within and (not placed or option.within not in declared):
+            raise ValueError(
+                f"{name} is within {option.within!r}: a command or a string names an option"
+            )
         beside = {key for key in option.default_from if not key.startswith(SUBJECT_PREFIX)}
         of_subjects = set(option.default_from) - beside
         if name in beside or not beside <= set(declared) or (of_subjects and not reads_subjects):

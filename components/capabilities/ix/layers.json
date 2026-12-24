@@ -11,6 +11,7 @@
       "files": [
         "src/ix/domain/__init__.py",
         "src/ix/domain/analysis.py",
+        "src/ix/domain/campaign.py",
         "src/ix/domain/design.py",
         "src/ix/domain/errors.py",
         "src/ix/domain/experiment.py",
@@ -166,7 +167,9 @@
         "src/ix/adapters/_out/detached.py",
         "src/ix/adapters/_out/environments.py",
         "src/ix/adapters/_out/evaluators.py",
+        "src/ix/adapters/_out/fuzz/*.py",
         "src/ix/adapters/_out/k6_load.py",
+        "src/ix/adapters/_out/options.py",
         "src/ix/adapters/_out/processes.py",
         "src/ix/adapters/_out/provenance.py",
         "src/ix/adapters/_out/python_checks.py",
@@ -183,14 +186,15 @@
       "forbid": [
         "matrix",
         "opentelemetry",
-        "hardline"
+        "hardline",
+        "hypothesis"
       ],
       "why": {
-        "*": "one technology each: k6, ps, httpx2, child Python, docker compose, git and file digests, the registration file, pydantic-evals, a detached ix run",
+        "*": "one technology each: k6, ps, httpx2, child Python, docker compose, git and file digests, the registration file, pydantic-evals, a detached ix run, Hypothesis, Schemathesis, libFuzzer's protocol",
         "ix.domain": "the ports they implement and the types they speak in",
         "ix.extension": "what an adapter is handed (a Launcher, Runtimes, Sessions, JudgeModels) is the published contract a third party writes against too",
         "ix.adapters._out": "one adapter may build on another, a subject or the compose environment on the launcher's processes module; a deviation from the four places that test_layering allows on purpose",
-        "forbid": "matrix and OpenTelemetry each have adapter files of their own"
+        "forbid": "matrix and OpenTelemetry each have adapter files of their own; Hypothesis is the project's own, imported only by the file that runs in its environment"
       }
     },
     {
@@ -265,6 +269,23 @@
       ],
       "why": {
         "coverage": "the one file that speaks coverage.py's data API; the suite's Python runs it by path (-I), where coverage is installed, so ix depends on no coverage (ruling R4)"
+      }
+    },
+    {
+      "name": "property_suite_side",
+      "files": [
+        "src/ix/adapters/_out/fuzz/plugin/*.py"
+      ],
+      "allow": [
+        "__future__",
+        "json",
+        "os",
+        "typing",
+        "pytest",
+        "hypothesis"
+      ],
+      "why": {
+        "pytest, hypothesis": "ix's pytest plugin for one Hypothesis campaign, loaded into the project's own interpreter (-p ix_property_campaign): it imports nothing of ix"
       }
     },
     {
@@ -418,6 +439,10 @@
     {
       "name": "coverage",
       "only": "src/ix/adapters/_out/mutation/scripts/read_coverage.py"
+    },
+    {
+      "name": "hypothesis",
+      "only": "src/ix/adapters/_out/fuzz/plugin/ix_property_campaign.py"
     }
   ],
   "single_importer_why": "one file per technology: the OpenTelemetry API (the command installs a provider through matrix), the readiness probe's HTTP client, the command line, pydantic-evals' evaluators and the pydantic-ai model a dry-run judge evaluator stands in on (both imported inside the adapter's functions, so ix starts without them). docker and the launcher cannot be held here: docker is a program named in a string, and the launcher's technology is reached as 'from matrix import process', which an import check reads as 'matrix'. test_layering holds both"

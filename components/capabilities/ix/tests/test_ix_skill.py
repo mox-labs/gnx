@@ -431,7 +431,8 @@ class TestEveryClaimHolds:
         shapes = [block for block in blocks if block.startswith(SHAPE_MARK)]
         assert len(shapes) == 1
         examples = [block for block in blocks if not block.startswith(SHAPE_MARK)]
-        assert len(examples) == 2 + len(EXAMPLES) + len(AGENT_EXAMPLES)
+        # The fuzzing reference repeats the genre's example beside one of its own.
+        assert len(examples) == 2 + len(EXAMPLES) + len(AGENT_EXAMPLES) + 2
         for index, block in enumerate(examples):
             file = _lab(tmp_path / f"example-{index}", block) / "experiment.yaml"
             result = ix.validate(file)
@@ -505,9 +506,10 @@ class TestEveryClaimHolds:
         declared = sorted(
             {name.rsplit(".", 1)[1] for name in set(kinds.kinds) - set(kinds.runnable)}
         )
-        assert declared == ["inspect-task"]  # declared, with no adapter: design record §13
+        # Changed requirement: every kind ix declares has an adapter, so the skill warns of none.
+        assert declared == []
         when = _skill().split("## When to use ix", 1)[1].split("## Quick start", 1)[0]
-        assert ", ".join(f"`{label}`" for label in declared) in when
+        assert "no adapter" not in when
 
 
 class TestTheReferencesTeachFromTheRecords:
@@ -526,7 +528,7 @@ class TestTheReferencesTeachFromTheRecords:
         # A kind with no adapter says so where it is taught; one with an adapter does not.
         # Changed requirement: compose has an adapter.
         marked = [line for line in kinds.splitlines() if "*(declared only: no adapter" in line]
-        assert {line.split("`")[1] for line in marked} == {"inspect-task"}
+        assert marked == []
 
     def test_every_genre_from_its_record(self) -> None:
         genres, skill = _reference("genres"), _skill()
@@ -578,10 +580,11 @@ class TestTheReferencesTeachFromTheRecords:
                 assert f"**`{environment.label}`**" in text
                 assert f"binds each service as {keys}" in text
         judged = [m for k in found.of("sensor") for m in k.metrics if m.judged]
-        assert text.count("JUDGED by a model") == len(judged) == 6  # judge 4, evaluator 2
+        # judge 4, evaluator 2
+        assert text.count("JUDGED by a model") == len(judged) == 6
 
     def test_the_kinds_it_says_forbid_overlap_are_the_ones_declared(self) -> None:
-        """Review (Ace 7): the list was written by hand, and when ``probe.inspect-task``
+        """Review (Ace 7): the list was written by hand, and when a probe
         came to forbid overlap the list did not say so. It is made from the declarations,
         and it names each kind that forbids overlap and no other."""
         text = " ".join(_reference("experiment").split())
@@ -598,7 +601,7 @@ class TestTheReferencesTeachFromTheRecords:
             for kind in ix.kinds().kinds.values()
             if kind.overlap == "forbidden"
         }
-        assert ("probe", "inspect-task") in declared
+        assert ("probe", "api-fuzz") in declared
         assert named == declared
 
     def test_the_metrics_it_says_are_contended_are_the_ones_declared(self) -> None:
@@ -630,7 +633,7 @@ class TestTheReferencesTeachFromTheRecords:
             for genre in ix.genres().genres.values()
             if genre.design.overlap == "forbidden"
         }
-        assert declared == {"regress"}
+        assert declared == {"regress", "fuzz"}
         assert set(re.findall(r"`([^`]+)`", said)) == declared
 
     def test_what_it_says_about_unknown_keys_is_true(

@@ -61,6 +61,12 @@ an adapter holds no default of its own. A sensor's options
 also have each ``path`` option resolved against the experiment's directory; a subject, an
 environment and a preflight are given that directory as ``base``.
 
+**One facet has a published shape** (:data:`FACETS`): ``campaign``, what one search for an input
+that breaks a property found (:class:`Campaign`), a closed record under a versioned schema. A
+probe that offers it returns the record's ``document()``, and the run holds what it returned to
+the record, so a sensor that needs the facet reads it whatever probe left it. Any other facet is
+a mapping the probe and its sensors agree on.
+
 **Failure is part of the contract.** ``reach`` and ``apply`` raise :class:`SubjectError`
 when the subject failed and :class:`HarnessError` when the harness or its tool did; anything
 else is read as the harness's. A sensor that raises gives each of its metrics a sensor
@@ -78,6 +84,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Final, Literal, Protocol, runtime_checkable
 
+from ix.domain.campaign import Campaign, Counterexample
 from ix.domain.design import SelectedSensor
 from ix.domain.experiment import EnvironmentConfig, ProbeConfig, SubjectConfig
 from ix.domain.kind import arrivals, duration_of, placeholders, seconds
@@ -112,6 +119,8 @@ if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
 
     import matrix
+
+    from ix.domain.schema import Record
 
 #: The extension point of each family of adapter.
 POINTS: Final[dict[str, str]] = {
@@ -311,8 +320,13 @@ class MutantSources(Protocol):
         ...
 
 
+#: The facets whose shape is published, each with the record it is held to.
+FACETS: Final[dict[str, type[Record]]] = {"campaign": Campaign}
+
+
 __all__ = [
     "AGENT_RUNTIME",
+    "FACETS",
     "JUDGE_MODELS",
     "LAUNCHER",
     "MODEL_RUNTIME",
@@ -324,6 +338,8 @@ __all__ = [
     "SESSIONS",
     "Attribution",
     "Bindings",
+    "Campaign",
+    "Counterexample",
     "Environment",
     "EnvironmentConfig",
     "Flag",

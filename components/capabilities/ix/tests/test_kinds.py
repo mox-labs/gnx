@@ -28,6 +28,7 @@ from ix.domain.kind import (
     Kinds,
     ProbeKind,
     SensorKind,
+    SubjectKind,
     arrivals,
     check_options,
     fill,
@@ -49,9 +50,18 @@ Write = Any  # the write_experiment fixture
 
 #: The kinds ix ships, by family.
 EXPECTED = {
-    # Changed requirement (Q-MUT): mutation testing's subject, probe and sensor.
-    "subject": {"process", "http", "agent-session", "model-call", "test-suite"},
-    "probe": {"prompt", "http-load", "inspect-task", "command", "mutant"},
+    # Changed requirement (Q-MUT): mutation testing's subject, probe and sensor. Then
+    # (record 2026-12-24): fuzzing's, and a command's wall time.
+    "subject": {"process", "http", "agent-session", "model-call", "test-suite", "code"},
+    "probe": {
+        "prompt",
+        "http-load",
+        "command",
+        "mutant",
+        "property",
+        "api-fuzz",
+        "fuzz-target",
+    },
     "sensor": {
         "timing",
         "memory",
@@ -65,6 +75,8 @@ EXPECTED = {
         "exit-status",
         "evaluator",
         "mutant-kill",
+        "wall-time",
+        "counterexample",
     },  # fmt: skip
     "environment": {"none", "process", "compose"},
 }
@@ -159,12 +171,14 @@ class TestBuiltInKinds:
             "agent-session": {"respondent", "workdir"},
             "model-call": {"respondent"},
             "test-suite": {"workspace"},
+            "code": set(),
         }
         # A command needs nothing of the subject: it checks whatever is up, by the options
         # and facets a trial fills into it.
         assert needs == {
-            "prompt": {"respondent"}, "http-load": {"url"}, "inspect-task": {"respondent"},
-            "command": set(), "mutant": set(),
+            "prompt": {"respondent"}, "http-load": {"url"},
+            "command": set(), "mutant": set(), "property": set(), "api-fuzz": {"url"},
+            "fuzz-target": set(),
         }  # fmt: skip
 
     def test_a_sensor_declares_its_metrics_and_whether_a_model_judges_them(
@@ -255,17 +269,24 @@ class TestBuiltInKinds:
         brings its environment up once for every trial."""
         allowed = {
             # Each trial of a test-suite has a fresh copy of its tree of its own.
-            "subject": {"agent-session", "model-call", "test-suite"},
+            "subject": {"agent-session", "model-call", "test-suite", "code"},
             "probe": {"prompt", "mutant"},
             "environment": {"none"},
             "sensor": {"judge", "evaluator", "text-match", "tool-usage", "outcome",
-                       "activation", "usage", "function-test", "exit-status", "mutant-kill"},
+                       "activation", "usage", "function-test", "exit-status", "mutant-kill",
+                       "counterexample"},
         }  # fmt: skip
         forbidden = {
             "subject": {"process", "http"},
-            "probe": {"http-load", "inspect-task", "command"},
+            "probe": {
+                "http-load",
+                "command",
+                "property",
+                "api-fuzz",
+                "fuzz-target",
+            },
             "environment": {"process", "compose"},
-            "sensor": {"timing", "memory"},
+            "sensor": {"timing", "memory", "wall-time"},
         }
         for family in allowed:
             declared = {kind.label: kind.overlap for kind in builtin_kinds.of(family)}
@@ -288,8 +309,18 @@ class TestBuiltInKinds:
         assert contended == {
             ("timing", "latency"), ("timing", "ttfb"), ("timing", "throughput"),
             ("timing", "error_rate"), ("memory", "memory_peak"), ("usage", "duration"),
-            ("evaluator", "eval_duration_passed"),
+            ("evaluator", "eval_duration_passed"), ("wall-time", "wall_time"),
         }  # fmt: skip
+
+    def test_which_kinds_start_afresh_for_each_trial(self, builtin_kinds: Kinds) -> None:
+        """Trials are independent only where nothing one leaves behind reaches the next: a
+        subject started for each trial, and no environment. A kind that does not say is taken
+        to carry something over, so a limit that needs independence is not given for it."""
+        subjects = {kind.label for kind in builtin_kinds.of("subject") if kind.fresh}
+        assert subjects == EXPECTED["subject"] - {"http"}
+        environments = {kind.label for kind in builtin_kinds.of("environment") if kind.fresh}
+        assert environments == {"none"}
+        assert not SubjectKind(name="lab.v1.subject.x", summary="s").fresh
 
     def test_a_declaration_is_data_and_holds_no_code(self) -> None:
         with pytest.raises(ValidationError, match="extra"):

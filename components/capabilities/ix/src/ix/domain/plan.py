@@ -26,7 +26,7 @@ from typing import TYPE_CHECKING, Any, Literal
 from pydantic import Field, computed_field
 
 from ix.domain import intervals, run, schema
-from ix.domain.analysis import CONFIDENCE, Spread, observes
+from ix.domain.analysis import CONFIDENCE, FALSIFY, Spread, limit_text, observes
 from ix.domain.design import (
     ENVIRONMENT,
     RoleAssignment,
@@ -60,6 +60,7 @@ _ALPHA = round(1 - CONFIDENCE, 12)
 
 VERDICTS: dict[str, str] = {
     "three-way": "holds / fails / inconclusive",
+    "falsify": "falsified / not falsified / inconclusive",
     "none": "none: estimates only",
 }
 
@@ -497,10 +498,31 @@ def best_case(design: Design, blocks: int) -> str:
     )
 
 
+#: The clean campaigns of one probe that put its limit under 5%.
+_UNDER_FIVE = next(n for n in range(1, 100) if intervals.clean_limit(n) < 0.05)
+
+
+def _clean(design: Design) -> str:
+    """What a search that finds nothing could show, said before it runs: for one probe in one
+    cell, over the design's repeats."""
+    count = f"{design.repeats} campaign{'' if design.repeats == 1 else 's'}"
+    said = f"if the {count} of a probe in a cell find nothing, the verdict is not falsified, with "
+    if design.shared:
+        return (
+            f"{said}no limit on what more campaigns would find: they share "
+            f"{' and '.join(design.shared)}, so they are not independent"
+        )
+    more = "" if design.repeats >= _UNDER_FIVE else f"; {_UNDER_FIVE} would put it under 5%"
+    return f"{said}{limit_text(design.repeats)}{more}"
+
+
 def sensitivity(design: Design, blocks: int, spread: Spread | None) -> Sensitivity:
-    """How small an effect a run of ``blocks`` blocks per cell can detect, from ``spread``."""
+    """How small an effect a run of ``blocks`` blocks per cell can detect, from ``spread``; for
+    a search, what a clean run could show."""
     if design.verdict_form == "none":
         return Sensitivity(blocks=blocks, text="not applicable: the genre gives estimates only")
+    if design.analysis.id == FALSIFY:
+        return Sensitivity(blocks=blocks, text=_clean(design))
     if observes(design.analysis):
         return Sensitivity(
             blocks=blocks,

@@ -25,7 +25,15 @@ from typing import TYPE_CHECKING, Any, ClassVar
 
 import pytest
 import yaml
-from ix_fakes import LOG, FakeLoad, FakeSubject, FakeTiming, experiment, fake_registry
+from ix_fakes import (
+    LOG,
+    FakeLoad,
+    FakeSubject,
+    FakeTiming,
+    declare_a_probe,
+    experiment,
+    fake_registry,
+)
 from matrix import (
     Config,
     Extension,
@@ -1283,20 +1291,22 @@ class TestWhatCannotRun:
     def test_a_kind_with_no_adapter_is_a_warning_a_plan_note_and_a_refusal(
         self, evaluate_data: dict[str, Any], write_experiment: Write
     ) -> None:
-        """A declared kind with no adapter (an Inspect sample) is a valid declaration that
-        this ix cannot carry out: it says so when checked and planned, not after starting."""
+        """A declared kind with no adapter (one a lab wrote the declaration of alone) is a
+        valid declaration that this ix cannot carry out: it says so when checked and planned,
+        not after starting."""
         evaluate_data["probes"][0] = {
-            "id": "ask", "kind": "inspect-task", "task": "humaneval",
+            "id": "ask", "kind": "lab.v1.probe.ask",
             "truth": {"expectation": "must_trigger", "expected_skill": "review"},
         }  # fmt: skip
         file = write_experiment(evaluate_data)
+        declare_a_probe(file.parent)
         checked = ix.validate(file)
         assert checked.valid
         assert [(w.kind, w.got) for w in checked.warnings] == [
-            ("kind_unimplemented", "inspect-task")
+            ("kind_unimplemented", "lab.v1.probe.ask")
         ]
         plan = ix.plan(file)
-        assert plan.unimplemented == ("probe kind inspect-task (probes.ask)",)
+        assert plan.unimplemented == ("probe kind lab.v1.probe.ask (probes.ask)",)
         with pytest.raises(ix.ConfigError, match="no adapter for") as refused:
             ix.run(file, exploratory=True)
         assert refused.value.exit_code == 3
@@ -1332,10 +1342,10 @@ class TestWhatCannotRun:
             "process", "http", "http-load", "timing", "memory", "none", "agent-session",
             "model-call", "prompt", "activation", "tool-usage", "function-test", "outcome",
             "text-match", "usage", "judge", "compose", "evaluator", "command", "exit-status",
-            "test-suite", "mutant", "mutant-kill",
+            "test-suite", "mutant", "mutant-kill", "wall-time", "code", "property", "api-fuzz",
+            "fuzz-target", "counterexample",
         }  # fmt: skip
-        assert set(kinds.kinds) - set(kinds.runnable) == {"ix.v1.probe.inspect-task"}
-        assert set(kinds.runnable) < set(kinds.kinds)
+        assert set(kinds.kinds) == set(kinds.runnable)
 
     def test_a_plan_of_something_runnable_names_nothing_missing(
         self, compare_data: dict[str, Any], write_experiment: Write

@@ -2,6 +2,7 @@ schema: ix.v1.kind
 name: ix.v1.subject.test-suite
 summary: A Python test suite over a source tree, copied fresh for each trial and run by pytest in the copy with the copy imported; the tree is read, never written.
 overlap: allowed
+fresh: true
 options:
   root: {type: string, required: true, description: "the tree copied for each trial, relative to the experiment; never written"}
   command: {type: command, required: true, within: root, description: "the suite's own Python and pytest's arguments, relative to root: [.venv/bin/python, -m, pytest, recon/tests, -q]. It runs in the trial's copy with the copy's import roots first on PYTHONPATH; ix adds its plugin (-p ix_mutation_trial), which selects the tests and reports where each scope module was imported from"}
