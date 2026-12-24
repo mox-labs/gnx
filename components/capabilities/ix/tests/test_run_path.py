@@ -1343,7 +1343,7 @@ class TestWhatCannotRun:
             "model-call", "prompt", "activation", "tool-usage", "function-test", "outcome",
             "text-match", "usage", "judge", "compose", "evaluator", "command", "exit-status",
             "test-suite", "mutant", "mutant-kill", "wall-time", "code", "property", "api-fuzz",
-            "fuzz-target", "counterexample",
+            "fuzz-target", "counterexample", "inspect", "inspect-sample", "inspect-score",
         }  # fmt: skip
         assert set(kinds.kinds) == set(kinds.runnable)
 

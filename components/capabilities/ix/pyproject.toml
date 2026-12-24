@@ -118,7 +118,8 @@ strict = true
 warn_return_any = true
 warn_unused_configs = true
 
-# Imported only by ix's pytest plugin, which a project's own Python runs: ix does not depend on it.
+# Imported only by the files a project's own Python runs (ix's pytest plugin, the reader of an
+# Inspect task), from that project's environment: ix depends on neither.
 [[tool.mypy.overrides]]
-module = ["hypothesis.*"]
+module = ["hypothesis.*", "inspect_ai.*"]
 ignore_missing_imports = true

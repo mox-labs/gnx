@@ -45,7 +45,7 @@ DESCRIPTION = (
     'skill should be used when the user asks to "write an ix experiment", "evaluate an '
     'agent", "check whether a skill fires", "compare two prompts or agent setups", '
     '"grade an agent with tests", "compare two builds", "gate a release on latency", '
-    '"check for a performance regression", "fuzz this function or API", '
+    '"check for a performance regression", "fuzz this function or API", "run an Inspect task", '
     "or runs ix validate, ix plan, ix register or "
     "ix run."
 )
@@ -125,6 +125,7 @@ REFERENCES: dict[str, str] = {
     "judge, the report",
     "mutation": "testing a test suite: mutants, survivors, pruning tests",
     "fuzzing": "a search for an input that breaks a function, an API or a parser",
+    "inspect": "running Inspect AI's tasks and scorers",
     "problems": "every problem kind validate reports",
 }
 
@@ -163,6 +164,9 @@ PREREQUISITES: dict[str, str] = {
     "(`uv tool install schemathesis`)",
     "fuzz-target": "runs a program that keeps libFuzzer's protocol: one you built, or Atheris "
     "under the project's Python",
+    "inspect-sample": "runs Inspect AI in the task's own environment (`python`, or the "
+    "`inspect` on `PATH`); `ix plan` loads each task there once, and lists a sample it does not "
+    "have under `Runnable: no`",
     "compose": "runs `docker compose` against a daemon that answers: `ix plan` checks docker, "
     "the daemon, compose and the file, and lists what fails under `Runnable: no`. A dry run "
     "brings the stack up for real",
@@ -681,8 +685,8 @@ metrics: [text_matched]
 """,
 }
 
-#: An API searched: the fuzzing reference's own example, validated and planned as written by the
-#: test suite.
+#: An API searched, and an Inspect task's samples compared: the references' own examples, each
+#: validated and planned as written by the test suite.
 API_FUZZ_EXAMPLE = """\
 name: orders-api
 question: Is there a request the orders API describes that makes it fail?
@@ -696,6 +700,21 @@ subjects:
 probes:
   - {id: every-operation, kind: api-fuzz, spec: "{url}/openapi.json"}
 primary: {metric: property_held}
+"""
+
+INSPECT_EXAMPLE = """\
+name: solver-choice
+question: Does the reasoning solver pass more of these samples than the task's own?
+genre: compare
+subjects:
+  own: {kind: inspect, model: anthropic/claude-sonnet-4-5}
+  reasoning: {kind: inspect, model: anthropic/claude-sonnet-4-5, solver: solvers.py@reasoning}
+sensors: [{kind: inspect-score, scorer: match}]
+probes:
+  - {id: s1, kind: inspect-sample, task: sums.py@sums, sample: s1, python: .venv/bin/python}
+  - {id: s2, kind: inspect-sample, task: sums.py@sums, sample: s2, python: .venv/bin/python}
+primary: {metric: inspect_passed}
+comparison: superiority
 """
 
 #: The first line of a YAML block that shows the shape of the file rather than a file.
@@ -2301,6 +2320,63 @@ an input is known, keep it as a test: finding it again is a `check`, not a searc
 """
 
 
+def _inspect() -> str:
+    return f"""\
+## Inspect AI's tasks as trials
+
+One trial is one sample of an Inspect task, run once by Inspect itself in the task's own
+environment. Inspect keeps its solvers, tools, sandboxes and scorers; ix keeps the design: the
+order, the repeats, the A/A check, the verdict. For thousands of cheap samples in one go, use
+Inspect alone: each trial starts Inspect again, which takes a second or two.
+
+{_yaml(INSPECT_EXAMPLE)}
+
+- **Subject `inspect`**: what is under test. `model` is required and named as Inspect names it;
+  `solver`, `generate`, `model_args`, `sandbox` change the rest. Compare two by one of these.
+- **Probe `inspect-sample`**: one sample by its whole `id`. `task` is `file.py@task`, relative to
+  `cwd`, or a registered name. It leaves `response` and `usage` too, so `text-match` and `usage`
+  read it as they read an agent session; `usage` is the subject's calls alone, never a grader's.
+- **Sensor `inspect-score`**: one scorer. Name it, unless the sample has only one.
+
+## Which score may decide
+
+`inspect_passed` and `inspect_score` are given for Inspect's scorers that call no model (`answer`,
+`choice`, `exact`, `f1`, `includes`, `match`, `math`, `pattern`). Any other scorer is read as
+`judged_inspect_passed` and `judged_inspect_score`, which never decide. For a scorer of your own
+that calls no model, write `judged: false`; the log shows what a scorer called, so one that did
+call a model is refused all the same. A score that is a list, a mapping, a word or missing is no
+reading, and its reason says so.
+
+A scorer that asks a model to grade uses the role `grader`. Name one,
+`model_roles: {{grader: <provider/model>}}`: without it Inspect lets the model under test grade
+itself, and ix refuses that reading.
+
+## Before it costs money
+
+- `ix plan` loads each task once, in its environment, and says whether the sample is there and
+  which sandbox it would run in.
+- A sample whose sandbox is `local` runs what the model wrote on this machine. It is refused
+  before it runs, unless the subject says `sandbox: local`.
+- `model: mockllm/model` calls no provider. A run on it is a dry run and gives no verdict;
+  `--dry-run` itself is refused for this subject, since a task may name a model of its own that ix
+  cannot replace.
+- Every `INSPECT_EVAL_*` variable is kept from Inspect: what a trial does is in the file.
+
+## Reading the failures
+
+The solver raising is the subject's failure. Inspect not starting, a task that does not load, a
+sandbox that does not come up, a scorer that raises and a call to a provider that fails are the
+harness's. A sample stopped at a limit is scored as it stands and reads `hit_limit`; `timeout`
+sets its time limit, so one that runs long is scored, not lost.
+
+The report flags a task that computes something over several epochs (`pass_at`) or over its whole
+dataset (`grouped`): ix runs a sample once a trial and combines trials its own way, so its numbers
+are not the ones Inspect prints for that task. `seed` reaches the provider only where the provider
+takes one. A sample with no id is known by its number; if the task shuffles without a seed the
+number means another question each time, and every trial says so (`sample_changed`).
+"""
+
+
 def _problems() -> str:
     kinds = ", ".join(f"`{kind}`" for kind in sorted(PROBLEM_KINDS))
     return f"""\
@@ -2350,6 +2426,8 @@ def render(
             body = _mutation()
         case "fuzzing":
             body = _fuzzing()
+        case "inspect":
+            body = _inspect()
         case _:
             body = _problems()
     return f"# ix {version} reference: {reference}\n\n{body}"

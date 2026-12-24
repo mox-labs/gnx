@@ -15,6 +15,11 @@ from ix.adapters._out.fuzz.campaigns import CodeConfig
 from ix.adapters._out.fuzz.hypothesis_tests import PropertyConfig
 from ix.adapters._out.fuzz.libfuzzer import FuzzTargetConfig
 from ix.adapters._out.fuzz.schemathesis_api import ApiFuzzConfig
+from ix.adapters._out.inspect_samples import (
+    InspectConfig,
+    InspectSampleConfig,
+    InspectScoreConfig,
+)
 from ix.domain.kind import seconds
 
 if TYPE_CHECKING:
@@ -23,9 +28,12 @@ if TYPE_CHECKING:
 
 TYPED: dict[tuple[str, str], type[Options]] = {
     ("subject", "code"): CodeConfig,
+    ("subject", "inspect"): InspectConfig,
     ("probe", "property"): PropertyConfig,
     ("probe", "api-fuzz"): ApiFuzzConfig,
     ("probe", "fuzz-target"): FuzzTargetConfig,
+    ("probe", "inspect-sample"): InspectSampleConfig,
+    ("sensor", "inspect-score"): InspectScoreConfig,
 }
 
 

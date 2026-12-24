@@ -131,6 +131,7 @@
         "collections",
         "dataclasses",
         "typing",
+        "pydantic",
         "matrix",
         "ix.domain"
       ],
@@ -143,7 +144,8 @@
         "ix.domain": "the ports, records and errors an adapter speaks in are the domain's, published here under the one name an extension author imports",
         "asyncio, matrix": "type-only: a Launcher starts an asyncio subprocess, and Runtimes answers with matrix's AgentCapabilities, which ix does not wrap",
         "nothing else": "the contract declares; it implements nothing and wires nothing",
-        "dataclasses": "the records a mutant source returns (Mutation, Mutations, Unmade) are frozen dataclasses: the point is ix's, so its records are the contract's, not the domain's"
+        "dataclasses": "the records a mutant source returns (Mutation, Mutations, Unmade) are frozen dataclasses: the point is ix's, so its records are the contract's, not the domain's",
+        "pydantic": "the published facet InspectScores names one tool's scores, so its record is the contract's and not the domain's, and its schema key is a field's alias"
       }
     },
     {
@@ -168,6 +170,7 @@
         "src/ix/adapters/_out/environments.py",
         "src/ix/adapters/_out/evaluators.py",
         "src/ix/adapters/_out/fuzz/*.py",
+        "src/ix/adapters/_out/inspect_samples.py",
         "src/ix/adapters/_out/k6_load.py",
         "src/ix/adapters/_out/options.py",
         "src/ix/adapters/_out/processes.py",
@@ -187,14 +190,15 @@
         "matrix",
         "opentelemetry",
         "hardline",
-        "hypothesis"
+        "hypothesis",
+        "inspect_ai"
       ],
       "why": {
-        "*": "one technology each: k6, ps, httpx2, child Python, docker compose, git and file digests, the registration file, pydantic-evals, a detached ix run, Hypothesis, Schemathesis, libFuzzer's protocol",
+        "*": "one technology each: k6, ps, httpx2, child Python, docker compose, git and file digests, the registration file, pydantic-evals, a detached ix run, Hypothesis, Schemathesis, libFuzzer's protocol, Inspect AI",
         "ix.domain": "the ports they implement and the types they speak in",
         "ix.extension": "what an adapter is handed (a Launcher, Runtimes, Sessions, JudgeModels) is the published contract a third party writes against too",
         "ix.adapters._out": "one adapter may build on another, a subject or the compose environment on the launcher's processes module; a deviation from the four places that test_layering allows on purpose",
-        "forbid": "matrix and OpenTelemetry each have adapter files of their own; Hypothesis is the project's own, imported only by the file that runs in its environment"
+        "forbid": "matrix and OpenTelemetry each have adapter files of their own; Hypothesis and Inspect are programs in a project's environment, imported only by the files that run there"
       }
     },
     {
@@ -286,6 +290,23 @@
       ],
       "why": {
         "pytest, hypothesis": "ix's pytest plugin for one Hypothesis campaign, loaded into the project's own interpreter (-p ix_property_campaign): it imports nothing of ix"
+      }
+    },
+    {
+      "name": "inspect_task_side",
+      "files": [
+        "src/ix/adapters/_out/inspect_side/*.py"
+      ],
+      "allow": [
+        "__future__",
+        "hashlib",
+        "json",
+        "sys",
+        "typing",
+        "inspect_ai"
+      ],
+      "why": {
+        "inspect_ai": "the one file that loads an Inspect task, run by the task's own Python and importing Inspect only then; ix imports its digest function, which is the standard library's"
       }
     },
     {
@@ -443,6 +464,10 @@
     {
       "name": "hypothesis",
       "only": "src/ix/adapters/_out/fuzz/plugin/ix_property_campaign.py"
+    },
+    {
+      "name": "inspect_ai",
+      "only": "src/ix/adapters/_out/inspect_side/read_inspect_task.py"
     }
   ],
   "single_importer_why": "one file per technology: the OpenTelemetry API (the command installs a provider through matrix), the readiness probe's HTTP client, the command line, pydantic-evals' evaluators and the pydantic-ai model a dry-run judge evaluator stands in on (both imported inside the adapter's functions, so ix starts without them). docker and the launcher cannot be held here: docker is a program named in a string, and the launcher's technology is reached as 'from matrix import process', which an import check reads as 'matrix'. test_layering holds both"

@@ -1,0 +1,15 @@
+schema: ix.v1.kind
+name: ix.v1.probe.inspect-sample
+summary: One sample of an Inspect AI task, run once by Inspect in the task's own environment.
+overlap: forbidden
+options:
+  task: {type: string, required: true, description: "the task, as Inspect names it: arith.py@sums, relative to cwd, or inspect_evals/gsm8k"}
+  task_args: {type: mapping, description: "the task's arguments"}
+  sample: {type: any, required: true, description: "the id of one sample, whole; a comma or a pattern (* ? [ ]), which Inspect reads as several, is refused. A sample with no id has its number, from 1"}
+  sample_digest: {type: string, left_out: "the sample as the task holds it when the run starts, the same for every trial", description: "the digest of what the sample asks (sha256:...), as `ix plan` prints it, to pin it across runs; a sample that differs is refused"}
+  python: {type: string, left_out: the Python of the inspect on PATH, within: cwd, description: "the Python of the environment that has the task and Inspect: on PATH, or a path relative to cwd (.venv/bin/python)"}
+  cwd: {type: string, default: ".", description: "the directory Inspect runs in, relative to the experiment"}
+  timeout: {type: duration, default: 10m, description: "the sample's time limit, which Inspect enforces unless the task sets a shorter one: a sample that reaches it is scored as it stands and reads hit_limit. Inspect has half as long again to score, and five minutes to start"}
+  files: {type: paths, description: "the files that hold the task and its data, relative to the experiment: digested as what was asked"}
+needs: [inspect_model]
+offers: [response, usage, inspect_scores]

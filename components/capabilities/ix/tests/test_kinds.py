@@ -51,8 +51,8 @@ Write = Any  # the write_experiment fixture
 #: The kinds ix ships, by family.
 EXPECTED = {
     # Changed requirement (Q-MUT): mutation testing's subject, probe and sensor. Then
-    # (record 2026-12-24): fuzzing's, and a command's wall time.
-    "subject": {"process", "http", "agent-session", "model-call", "test-suite", "code"},
+    # (record 2026-12-24): fuzzing's and Inspect's, and a command's wall time.
+    "subject": {"process", "http", "agent-session", "model-call", "test-suite", "code", "inspect"},
     "probe": {
         "prompt",
         "http-load",
@@ -61,6 +61,7 @@ EXPECTED = {
         "property",
         "api-fuzz",
         "fuzz-target",
+        "inspect-sample",
     },
     "sensor": {
         "timing",
@@ -77,6 +78,7 @@ EXPECTED = {
         "mutant-kill",
         "wall-time",
         "counterexample",
+        "inspect-score",
     },  # fmt: skip
     "environment": {"none", "process", "compose"},
 }
@@ -172,11 +174,12 @@ class TestBuiltInKinds:
             "model-call": {"respondent"},
             "test-suite": {"workspace"},
             "code": set(),
+            "inspect": {"inspect_model"},
         }
         # A command needs nothing of the subject: it checks whatever is up, by the options
         # and facets a trial fills into it.
         assert needs == {
-            "prompt": {"respondent"}, "http-load": {"url"},
+            "prompt": {"respondent"}, "http-load": {"url"}, "inspect-sample": {"inspect_model"},
             "command": set(), "mutant": set(), "property": set(), "api-fuzz": {"url"},
             "fuzz-target": set(),
         }  # fmt: skip
@@ -193,6 +196,8 @@ class TestBuiltInKinds:
             "judged_score", "judged_pass", "judge_agreement", "judge_inconsistent",
             # a pydantic-evals evaluator that calls a model (LLMJudge, GEval)
             "judged_eval_passed", "judged_eval_score",
+            # an Inspect scorer not known to call none
+            "judged_inspect_passed", "judged_inspect_score",
         }  # fmt: skip
         assert judged["activated_correctly"] is False and judged["ttfb"] is False
         activation = builtin_kinds.get("sensor", "activation")
@@ -274,13 +279,15 @@ class TestBuiltInKinds:
             "environment": {"none"},
             "sensor": {"judge", "evaluator", "text-match", "tool-usage", "outcome",
                        "activation", "usage", "function-test", "exit-status", "mutant-kill",
-                       "counterexample"},
+                       "counterexample", "inspect-score"},
         }  # fmt: skip
         forbidden = {
-            "subject": {"process", "http"},
+            # Inspect's sandboxes are counted and built once for a process, and two would race.
+            "subject": {"process", "http", "inspect"},
             "probe": {
                 "http-load",
                 "command",
+                "inspect-sample",
                 "property",
                 "api-fuzz",
                 "fuzz-target",

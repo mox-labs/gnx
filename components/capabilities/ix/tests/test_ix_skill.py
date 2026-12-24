@@ -431,8 +431,9 @@ class TestEveryClaimHolds:
         shapes = [block for block in blocks if block.startswith(SHAPE_MARK)]
         assert len(shapes) == 1
         examples = [block for block in blocks if not block.startswith(SHAPE_MARK)]
-        # The fuzzing reference repeats the genre's example beside one of its own.
-        assert len(examples) == 2 + len(EXAMPLES) + len(AGENT_EXAMPLES) + 2
+        # The fuzzing reference repeats the genre's example beside one of its own, and the
+        # inspect reference has one.
+        assert len(examples) == 2 + len(EXAMPLES) + len(AGENT_EXAMPLES) + 3
         for index, block in enumerate(examples):
             file = _lab(tmp_path / f"example-{index}", block) / "experiment.yaml"
             result = ix.validate(file)
@@ -580,8 +581,8 @@ class TestTheReferencesTeachFromTheRecords:
                 assert f"**`{environment.label}`**" in text
                 assert f"binds each service as {keys}" in text
         judged = [m for k in found.of("sensor") for m in k.metrics if m.judged]
-        # judge 4, evaluator 2
-        assert text.count("JUDGED by a model") == len(judged) == 6
+        # judge 4, evaluator 2, inspect-score 2
+        assert text.count("JUDGED by a model") == len(judged) == 8
 
     def test_the_kinds_it_says_forbid_overlap_are_the_ones_declared(self) -> None:
         """Review (Ace 7): the list was written by hand, and when a probe
@@ -601,7 +602,7 @@ class TestTheReferencesTeachFromTheRecords:
             for kind in ix.kinds().kinds.values()
             if kind.overlap == "forbidden"
         }
-        assert ("probe", "api-fuzz") in declared
+        assert ("probe", "inspect-sample") in declared
         assert named == declared
 
     def test_the_metrics_it_says_are_contended_are_the_ones_declared(self) -> None:

@@ -289,12 +289,12 @@ class TestBuiltInGenres:
         not also plain English)."""
         acted_on = {
             *("process", "http", "agent-session"),
-            *("prompt", "http-load", "api-fuzz", "mutant"),
+            *("prompt", "http-load", "inspect-sample", "mutant"),
             *("timing", "memory", "activation", "function-test", "usage", "judge"),
             *("test-suite", "mutant-kill"),
             *("k6", "compose", "kind"),
         }
-        in_prose = {"http", "http-load", "api-fuzz", "function-test", "k6", "test-suite",
+        in_prose = {"http", "http-load", "inspect-sample", "function-test", "k6", "test-suite",
                     "mutant-kill"}  # fmt: skip
         prose_fields = {"question", "hypothesis_form", "guidance", "comparisons"}
 
