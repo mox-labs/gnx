@@ -46,7 +46,8 @@ adapter. The option language of the kind files is gone, and with it the files.
 - **Every experiment registered before must be registered again.** The design is frozen under another
   form (`ix.v2.registered-design`), so an older registration cannot be compared: `plan`, `register`,
   `deviations` and `run` refuse it, saying so. Move the old `*.registration.json` away and
-  `ix register` the experiment. Runs already recorded are read as before.
+  `ix register` the experiment. A run recorded before is listed by `ix runs`; `report` and
+  whatever else reads its design refuse it, and it is read with the ix that wrote it.
 - **`ix kinds` is `ix types`, and `ix.kinds()` is `ix.types()`.** `--json` prints `ix.v1.types`:
   `types`, `unusable` (with why) and `quarantined`. It takes no `--lab`. `ix --skill -r kinds` is
   `-r types`. `ix.Kind`, `ix.Kinds` and the records of `ix.domain` for each family are gone;
@@ -100,6 +101,12 @@ adapter. The option language of the kind files is gone, and with it the files.
 
 - **The probe `inspect-task`**, which was declared and never had an adapter. An experiment that
   named it could be planned and never run; `inspect-sample` is what runs.
+
+### Fixed
+
+- The judge in `docs/how-to/evaluate-an-agent.md` is YAML that parses: its rubric ends in a question
+  mark, which a plain value inside braces may not.
+- `ix mutants sample` puts a space between a census and the source it came from.
 
 ## 0.12.0 — 2026-12-18
 

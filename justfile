@@ -155,7 +155,7 @@ workflows-lint:
     zizmor .github
 
 # Validate and plan every experiment in the lab. Nothing runs: this checks that each
-# experiment is well-formed against the installed genres and kinds and that the installed
+# experiment is well-formed against the installed genres and types and that the installed
 # CLI resolves them through its entry points. A run of catalog-routing starts real agent
 # sessions and spends money, and one of mutation/recon-items runs recon's suite on 100
 # mutants for an hour or more, so neither is ever part of a gate. A mutation experiment's

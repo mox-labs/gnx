@@ -18,7 +18,7 @@ said in the changelog.
 Q3). `JudgeModels` and `SpanReader` have one built-in user each and may change without a
 deprecation until a second arrives; so may the mutant-source point and `MutantSources`, until a
 second source registers there, and the facet `inspect_scores`, which one probe leaves. Pinned by `tests/test_extension.py`,
-`tests/test_types.py` and `tests/test_config.py`.
+`tests/test_types.py` and `tests/test_adapter_config.py`.
 
 **The decision it hides.** How ix builds, wires and drives an adapter: the registry, the
 composition root, the run loop, the store. An adapter author writes against this module,
@@ -299,7 +299,7 @@ moved. Pinned by `tests/test_calibration.py` and `tests/test_analysis.py`.
 ## An option, its default and what it waits for
 
 **Stability: stable** for the rules; **public** for the markers (`ix.extension`). Pinned by
-`tests/test_config.py`, `tests/test_type_defaults.py` and `tests/test_nested_defaults.py`.
+`tests/test_adapter_config.py`, `tests/test_type_defaults.py` and `tests/test_nested_defaults.py`.
 
 **The decision it hides.** How an entry's options become an adapter's config, and what an entry that
 leaves an option out is carried out with. The config holds the default, never the adapter's code, so

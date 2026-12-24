@@ -534,7 +534,7 @@ model.
 
 ```yaml
 sensors:
-  - {type: judge, model_runtime: hardline, rubric: Does the reply name the bug and where it is?}
+  - {type: judge, model_runtime: hardline, rubric: "Does the reply name the bug and where it is?"}
 metrics: [judged_score]
 ```
 

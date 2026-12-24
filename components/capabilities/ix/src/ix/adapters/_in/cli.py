@@ -1481,7 +1481,7 @@ def mutants_sample(
     settings = found["settings"]
     out.print(
         f"[bold]Sampled[/bold] {found['sampled']} of {found['population']} mutants "
-        f"{'(every one: a census)' if found['census'] else ''}from "
+        f"{'(every one: a census) ' if found['census'] else ''}from "
         f"{escape(found['source']['type_url'])}",
         highlight=False,
     )
