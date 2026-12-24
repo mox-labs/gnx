@@ -7,9 +7,9 @@ how many inputs it tries, ``-artifact_prefix`` where it writes an input that bro
 input. What broke it is told by the file, never by the exit code alone.
 
 The corpus a search grows is a fresh copy of ``corpus``, in the campaign's scratch directory: a
-corpus shared by two campaigns would start the second where the first ended. libFuzzer's flags
-and the corpus are put where the command takes them: the corpus before a ``--`` (``cargo fuzz
-run parse --``), the flags at the end.
+corpus shared by two campaigns would start the second where the first ended. So ``command`` is
+the target itself and never ``cargo fuzz run``, which builds it, looks for its project in the
+directory it is started in, and keeps a corpus there.
 
 An input is bytes, so it is kept as a file, named by its hash as libFuzzer names it, under
 ``.ix/artifacts`` in ``cwd``, where it is once the campaign's directory is gone.
@@ -42,7 +42,7 @@ from ix.adapters._out.processes import run_to_end, startable
 from ix.extension import Counterexample, HarnessError, Requirement
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping, Sequence
+    from collections.abc import Mapping
 
     from ix.extension import Launcher, Target
 
@@ -68,19 +68,14 @@ class FuzzTargetConfig(Options):
     runs: int = Field(default=100_000, ge=1)
     timeout: Duration = 600.0
 
-    def on(self, given: Path) -> list[str]:
-        """The command given a path, a corpus or one input, where it takes one."""
-        at = self.command.index("--") if "--" in self.command else len(self.command)
-        return [*self.command[:at], str(given), *self.command[at:]]
-
-    def started(self, given: Path, flags: Sequence[str] = ()) -> list[str]:
-        """The command on ``given`` with ``flags``, each file it names from anywhere: a
-        campaign runs in a directory of its own."""
+    def on(self, given: Path, *flags: str) -> list[str]:
+        """The command on ``given``, a corpus or one input, with each file it names from
+        anywhere: a campaign runs in a directory of its own."""
         argv = [
             str(Path(self.cwd, part)) if Path(self.cwd, part).is_file() else part
-            for part in self.on(given)
+            for part in self.command
         ]
-        return [*argv, *flags]
+        return [*argv, str(given), *flags]
 
 
 class FuzzTargetProbe:
@@ -137,7 +132,7 @@ class FuzzTargetProbe:
             ]
             ended = await run_to_end(
                 self._launcher,
-                config.started(corpus, flags),
+                config.on(corpus, *flags),
                 cwd=str(own),
                 env=env,
                 timeout_s=config.timeout,
@@ -161,7 +156,7 @@ class FuzzTargetProbe:
             for file in inputs:
                 again = await run_to_end(
                     self._launcher,
-                    config.started(file),
+                    config.on(file),
                     cwd=str(own),
                     env=env,
                     timeout_s=config.timeout,
@@ -195,7 +190,7 @@ def _counterexample(
         else ""
     )
     data = file.read_bytes()
-    command = shlex.join(config.on(ARTIFACTS / file.name))
+    command = shlex.join([*config.command, str(ARTIFACTS / file.name)])
     return Counterexample(
         key=placed or file.name,
         input=clipped(f"{data!r}"),

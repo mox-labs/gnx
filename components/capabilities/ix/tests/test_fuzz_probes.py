@@ -319,21 +319,6 @@ class TestTheFuzzTarget:
     ) -> None:
         assert _refused(self.probe, "fuzz-target", _target(tmp_path, how)) == reason
 
-    def test_the_corpus_goes_before_the_programs_own_arguments(self, tmp_path: Path) -> None:
-        """``cargo fuzz run parse --`` takes a corpus before the ``--`` and libFuzzer's flags
-        after it; given none there, it grows one it keeps between runs."""
-
-        def program(argv: list[str], env: dict[str, str], cwd: Path) -> tuple[int, str, str]:
-            return 0, "", "stat::number_of_executed_units: 50"
-
-        programs = Programs(program)
-        options = {"command": ["cargo", "fuzz", "run", "parse", "--", "-max_len=9"],
-                   "cwd": str(tmp_path)}  # fmt: skip
-        _apply(FuzzTargetProbe(programs), "fuzz-target", options)
-        ((argv, _, _),) = programs.started
-        assert argv[:4] == ["cargo", "fuzz", "run", "parse"] and argv[4].endswith("/corpus")
-        assert argv[5:7] == ["--", "-max_len=9"] and argv[7].startswith("-seed=")
-
 
 def test_a_campaign_past_its_time_was_not_carried_out(tmp_path: Path) -> None:
     (tmp_path / "slow.py").write_text("import time; time.sleep(30)")
