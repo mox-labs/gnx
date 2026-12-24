@@ -797,3 +797,21 @@ def test_an_extension_that_kept_the_registry_cannot_register_after_the_close() -
     _at("component").load([late]).close()
     with pytest.raises(ConfigError, match="after the registry was closed"):
         kept[0].register("component", "other.v1.hijack", build)
+
+
+def test_an_extension_that_exits_when_it_loads_stops_no_other() -> None:
+    def exits(registry: Registry) -> None:
+        raise SystemExit("needs a newer Python")
+
+    def loads(registry: Registry) -> None:
+        registry.add_point("component")
+
+    registry = Registry().load(
+        [
+            Extension(name="acme:exits", origin="acme", register=exits),
+            Extension(name="other:loads", origin="other", register=loads),
+        ]
+    )
+    assert "component" in registry.points()
+    [failure] = registry.failures()
+    assert (failure.extension, failure.error) == ("acme:exits", "SystemExit: needs a newer Python")

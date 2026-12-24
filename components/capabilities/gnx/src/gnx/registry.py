@@ -568,7 +568,7 @@ class Registry:
         before = dict(self._entries), dict(self._points), list(self._failures)
         pending = given
         while pending:
-            waiting: list[tuple[Extension, Exception]] = []
+            waiting: list[tuple[Extension, Exception | SystemExit]] = []
             for extension in pending:
                 error = self._load(extension)
                 if isinstance(error, _TakenError):
@@ -592,7 +592,7 @@ class Registry:
         points = extension.points
         return self._scope is None or points is None or not self._scope.isdisjoint(points)
 
-    def _failed(self, extension: Extension, error: Exception) -> None:
+    def _failed(self, extension: Extension, error: Exception | SystemExit) -> None:
         self._failures.append(
             Failure(
                 extension=extension.name,
@@ -601,7 +601,7 @@ class Registry:
             )
         )
 
-    def _load(self, extension: Extension) -> Exception | None:
+    def _load(self, extension: Extension) -> Exception | SystemExit | None:
         before = dict(self._entries)
         points = dict(self._points)
         self._origin = extension.origin
@@ -609,7 +609,7 @@ class Registry:
         self._declared = extension.points
         try:
             extension.register(self)
-        except Exception as e:
+        except (Exception, SystemExit) as e:  # a package may exit when it is imported
             self._entries = before  # all-or-nothing
             self._points = points
             return e
