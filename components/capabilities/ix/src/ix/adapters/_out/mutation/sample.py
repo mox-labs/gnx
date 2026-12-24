@@ -19,7 +19,7 @@ It writes nothing until every step has succeeded, and refuses an experiment whos
 already holds a file: a sample is a registered population, replaced only on purpose.
 
 ``ix mutants map`` (:func:`map_suites`) is step 3 and the maps of step 4 alone: probe files of
-kind ``mutant`` that another tool wrote need a selection map and no mutant source.
+type ``mutant`` that another tool wrote need a selection map and no mutant source.
 """
 
 from __future__ import annotations
@@ -363,7 +363,7 @@ async def map_suites(
     if not subjects:
         raise SampleRefusedError(
             "the experiment has no test-suite subject to make a map for",
-            fix="give it a subject of kind test-suite",
+            fix="give it a subject of type test-suite",
         )
     if settings.timeout_s <= 0:
         raise SampleRefusedError(
@@ -404,7 +404,7 @@ async def sample(
     if not subjects:
         raise SampleRefusedError(
             "the experiment has no test-suite subject to sample mutants for",
-            fix="give it a subject of kind test-suite",
+            fix="give it a subject of type test-suite",
         )
     n, seed, timeout_s = settings.n, settings.seed, settings.timeout_s
     if n < 1:

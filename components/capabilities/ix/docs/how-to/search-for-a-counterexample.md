@@ -29,14 +29,14 @@ name: dedupe
 question: Is there a list whose first-seen order dedupe loses, or a repeat it keeps?
 genre: fuzz
 subjects:
-  dedupe: {kind: code, files: [dedupe.py, tests/test_dedupe.py]}
+  dedupe: {type: code, files: [dedupe.py, tests/test_dedupe.py]}
 probes:
   - id: keeps-order
-    kind: property
+    type: property
     test: tests/test_dedupe.py::test_keeps_first_seen_order
     python: .venv/bin/python
   - id: drops-repeats
-    kind: property
+    type: property
     test: tests/test_dedupe.py::test_drops_every_repeat
     python: .venv/bin/python
 primary: {metric: property_held}
@@ -96,12 +96,12 @@ question: Is there a request the orders API describes that makes it fail?
 genre: fuzz
 subjects:
   api:
-    kind: process
+    type: process
     command: [.venv/bin/uvicorn, "orders:app", --port, "8089"]
     url: http://127.0.0.1:8089
     ready: http://127.0.0.1:8089/openapi.json
 probes:
-  - {id: every-operation, kind: api-fuzz, spec: "{url}/openapi.json"}
+  - {id: every-operation, type: api-fuzz, spec: "{url}/openapi.json"}
 primary: {metric: property_held}
 ```
 
@@ -137,9 +137,9 @@ name: parse
 question: Is there an input that crashes the parser?
 genre: fuzz
 subjects:
-  parser: {kind: code, files: [src/parse.c]}
+  parser: {type: code, files: [src/parse.c]}
 probes:
-  - {id: parse, kind: fuzz-target, command: [./fuzz_parse], corpus: corpus/parse}
+  - {id: parse, type: fuzz-target, command: [./fuzz_parse], corpus: corpus/parse}
 primary: {metric: property_held}
 ```
 
@@ -168,5 +168,5 @@ the `deadline` it sets are kept.
 ix cannot see state your code keeps elsewhere: a database, a file outside the project, a service it
 calls. Where there is some, the limit is not to be relied on.
 
-Next: [genres](../reference/genres.md) for what `fuzz` asks of an experiment, [kinds](../reference/kinds.md)
+Next: [genres](../reference/genres.md) for what `fuzz` asks of an experiment, [types](../reference/types.md)
 for the probes, and `ix --skill -r fuzzing`.

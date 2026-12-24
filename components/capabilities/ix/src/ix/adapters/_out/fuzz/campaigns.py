@@ -19,16 +19,27 @@ import tempfile
 from contextlib import asynccontextmanager, contextmanager
 from glob import glob
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Annotated, Any
 
-from ix.adapters._out.options import Options
+from gnx.config import Config
+from pydantic import Field
+
 from ix.adapters._out.processes import without_secrets
-from ix.extension import Campaign, Counterexample, HarnessError, Requirement, Sensed, Target
+from ix.extension import (
+    Campaign,
+    Counterexample,
+    Files,
+    HarnessError,
+    Requirement,
+    Sensed,
+    Target,
+    placeholders,
+)
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator, Awaitable, Callable, Iterator, Mapping, Sequence
 
-    from ix.extension import Interaction, SubjectConfig
+    from ix.extension import Interaction
 
 #: How long past a campaign's ``timeout`` the run waits for the probe to give up, before it
 #: records a harness timeout of its own.
@@ -96,7 +107,7 @@ def record(
     distinct_failures: int,
     counterexamples: Sequence[Counterexample],
     notes: Sequence[str] = (),
-) -> dict[str, dict[str, Any]]:
+) -> dict[str, Campaign]:
     """What a fuzzing probe returns: the facet ``campaign``, held by whether what the tool
     found failed again."""
     repeated = any(found.repeated for found in counterexamples)
@@ -110,7 +121,7 @@ def record(
             distinct_failures=distinct_failures,
             counterexamples=tuple(counterexamples),
             notes=tuple(notes),
-        ).document()
+        )
     }
 
 
@@ -120,13 +131,11 @@ class CounterexampleSensor:
     says nothing of ``property_held``, and the detail holds what was found
     (``unrepeated``); one that did is there as ``counterexample``."""
 
-    def watch(self, target: Target, options: Mapping[str, Any]) -> None:
+    def watch(self, target: Target) -> None:
         return None
 
-    async def sense(
-        self, interaction: Interaction, *, truth: Mapping[str, Any], options: Mapping[str, Any]
-    ) -> Sensed:
-        found = Campaign.model_validate(interaction.observations["campaign"])
+    async def sense(self, interaction: Interaction, *, truth: Mapping[str, Any]) -> Sensed:
+        found = Campaign.of(interaction)
         values: dict[str, bool | float] = {"distinct_failures": float(found.distinct_failures)}
         if found.inputs_tried is not None:
             values["inputs_tried"] = float(found.inputs_tried)
@@ -142,19 +151,25 @@ class CounterexampleSensor:
         return Sensed(values=values, detail=detail)
 
 
-class CodeConfig(Options):
+class CodeConfig(Config):
     """The ``code`` subject's options."""
 
-    files: tuple[str, ...]
+    files: Annotated[tuple[str, ...], Files()] = Field(
+        description="the files and folders tested, the test's own among them, relative to the "
+        "experiment: digested as what was tested, so a change after registration is a deviation"
+    )
 
 
 class CodeSubject:
     """Code that nothing has to start: the subject of a probe that runs it itself. ``files``
     are what is tested, digested as such; a file that is not there is refused before a run."""
 
-    def requirements(self, options: Mapping[str, Any], *, base: str) -> list[Requirement]:
-        config = CodeConfig.model_validate(options)
-        missing = [file for file in config.files if not glob(os.path.join(base, file))]
+    def __init__(self, config: CodeConfig) -> None:
+        self._config = config
+
+    def requirements(self, *, base: str) -> list[Requirement]:
+        named = [file for file in self._config.files if not placeholders(file)]
+        missing = [file for file in named if not glob(os.path.join(base, file))]
         return [
             Requirement(
                 need="every file the subject names is there",
@@ -165,5 +180,5 @@ class CodeSubject:
         ]
 
     @asynccontextmanager
-    async def reach(self, name: str, subject: SubjectConfig, *, base: str) -> AsyncIterator[Target]:
+    async def reach(self, name: str, *, base: str) -> AsyncIterator[Target]:
         yield Target(subject=name)

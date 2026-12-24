@@ -87,9 +87,9 @@ calls for.
 
 | What an agent can do | Why it can trust it | The command |
 |---|---|---|
-| Learn ix for the installed version | the guide is generated from the genres and kinds installed, not written beside them | `ix --skill`, `ix --skill -r agents` |
+| Learn ix for the installed version | the guide is generated from the genres and types installed, not written beside them | `ix --skill`, `ix --skill -r agents` |
 | State a claim about another agent or a service as a question | the file is checked whole: every problem at once, each with its path, kind and fix, and `allowed` and `got` so nothing is parsed from prose | `ix validate <path> --json` |
-| See every setting before anything runs | the plan lists each value with its origin (`experiment`, `genre`, `kind`, `ix`, or `runtime` when only the runtime knows), what the host must have, and an upper bound on model calls; it runs nothing | `ix plan <path> --json` (`provenance`, `requirements`, `work`) |
+| See every setting before anything runs | the plan lists each value with its origin (`experiment`, `genre`, `type`, `ix`, or `runtime` when only the runtime knows), what the host must have, and an upper bound on model calls; it runs nothing | `ix plan <path> --json` (`provenance`, `requirements`, `work`) |
 | Check the grading for nothing | a dry run puts every session on canned replies, gives no verdict, and a registered run that a mock answered exits 16, never 0 | `ix run <path> --dry-run` |
 | Register the design before the numbers exist | the registration freezes every value and the digests of the subject's files; any edit after is a deviation, and a run of it gives no gate result | `ix register <path>`; `ix deviations <path>` exits 14 on any change |
 | Get a verdict with an interval, or an honest refusal | intervals are 95%, the method is checked by simulation, and a model-judged metric can never decide (`judged_gate`); evidence too thin to decide reads `inconclusive` (exit 11), and a pass rate the run is too small to show says so before it runs | `ix run <path>`: exit 0 holds, 10 fails, 11 inconclusive |

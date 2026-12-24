@@ -49,11 +49,23 @@ import subprocess
 import tempfile
 import time
 from contextlib import asynccontextmanager
+from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, ClassVar, Literal
 
-from ix.adapters._out.mutation.population import PROBE_KIND, digest, span_text, splice
-from ix.adapters._out.mutation.runner import OverranError, Ran, Suite, copy_tree, run, suite_of
+from gnx.config import Config
+from pydantic import Field
+
+from ix.adapters._out.mutation.population import digest, span_text, splice
+from ix.adapters._out.mutation.runner import (
+    OverranError,
+    Ran,
+    Suite,
+    SuiteConfig,
+    copy_tree,
+    run,
+    suite_of,
+)
 from ix.adapters._out.mutation.selection import (
     MapUnreadableError,
     Selected,
@@ -63,25 +75,26 @@ from ix.adapters._out.mutation.selection import (
     select,
     statement_lines,
 )
-from ix.extension import HarnessError, Requirement, Sensed, Target, duration_of, problem
+from ix.extension import (
+    Duration,
+    Facet,
+    HarnessError,
+    Requirement,
+    Sensed,
+    Target,
+    problem,
+)
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator, Mapping, Sequence
 
     from gnx.problems import Problem
 
-    from ix.extension import (
-        Interaction,
-        Launcher,
-        MutantSources,
-        SubjectConfig,
-        Surroundings,
-    )
+    from ix.extension import Interaction, Launcher, MutantSources, Surroundings
 
-#: The type URLs of the three kinds.
-SUBJECT_KIND = "ix.v1.subject.test-suite"
-MUTANT_KIND = "ix.v1.probe.mutant"
-SENSOR_KIND = "ix.v1.sensor.mutant-kill"
+#: The types of the subject and of the probes it is run against.
+TEST_SUITE = "ix.v1.subject.test-suite"
+MUTANT = "ix.v1.probe.mutant"
 
 #: The killer a collection error names.
 COLLECTION = "<collection>"
@@ -106,34 +119,41 @@ SOURCE_INSTALL = (
 )
 
 
-def _workspace(suite: Suite, copy: Path) -> dict[str, Any]:
-    return {
-        "copy": str(copy),
-        "root": str(suite.root),
-        "argv": list(suite.argv),
-        "scope": list(suite.scope),
-        "exclude": list(suite.exclude),
-        "deselect": list(suite.deselect),
-        "map": str(suite.map),
-        "confirm": suite.confirm,
-        "timeout_factor": suite.timeout_factor,
-        "timeout_floor_s": suite.timeout_floor_s,
-    }
+class Outcome(Facet):
+    """How one mutant's trial ended: the facet ``outcome`` (see the module's docstring)."""
+
+    facet: ClassVar[str] = "outcome"
+    schema_: Literal["ix.v1.mutant-outcome"] = Field(default="ix.v1.mutant-outcome", alias="schema")
+
+    status: Literal["killed", "survived", "uncovered"]
+    #: The stage that said so.
+    stage: Literal["selected", "confirmed", "none"]
+    #: Whether a test ran the statement the mutant lies in, and that statement's lines.
+    covered: bool
+    lines: tuple[int, int]
+    #: How many tests that selected (or ``all``), and how many ran.
+    selected: int | Literal["all"]
+    ran: int
+    killers: tuple[str, ...]
+    unattributed: tuple[str, ...]
+    unreproduced: tuple[str, ...]
+    covered_by: tuple[str, ...]
+    #: Where each scope module was imported from: ``copy`` or ``absent``.
+    imported_from: dict[str, str]
+    #: Whether the mutated file changed since the mutant was made of it.
+    drifted: bool
+    #: Each run's limit, and the whole trial's time.
+    timeout_s: tuple[float, ...]
+    duration_s: float
 
 
-def _suite(workspace: Mapping[str, Any]) -> tuple[Suite, Path]:
-    suite = Suite(
-        root=Path(workspace["root"]),
-        argv=tuple(workspace["argv"]),
-        scope=tuple(workspace["scope"]),
-        exclude=tuple(workspace["exclude"]),
-        deselect=tuple(workspace["deselect"]),
-        map=Path(workspace["map"]),
-        confirm=str(workspace["confirm"]),
-        timeout_factor=float(workspace["timeout_factor"]),
-        timeout_floor_s=float(workspace["timeout_floor_s"]),
-    )
-    return suite, Path(workspace["copy"])
+@dataclass(frozen=True)
+class Workspace:
+    """What a ``test-suite`` subject offers its probes, as ``workspace``: the suite, and the
+    trial's own copy of its tree."""
+
+    suite: Suite
+    copy: Path
 
 
 def coverage_installed(python: str, root: Path) -> str | None:
@@ -171,23 +191,20 @@ def _startable(program: str) -> bool:
     return shutil.which(program) is not None
 
 
-def _is_mutant(kind: str) -> bool:
-    return kind in (PROBE_KIND, MUTANT_KIND)
-
-
 class TestSuite:
     """The ``test-suite`` subject: a fresh copy of the tree for each trial, released on exit.
     A :class:`~ix.extension.Preflight` (the program, the tree, the scope and a map that
     matches it) and a :class:`~ix.extension.Review` (every mutant inside the scope, and a
     population to run)."""
 
-    def __init__(self, mutant_sources: MutantSources) -> None:
+    def __init__(self, config: SuiteConfig, mutant_sources: MutantSources) -> None:
+        self._config = config
         self._sources = mutant_sources
 
     @asynccontextmanager
-    async def reach(self, name: str, subject: SubjectConfig, *, base: str) -> AsyncIterator[Target]:
+    async def reach(self, name: str, *, base: str) -> AsyncIterator[Target]:
         try:
-            suite = suite_of(subject.options, base)
+            suite = suite_of(self._config, base)
         except ValueError as error:
             raise HarnessError("option", str(error)) from error
         scratch = Path(tempfile.mkdtemp(prefix="ix-mutant-"))
@@ -196,22 +213,12 @@ class TestSuite:
                 copy = await asyncio.to_thread(copy_tree, suite, scratch)
             except OSError as error:
                 raise HarnessError("copy", f"the tree could not be copied: {error}") from error
-            yield Target(subject=name, facets={"workspace": _workspace(suite, copy)})
+            yield Target(subject=name, facets={"workspace": Workspace(suite, copy)})
         finally:
             await asyncio.to_thread(shutil.rmtree, scratch, True)
 
-    def requirements(self, options: Mapping[str, Any], *, base: str) -> list[Requirement]:
-        try:
-            suite = suite_of(options, base)
-        except ValueError as error:
-            return [
-                Requirement(
-                    need="the subject's root, scope and command describe a suite",
-                    holds=False,
-                    why=str(error),
-                    fix="name scope files inside root, and the suite's Python first in command",
-                )
-            ]
+    def requirements(self, *, base: str) -> list[Requirement]:
+        suite = suite_of(self._config, base)  # its scope is inside its root: the review says so
         found = [
             Requirement(
                 need=f"the tree {suite.root} is there",
@@ -273,30 +280,31 @@ class TestSuite:
             fix += f"; first {coverage_fix(suite.python)}"
         return Requirement(need=need, holds=False, why=why, fix=fix)
 
-    def review(self, options: Mapping[str, Any], around: Surroundings) -> list[Problem]:
+    def review(self, around: Surroundings) -> list[Problem]:
+        config = self._config
         found: list[Problem] = []
-        root = os.path.normpath(os.path.join(around.base, str(options.get("root", "."))))
+        root = os.path.normpath(os.path.join(around.base, config.root))
         scope = set()
-        for index, written in enumerate(options.get("scope") or ()):
-            path = os.path.normpath(os.path.join(around.base, str(written)))
+        for index, written in enumerate(config.scope):
+            path = os.path.normpath(os.path.join(around.base, written))
             relative = os.path.relpath(path, root)
             if relative.startswith(".."):
                 found.append(
                     problem(
                         f"{around.path}.scope.{index}",
                         kind="option_invalid",
-                        message=f"{written!r} is not inside root {options.get('root')!r}",
+                        message=f"{written!r} is not inside root {config.root!r}",
                         fix="name source files inside the tree root names",
                     )
                 )
             scope.add(relative.replace(os.sep, "/"))
-        mutants = [(where, probe) for where, probe in around.probes if _is_mutant(probe.kind)]
-        for where, probe in mutants:
-            file = probe.options.get("file")
-            if isinstance(file, str) and scope and os.path.normpath(file) not in scope:
+        mutants = [probe for probe in around.probes if probe.type == MUTANT]
+        for probe in mutants:
+            file = probe.config.file if isinstance(probe.config, MutantConfig) else None
+            if file is not None and scope and os.path.normpath(file) not in scope:
                 found.append(
                     problem(
-                        f"{where}.file",
+                        f"{probe.where}.file",
                         kind="option_invalid",
                         message=f"the mutant changes {file}, which {around.path} does not "
                         f"name in its scope: its tests were not judged against it",
@@ -310,7 +318,7 @@ class TestSuite:
             if not sources:
                 fix += (
                     f"; it needs a mutant source, and none is installed: {SOURCE_INSTALL}. "
-                    "Probe files of kind mutant that another tool wrote run without one, "
+                    "Probe files of type mutant that another tool wrote run without one, "
                     f"once `ix mutants map {around.base}` has made the map"
                 )
             found.append(
@@ -324,90 +332,109 @@ class TestSuite:
         return found
 
 
+class MutantConfig(Config):
+    """The ``mutant`` probe's options."""
+
+    file: str = Field(description="the file, relative to the subject's root")
+    start: tuple[int, int] = Field(
+        description="[line, column] where the original text starts: line from 1, column in "
+        "characters from 0"
+    )
+    end: tuple[int, int] = Field(description="[line, column] where it ends")
+    original: str = Field(
+        description="the exact text from start to end; a tree that differs makes the trial the "
+        "harness's (mutant_inapplicable)"
+    )
+    replacement: str = Field(description="the text put in its place")
+    operator: str = Field(
+        description="what changed, in the generator's own words "
+        "(core/ReplaceComparisonOperator_Lt_LtE)"
+    )
+    mutant: str | None = Field(
+        default=None,
+        description="the mutant's id, <file>:<the generator's key>, which ix mutants sample "
+        "--exclude matches",
+    )
+    file_digest: str | None = Field(
+        default=None,
+        description="the digest of file as the mutant was made of it (sha256:...); a trial on a "
+        "file that changed says so (drifted)",
+    )
+    equivalent: str | None = Field(
+        default=None,
+        description="why this mutant behaves as the original; when given, nothing runs and the "
+        "trial is unread (equivalent). Moves the probe set's digest: amend the registration",
+    )
+    budget: Duration = Field(
+        default=1800.0,
+        description="the longest the whole trial may take, its runs and the reruns a kill takes "
+        "to attribute",
+    )
+
+
 class Mutant:
     """The ``mutant`` probe: see the module docstring."""
 
-    def __init__(self, launcher: Launcher) -> None:
+    def __init__(self, config: MutantConfig, launcher: Launcher) -> None:
+        self._config = config
         self._launcher = launcher
 
-    def budget_s(self, options: Mapping[str, Any]) -> float | None:
-        try:
-            return duration_of(options, "budget")
-        except ValueError as error:
-            raise HarnessError("option", str(error)) from error
+    def budget_s(self) -> float:
+        return self._config.budget
 
-    async def apply(
-        self, options: Mapping[str, Any], target: Target, *, seed: int
-    ) -> Mapping[str, Mapping[str, Any]]:
-        workspace = target.facets.get("workspace")
-        if not isinstance(workspace, dict):
-            raise HarnessError("option", "a mutant is applied to a test-suite subject")
-        if options.get("equivalent"):
-            raise HarnessError("equivalent", f"marked equivalent: {options['equivalent']}")
-        suite, copy = _suite(workspace)
-        trial = _Trial(self._launcher, suite, copy, options, self.budget_s(options))
+    async def apply(self, target: Target, *, seed: int) -> dict[str, Outcome]:
+        if self._config.equivalent:
+            raise HarnessError("equivalent", f"marked equivalent: {self._config.equivalent}")
+        trial = _Trial(self._launcher, target.facets["workspace"], self._config)
         return {"outcome": await trial.carried_out()}
-
-
-def _position(value: Any) -> tuple[int, int]:
-    return int(value[0]), int(value[1])
 
 
 class _Trial:
     """One mutant, applied to one copy and run in stages."""
 
-    def __init__(
-        self,
-        launcher: Launcher,
-        suite: Suite,
-        copy: Path,
-        options: Mapping[str, Any],
-        budget_s: float | None,
-    ) -> None:
-        self._launcher, self._suite, self._copy, self._options = launcher, suite, copy, options
-        self._ends = None if budget_s is None else time.monotonic() + budget_s
+    def __init__(self, launcher: Launcher, at: Workspace, config: MutantConfig) -> None:
+        self._launcher, self._suite, self._copy, self._config = launcher, at.suite, at.copy, config
+        self._ends = time.monotonic() + config.budget
         self._limits: list[float] = []
         self._imported: dict[str, str] = {}
         self._unreproduced: list[str] = []
         self._ran = 0
 
-    async def carried_out(self) -> dict[str, Any]:
-        started = time.monotonic()
-        options = self._options
-        file = self._copy / str(options["file"])
+    async def carried_out(self) -> Outcome:
+        started, config = time.monotonic(), self._config
+        file = self._copy / config.file
         try:
             text = file.read_bytes().decode("utf-8")
-            start, end = _position(options["start"]), _position(options["end"])
-        except (OSError, ValueError, TypeError, IndexError) as error:
-            raise HarnessError("mutant_inapplicable", f"{options['file']}: {error}") from error
-        if span_text(text, start, end) != options["original"]:
+        except (OSError, ValueError) as error:
+            raise HarnessError("mutant_inapplicable", f"{config.file}: {error}") from error
+        if span_text(text, config.start, config.end) != config.original:
             raise HarnessError(
                 "mutant_inapplicable",
-                f"{options['file']} does not hold {options['original']!r} from {list(start)} "
-                f"to {list(end)}: the tree is not the one the mutant was made of",
+                f"{config.file} does not hold {config.original!r} from {list(config.start)} "
+                f"to {list(config.end)}: the tree is not the one the mutant was made of",
             )
-        mutated = splice(text, start, end, str(options["replacement"]))
+        mutated = splice(text, config.start, config.end, config.replacement)
         assert mutated is not None  # the span was read above
         try:
             found = read_map(self._suite.map)
         except MapUnreadableError as error:
             raise HarnessError("map", str(error)) from error
-        first, last = statement_lines(text, start[0], end[0])
-        chosen = select(found, str(options["file"]), first, last, self._suite.deselect)
+        lines = statement_lines(text, config.start[0], config.end[0])
+        chosen = select(found, config.file, *lines, self._suite.deselect)
         file.write_bytes(mutated.encode("utf-8"))
         result = await self._stages(found, chosen, file, text)
-        return {
+        return Outcome(
             **result,
-            "covered": chosen.covered,
-            "lines": [first, last],
-            "selected": "all" if chosen.tests is None else len(chosen.tests),
-            "ran": self._ran,
-            "imported_from": self._imported,
-            "unreproduced": self._unreproduced,
-            "drifted": options.get("file_digest", digest(text)) != digest(text),
-            "timeout_s": self._limits,
-            "duration_s": round(time.monotonic() - started, 3),
-        }
+            covered=chosen.covered,
+            lines=lines,
+            selected="all" if chosen.tests is None else len(chosen.tests),
+            ran=self._ran,
+            imported_from=self._imported,
+            unreproduced=tuple(self._unreproduced),
+            drifted=config.file_digest not in (None, digest(text)),
+            timeout_s=tuple(self._limits),
+            duration_s=round(time.monotonic() - started, 3),
+        )
 
     async def _stages(
         self, found: dict[str, Any], chosen: Selected, file: Path, text: str
@@ -448,12 +475,10 @@ class _Trial:
         )
 
     def _within_budget(self, limit: float) -> float:
-        if self._ends is not None:
-            left = self._ends - time.monotonic()
-            if left <= 0:
-                raise HarnessError("timeout", "the trial used all of its budget")
-            limit = min(limit, left)
-        return limit
+        left = self._ends - time.monotonic()
+        if left <= 0:
+            raise HarnessError("timeout", "the trial used all of its budget")
+        return min(limit, left)
 
     async def _run(
         self, found: dict[str, Any], tests: Sequence[str] | None, *, limit: float | None = None
@@ -573,11 +598,9 @@ class MutantKill:
     """The ``mutant-kill`` sensor: ``killed`` from the mutant probe's outcome, which it keeps
     whole as its detail."""
 
-    def watch(self, target: Target, options: Mapping[str, Any]) -> None:
+    def watch(self, target: Target) -> None:
         return None
 
-    async def sense(
-        self, interaction: Interaction, *, truth: Mapping[str, Any], options: Mapping[str, Any]
-    ) -> Sensed:
-        outcome = dict(interaction.observations["outcome"])
-        return Sensed(values={"killed": outcome["status"] == "killed"}, detail=outcome)
+    async def sense(self, interaction: Interaction, *, truth: Mapping[str, Any]) -> Sensed:
+        outcome = Outcome.of(interaction)
+        return Sensed(values={"killed": outcome.status == "killed"}, detail=outcome.document())

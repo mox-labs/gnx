@@ -2,7 +2,7 @@
 
 Each takes data: an experiment (or the data it should be), the probes read from its folder
 when it writes none inline, the digests of the files its subjects and sensors name, the
-genres and kinds it may name, and what a stored registration held. Reading and writing files
+genres and types it may name, and what a stored registration held. Reading and writing files
 is the composition root's work. Nothing starts a subject,
 applies a probe or calls a model.
 """
@@ -14,14 +14,11 @@ from typing import TYPE_CHECKING, Any
 
 from pydantic import ValidationError
 
-from ix.domain import schema
 from ix.domain.analysis import Spread, spread
-from ix.domain.design import select_sensors
 from ix.domain.errors import ConfigError, NotFoundError
 from ix.domain.experiment import PROBES_FOLDER, Experiment, ProbeConfig, ProbeSet, probe_set
-from ix.domain.kind import merged, per_cell
 from ix.domain.plan import Plan, RegistrationStatus, Required, Work, plan, sensitivity
-from ix.domain.ports import Review, Surroundings
+from ix.domain.ports import Beside, Review, Surroundings
 from ix.domain.problem import InvalidExperimentError, Validation, problem
 from ix.domain.registration import (
     Deviations,
@@ -36,25 +33,27 @@ from ix.domain.report import design_of
 from ix.domain.validation import check, parse, validation
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterable, Mapping
+    from collections.abc import Callable, Iterable, Mapping, Sequence
 
     from gnx.problems import Problem
 
-    from ix.domain.design import Design
+    from ix.domain.design import Configured, Design, Entry
     from ix.domain.genre import Genre, Genres
-    from ix.domain.kind import Kind, Kinds
     from ix.domain.provenance import Content
     from ix.domain.run import RunRecord
+    from ix.domain.types import Types
+
+    #: Builds the adapter registered under a type URL with an entry's config; None where it
+    #: cannot be built here whatever the config. Raises what the adapter's own code raises.
+    type Build = Callable[[str, Any], object | None]
 
 
 @dataclass(frozen=True)
 class Vocabulary:
-    """What an experiment may name: the genres and the kinds."""
+    """What an experiment may name: the genres and the types."""
 
     genres: Genres
-    kinds: Kinds
-    #: The kinds (type URLs) a run could carry out here; None when nothing was said.
-    adapters: frozenset[str] | None = None
+    types: Types
 
 
 @dataclass(frozen=True)
@@ -84,6 +83,8 @@ class Examined:
     #: What each file and folder its subjects and sensors name held, when the caller read
     #: them (:func:`~ix.domain.provenance.named_files` lists them): frozen at registration.
     contents: tuple[Content, ...] = ()
+    #: Every entry of a known type, its options read as each of its trials will have them.
+    entries: tuple[Entry, ...] = ()
 
     @property
     def name(self) -> str:
@@ -149,13 +150,7 @@ def examine(
         experiment = parsed
 
     probes, problems = _probes(experiment, folder)
-    checked = check(
-        experiment,
-        vocabulary.genres,
-        vocabulary.kinds,
-        probes,
-        adapters=vocabulary.adapters,
-    )
+    checked = check(experiment, vocabulary.genres, vocabulary.types, probes)
     return Examined(
         source=source,
         experiment=experiment,
@@ -164,91 +159,72 @@ def examine(
         design=checked.design if not problems else None,
         problems=(*problems, *checked.problems),
         warnings=checked.warnings,
+        entries=checked.entries,
     )
 
 
-def reviewed(
-    examined: Examined, vocabulary: Vocabulary, adapter: Callable[[str], object], *, base: str
-) -> Examined:
-    """``examined`` with what the adapters of its subjects and sensors find wrong added to
-    its problems: each that is a :class:`~ix.domain.ports.Review`, ``adapter(kind)`` giving
-    the adapter of a kind (its type URL) or None. What only an adapter can tell (an option
-    its runtime refuses, a setting that leaves a sensor nothing to observe) is then a
-    problem like any other. ``base`` is the directory the experiment's relative paths
-    resolve against."""
-    experiment, probes = examined.experiment, examined.probes
-    if experiment is None:
-        return examined
-    instruments = select_sensors(experiment, vocabulary.kinds, probes)
-    inline = bool(experiment.probes)
-    placed = tuple(
-        (f"probes.{index if inline else probe.id}", probe)
-        for index, probe in enumerate(probes.probes if probes else ())
-    )
+def reviewed(examined: Examined, build: Build, *, base: str) -> Examined:
+    """``examined`` with what the adapters of its entries find wrong added to its problems:
+    each that is a :class:`~ix.domain.ports.Review`. What only an adapter can tell (an option
+    its runtime refuses, a setting that leaves a sensor nothing to observe) is then a problem
+    like any other. ``base`` is the directory the experiment's relative paths resolve
+    against."""
+    written = {probe.id: probe for probe in examined.probes.probes} if examined.probes else {}
 
-    def around(path: str) -> Surroundings:
-        return Surroundings(path=path, base=base, sensors=instruments.sensors, probes=placed)
-
-    found: list[Problem] = []
-    for name, subject in experiment.subjects.items():
-        kind = schema.url("subject", subject.kind)
-        built = adapter(kind)
-        if not isinstance(built, Review):
-            continue
-        # Each cell's options, as its trials will have them (each default the kind declares
-        # filled in): a factor on one option hides nothing the adapter can tell about the
-        # others.
-        declared = vocabulary.kinds.get("subject", subject.kind)
-        text = declared.text_options if declared else ()
-        written = _carried(declared, subject.options)
-        for options in per_cell(written, experiment.factors, text=text):
-            found += [
-                said
-                for said in _review(built, kind, options, around(f"subjects.{name}"))
-                if said not in found
-            ]
-    listed = {
-        schema.url("sensor", entry.kind): index for index, entry in enumerate(experiment.sensors)
-    }
-    for sensor in instruments.sensors:
-        built = adapter(sensor.kind)
-        if isinstance(built, Review):
-            index = listed.get(sensor.kind)
-            found += _review(
-                built,
-                sensor.kind,
-                _carried(vocabulary.kinds.kinds.get(sensor.kind), sensor.options),
-                around("sensors" if index is None else f"sensors.{index}"),
+    def beside(port: str) -> tuple[Beside, ...]:
+        found = []
+        for entry in examined.entries:
+            if entry.of.port != port:
+                continue
+            probe = written.get(entry.key.removeprefix("probes."))
+            found.append(
+                Beside(
+                    where=entry.where,
+                    type=entry.of.name,
+                    config=next(iter(entry.configs), None),
+                    metrics=entry.metrics,
+                    id=probe.id if probe is not None else "",
+                    truth=probe.truth if probe is not None else {},
+                )
             )
+        return tuple(found)
+
+    sensors, probes = beside("sensor"), beside("probe")
+    found: list[Problem] = []
+    for entry in examined.entries:
+        around = Surroundings(path=entry.where, base=base, sensors=sensors, probes=probes)
+        # Each cell's options: a factor on one hides nothing the adapter can tell of the others.
+        for one in entry.configured:
+            if one.read.config is not None:
+                found += [said for said in _review(build, entry, one, around) if said not in found]
     if not found:
         return examined
     return replace(examined, problems=(*examined.problems, *found), design=None)
 
 
-def _carried(kind: Kind | None, written: Mapping[str, Any]) -> dict[str, Any]:
-    """``written`` as an entry of ``kind`` is carried out: each default the kind declares for
-    what it leaves out filled in."""
-    return dict(written) if kind is None else merged(kind.defaults(written), written)
-
-
-def _review(
-    built: Review, kind: str, options: Mapping[str, Any], around: Surroundings
-) -> list[Problem]:
-    """What ``built``, the adapter of ``kind`` (a type URL), finds wrong with ``options``. A
-    review runs an extension's own code, so one that raises is a problem at the entry that
-    names the adapter and its error, not an error out of every command that checks the
-    experiment."""
+def _review(build: Build, entry: Entry, one: Configured, around: Surroundings) -> Sequence[Problem]:
+    """What the adapter of ``entry`` finds wrong with one of its configs. Asking it runs an
+    extension's own code, so what it raises is a problem at the entry that names the adapter and
+    its error, not an error out of every command that checks the experiment; or nothing, where
+    the config is one that waits for its trial. One that cannot be built here finds nothing: the
+    experiment is not wrong for it, and the plan's requirements say so."""
     try:
-        return list(built.review(options, around))
+        built = build(entry.of.name, one.read.config)
+    except Exception:
+        return ()
+    try:
+        return built.review(around) if isinstance(built, Review) else ()
     except Exception as error:
+        if one.read.waits:
+            return ()
         return [
             problem(
                 around.path,
                 kind="adapter_failed",
-                message=f"the adapter for {kind} raised {type(error).__name__}: {error} while "
-                "it checked these options, so they are unchecked",
+                message=f"the adapter for {entry.of.name} raised {type(error).__name__}: {error} "
+                "while it checked these options, so they are unchecked",
                 fix="fix or uninstall the extension that registered it",
-                got=schema.short(kind),
+                got=entry.of.label,
             )
         ]
 
@@ -323,8 +299,8 @@ def standing(
         checked.genre,
         checked.design,
         checked.probes,
-        vocabulary.kinds,
-        adapters=vocabulary.adapters,
+        examined.entries,
+        vocabulary.types,
     )
     current = freeze(
         checked.experiment,
@@ -352,8 +328,9 @@ def stored_registration(document: Mapping[str, Any] | None, location: str) -> Re
         )
         raise ConfigError(
             f"the registration at {location} cannot be read by this ix: {reasons}",
-            fix="read it with the ix that wrote it; if the file was edited by hand, restore "
-            "it from version control. A registration is written by `ix register` only",
+            fix=f"if ix 0.12 or earlier wrote it, move {location} away and `ix register` the "
+            "experiment again; else read it with the ix that wrote it, or, if the file was edited "
+            "by hand, restore it from version control",
         ) from error
 
 

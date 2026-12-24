@@ -2,21 +2,25 @@
 
 Review D2's falsifiers: a built-in adapter that still imports a need's Protocol from another
 adapter module, or a third party's adapter that cannot be written against ``ix.extension``
-alone. The third party here is a lab: its kinds are files beside its experiment, and its
-adapters (a subject that opens a :class:`~ix.extension.Respondent` in the shared
-:class:`~ix.extension.Sessions`, and a sensor) import nothing of ix but ``ix.extension``. A
+alone. The third party here registers a subject that opens a
+:class:`~ix.extension.Respondent` in the shared :class:`~ix.extension.Sessions`, and a sensor
+whose config names a file; both import nothing of ix but ``ix.extension``. A
 built-in probe puts its prompt to the subject's respondent, and an exploratory run reads it.
 """
 
 from __future__ import annotations
 
 import ast
+import re
+import textwrap
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import matrix
 import yaml
+from gnx.config import Config
+from pydantic import Field
 
 import ix
 import ix.extension
@@ -29,11 +33,16 @@ from ix.extension import (
     POINTS,
     RUNTIMES,
     SESSIONS,
+    Asked,
     Interaction,
+    Metric,
+    Response,
     Sensed,
+    SensorSpec,
     Sessions,
-    SubjectConfig,
+    SubjectSpec,
     Target,
+    Usage,
 )
 
 if TYPE_CHECKING:
@@ -52,10 +61,9 @@ class Shouted:
 
     simulated = False
 
-    async def answer(
-        self, prompt: str, options: Mapping[str, Any]
-    ) -> Mapping[str, Mapping[str, Any]]:
-        return {"response": {"prompt": prompt, "text": prompt.upper()}, "usage": {}}
+    async def answer(self, asked: Asked) -> dict[str, Any]:
+        said = Response(prompt=asked.prompt, text=asked.prompt.upper())
+        return {"response": said, "usage": Usage()}
 
 
 class ShoutingSubject:
@@ -65,7 +73,7 @@ class ShoutingSubject:
         self._sessions = sessions
 
     @asynccontextmanager
-    async def reach(self, name: str, subject: SubjectConfig, *, base: str) -> AsyncIterator[Target]:
+    async def reach(self, name: str, *, base: str) -> AsyncIterator[Target]:
         handle = self._sessions.open(Shouted())
         try:
             yield Target(subject=name, facets={"respondent": handle})
@@ -73,16 +81,25 @@ class ShoutingSubject:
             self._sessions.close(handle)
 
 
+class CapitalsConfig(Config):
+    """The options of a third party's sensor."""
+
+    at_least: int = Field(default=1, ge=1, description="how many letters are enough to judge")
+
+
 class CapitalsSensor:
     """A third party's sensor: whether the reply is in capitals."""
 
-    def watch(self, target: Target, options: Mapping[str, Any]) -> None:
+    def __init__(self, config: CapitalsConfig) -> None:
+        self._config = config
+
+    def watch(self, target: Target) -> None:
         return None
 
-    async def sense(
-        self, interaction: Interaction, *, truth: Mapping[str, Any], options: Mapping[str, Any]
-    ) -> Sensed:
-        text = str(interaction.observations["response"]["text"])
+    async def sense(self, interaction: Interaction, *, truth: Mapping[str, Any]) -> Sensed:
+        text = Response.of(interaction).text
+        if len(text) < self._config.at_least:
+            raise ValueError(f"{len(text)} letters are too few to judge")
         return Sensed(values={"in_capitals": text.isupper()}, detail={"length": len(text)})
 
 
@@ -94,12 +111,10 @@ class NeedsEverything:
     ) -> None:
         self.given = (launcher, runtimes, sessions, judge_models)
 
-    def watch(self, target: Target, options: Mapping[str, Any]) -> None:
+    def watch(self, target: Target) -> None:
         return None
 
-    async def sense(
-        self, interaction: Interaction, *, truth: Mapping[str, Any], options: Mapping[str, Any]
-    ) -> Sensed:
+    async def sense(self, interaction: Interaction, *, truth: Mapping[str, Any]) -> Sensed:
         return Sensed(values={})
 
 
@@ -107,61 +122,57 @@ def _registry() -> Registry:
     registry = matrix.default_registry(discover=False)
     register(registry)
     registry.register(
-        POINTS["subject"], "acme.v1.subject.shouting", ShoutingSubject, needs={SESSIONS}
+        POINTS["subject"],
+        "acme.v1.subject.shouting",
+        ShoutingSubject,
+        needs={SESSIONS},
+        summary="Answers every prompt in capitals.",
+        declares=SubjectSpec(overlap="allowed", offers=("respondent",)),
     )
-    registry.register(POINTS["sensor"], "acme.v1.sensor.capitals", CapitalsSensor)
+    registry.register(
+        POINTS["sensor"],
+        "acme.v1.sensor.capitals",
+        CapitalsSensor,
+        config=CapitalsConfig,
+        summary="Whether the reply is in capitals.",
+        declares=SensorSpec(
+            overlap="allowed",
+            needs=("response",),
+            metrics=(Metric(name="in_capitals", direction="higher", shape="boolean"),),
+        ),
+    )
     registry.register(
         POINTS["sensor"],
         "acme.v1.sensor.everything",
         NeedsEverything,
         needs={LAUNCHER, RUNTIMES, SESSIONS, JUDGE_MODELS},
+        declares=SensorSpec(
+            needs=("response",),
+            metrics=(Metric(name="nothing_read", direction="higher", shape="boolean"),),
+        ),
     )
     return registry
 
 
+def _settings() -> matrix.Config[IxSettings]:
+    return matrix.Config[IxSettings](client=IxSettings(), matrix=matrix.MatrixConfig())
+
+
 def _root() -> Root:
-    settings = matrix.Config[IxSettings](client=IxSettings(), matrix=matrix.MatrixConfig())
-    return Root(registry=_registry(), settings=settings)
+    return Root(registry=_registry(), settings=_settings())
 
 
-def _lab(tmp_path: Path) -> Path:
-    kinds = tmp_path / "kinds"
-    kinds.mkdir()
-    declared: list[dict[str, Any]] = [
-        {
-            "schema": "ix.v1.kind",
-            "name": "acme.v1.subject.shouting",
-            "summary": "Answers every prompt in capitals.",
-            "overlap": "allowed",
-            "offers": ["respondent"],
-        },
-        {
-            "schema": "ix.v1.kind",
-            "name": "acme.v1.sensor.capitals",
-            "summary": "Whether the reply is in capitals.",
-            "overlap": "allowed",
-            "needs": ["response"],
-            "metrics": [{"name": "in_capitals", "direction": "higher", "shape": "boolean"}],
-        },
-        {
-            "schema": "ix.v1.kind",
-            "name": "acme.v1.sensor.everything",
-            "summary": "Needs everything the root supplies.",
-            "needs": ["response"],
-            "metrics": [{"name": "nothing_read", "direction": "higher", "shape": "boolean"}],
-        },
-    ]
-    for kind in declared:
-        (kinds / f"{kind['name']}.yaml").write_text(yaml.safe_dump(kind))
+def _lab(tmp_path: Path, **changes: Any) -> Path:
     experiment = {
         "name": "shouts",
         "question": "Does the subject answer in capitals?",
         "genre": "evaluate",
-        "subjects": {"it": {"kind": "acme.v1.subject.shouting"}},
-        "probes": [{"id": "hello", "kind": "prompt", "prompt": "hello"}],
+        "subjects": {"it": {"type": "acme.v1.subject.shouting"}},
+        "probes": [{"id": "hello", "type": "prompt", "prompt": "hello"}],
         "primary": {"metric": "in_capitals"},
         "threshold": {"op": ">=", "value": 0.5},
         "repeats": 5,
+        **changes,
     }
     (tmp_path / "experiment.yaml").write_text(yaml.safe_dump(experiment))
     return tmp_path
@@ -178,9 +189,29 @@ class TestTheContractIsOneModule:
         for name in exported:
             assert getattr(ix.extension, name) is not None, name
 
-    def test_the_root_supplies_every_need_it_names(self, tmp_path: Path) -> None:
-        kinds = _root().kinds(_lab(tmp_path))
-        assert "acme.v1.sensor.everything" in kinds.runnable, kinds.unbuildable
+    def test_the_root_supplies_every_need_it_names(self) -> None:
+        assert "acme.v1.sensor.everything" not in _root().types().unusable
+
+    def test_the_sensor_its_docstring_shows_is_one(self, tmp_path: Path) -> None:
+        """The example an author copies: it registers, validates and reads."""
+        example = re.search(r"::\n\n((?:    .*\n|\n)+)", ix.extension.__doc__ or "")
+        assert example is not None
+        written: dict[str, Any] = {}
+        source = textwrap.dedent(example.group(1))
+        exec(compile(source, "glossary", "exec", dont_inherit=True), written)
+        registry = _registry()
+        written["register"](registry)
+        root = Root(registry=registry, settings=_settings())
+        assert root.types().unusable == {}
+        (tmp_path / "terms.txt").write_text("HELLO\nWORLD\n")
+        lab = _lab(
+            tmp_path,
+            primary={"metric": "terms_used"},
+            sensors=[{"type": "acme.v1.sensor.glossary", "terms": "terms.txt"}],
+        )
+        report = root.run(lab, exploratory=True)
+        (estimate,) = [e for e in report.analysis.estimates if e.metric == "terms_used"]
+        assert estimate.value == 1.0
 
     def test_no_adapter_takes_a_need_from_another_adapter(self) -> None:
         """Each need's Protocol is declared once, in ``ix.extension``; an adapter module
@@ -211,9 +242,9 @@ class TestAThirdPartyAdapter:
             node
             for node in tree.body
             if isinstance(node, ast.ClassDef)
-            and node.name in {"Shouted", "ShoutingSubject", "CapitalsSensor"}
+            and node.name in {"Shouted", "ShoutingSubject", "CapitalsConfig", "CapitalsSensor"}
         ]
-        assert len(adapters) == 3
+        assert len(adapters) == 4
         names = {
             name.id for cls in adapters for name in ast.walk(cls) if isinstance(name, ast.Name)
         }

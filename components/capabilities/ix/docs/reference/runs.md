@@ -5,16 +5,16 @@ What `ix register` freezes, what `ix run` does trial by trial, how to follow a l
 ## Registration
 
 `ix register` writes `<file-stem>.registration.json` beside the experiment. It stores the
-design as resolved, what the file sets, what the genre supplies and what each kind defaults
+design as resolved, what the file sets, what the genre supplies and what each type defaults
 (comparison, margin, threshold, guardrails, control, repeats, seed, order, calibration,
 estimators, the analysis and its parameters, the sensors, the defaults by entry), in a
-declared form of its own, `ix.v1.registered-design`, with the digests of the probe set, the
+declared form of its own, `ix.v2.registered-design`, with the digests of the probe set, the
 experiment and the plan. The plan's digest is computed over that same form, built key by
 key, so a rename inside ix's records moves no digest; a release that moves one says so in
 the changelog, with the registrations to amend. The record also holds the digest of each file
 and folder the subjects and sensors name: the skills, plugins (each folder a `*` matches),
-fixtures and agent `definition`, a sensor's `graders` or `rubric_file`, and any option a kind
-declares a `path` or `paths`. A `command` (a
+fixtures and agent `definition`, a sensor's `graders` or `rubric_file`, and any option
+`ix --skill -r types` lists as a `path` or `paths`. A `command` (a
 `process` subject's, relative to its `cwd`; an agent session's `setup`) adds each item that
 names a file: `[python3, server.py]` digests `server.py`, and `["./proxy", --config,
 env/a.yaml]` the program and its config. A program found on PATH is not the experiment's.
@@ -29,15 +29,18 @@ env/a.yaml]` the program and its config. A program found on PATH is not the expe
 - `ix deviations <path>` lists each frozen value that changed, with what was registered and
   what it is now, and exits 14 when it finds any. A genre that changes after registration
   shows up here, because its values were frozen and not just its name.
-- A kind's default is frozen with the design (`defaults`, by entry): one that a later ix
-  declares otherwise is a deviation, as a genre's value is.
+- A type's default is frozen with the design (`defaults`, by entry): one that a later ix
+  gives otherwise is a deviation, as a genre's value is.
 - A comment, key order or a value the file's own schema defaults written out
-  (`environment: {kind: none}`) is not a deviation. A reworded `question` or
+  (`environment: {type: none}`) is not a deviation. A reworded `question` or
   `rationale` changes the experiment's digest and not the plan's.
 - `ix register` on a changed experiment is refused (exit 7, `conflict`) and the record is
   kept.
 - `ix register <path> --amend --reason "<why>"` replaces the record on purpose. The
   superseded record, the reason and the deviations it accepted stay inside the new one.
+- A registration ix 0.12 or an earlier one wrote froze its design in another form, so it cannot be
+  compared: `plan`, `register`, `deviations` and `run` refuse it. Move the file away and `ix
+  register` the experiment again.
 - A registration written by a newer ix still loads: fields this ix does not know are
   ignored, and a value an older record never stored is not compared. A registration that
   holds no digests of the subject's files is not compared on them; delete it and register
@@ -65,12 +68,12 @@ registration freezes it, so a gate is never passed at a width nobody registered.
 `ix run --trials-in-flight N` tries a width with `--exploratory` or `--dry-run` only, and is
 listed under `Changed`; `ix plan --trials-in-flight N` shows that run's plan first, with the
 refusal or warnings it would meet, and runs nothing. A width above 1 is refused (`trials_in_flight_refused`, its fix
-`trials_in_flight: 1`) where any kind in use or the genre forbids overlap, or a deciding
-metric is contended ([Kinds](kinds.md)); in practice, agent sessions and model calls judged on
+`trials_in_flight: 1`) where any type in use or the genre forbids overlap, or a deciding
+metric is contended ([Types](types.md)); in practice, agent sessions and model calls judged on
 what they said or did. With an environment, a trial counts as carried out only once a check
 that began after it ended finds the environment still up; on the first that does not,
 nothing more starts and every trial not yet confirmed is `environment_lost`. The sensors
-read at the same width, one at a time for a kind that forbids overlap.
+read at the same width, one at a time for a sensor that forbids overlap.
 
 - **Register first.** `ix run` refuses an unregistered experiment (exit 15).
   `--exploratory` runs it anyway; that run gives no verdict, its report shows what it found
@@ -273,7 +276,7 @@ functions outside the run.
 ## Not built
 
 Trials of a `process` or `http` subject, of `http-load`, or under `timing` or `memory`
-cannot run in flight: those kinds forbid overlap, and no measurement says yet what
+cannot run in flight: those types forbid overlap, and no measurement says yet what
 several at once would do to them. A subject left running by a run that was
 killed outright is not found and stopped later: in the next run, each trial of a subject
 whose address already answers is recorded as a harness failure (`address_in_use`) instead

@@ -1,7 +1,7 @@
 """Registration: an experiment's design, frozen before anything runs.
 
 A registration stores the resolved design (what the author chose, what the genre supplied
-and what each kind defaults) in its declared form (:func:`design_form`), the digests of the
+and what each config defaults) in its declared form (:func:`design_form`), the digests of the
 probe set, the experiment and the reviewed plan, and the digest of each file and folder the
 subjects and sensors name (``contents``, see :mod:`ix.domain.provenance`). Whatever differs
 later is a **deviation**: recorded and printed in the report, so a decision cannot move after
@@ -79,7 +79,7 @@ class Registration(Stored):
     experiment_digest: str = ""
     probes_digest: str = ""
     plan_digest: str = ""
-    #: The design as it stood, in its declared form (``ix.v1.registered-design``,
+    #: The design as it stood, in its declared form (``ix.v2.registered-design``,
     #: :func:`design_form`).
     design: dict[str, Any] = {}
     #: The digest of each file and folder the subjects and sensors name: what was tested.
@@ -92,6 +92,11 @@ class Registration(Stored):
     @field_validator("schema_")
     @classmethod
     def _supported(cls, value: str) -> str:
+        if value == "ix.v1.registration":
+            raise ValueError(
+                "it was written before ix 0.13, which freezes a design in another form, so it "
+                "cannot be compared: register the experiment again"
+            )
         if value != schema.REGISTRATION:
             raise ValueError(f"this ix reads {schema.REGISTRATION}; the record says {value!r}")
         return value
@@ -155,17 +160,17 @@ def _margin(margin: Margin | None) -> dict[str, Any] | None:
 
 def design_form(design: Design) -> dict[str, Any]:
     """The design as a registration freezes it and the plan digest reads it: the published
-    form ``ix.v1.registered-design``, version 1, built key by key from the design rather than
+    form ``ix.v2.registered-design``, built key by key from the design rather than
     dumped from its fields, so a rename inside :class:`~ix.domain.design.Design` moves no
     digest and leaves no registered value uncompared.
 
     It holds the experiment's name, the genre's type URL, each subject's ``role`` and
-    ``kind``, the ``control``, the ``primary`` (``metric``, ``statistic``, ``estimator``),
+    ``type``, the ``control``, the ``primary`` (``metric``, ``statistic``, ``estimator``),
     the ``threshold`` (``op``, ``value``, ``unit``), the ``comparison``, the ``margin``
     (``value``, ``basis``), each guardrail as the primary with its ``threshold`` or
     ``margin``, each metric's ``name``, ``unit``, ``direction``, ``shape``, ``judged``,
-    ``bounds`` and ``flag``, each sensor's ``kind``, ``metrics``, written ``options``,
-    ``origin`` and ``confusion``, the kinds' ``defaults`` by entry, ``repeats``, ``seed``,
+    ``bounds`` and ``flag``, each sensor's ``type``, ``metrics``, written ``options``,
+    ``origin`` and ``confusion``, the types' ``defaults`` by entry, ``repeats``, ``seed``,
     ``trials_in_flight``, ``order``, ``calibration``, the ``analysis`` (``id``,
     ``params``), the ``verdict_form`` and the ``report`` sections. A value that is absent
     (None) is left out, and a key a later version adds is left out when absent, so it moves
@@ -180,7 +185,7 @@ def design_form(design: Design) -> dict[str, Any]:
         experiment=design.experiment,
         genre=design.genre,
         roles=[
-            {"subject": role.subject, "role": role.role, "kind": role.kind} for role in design.roles
+            {"subject": role.subject, "role": role.role, "type": role.type} for role in design.roles
         ],
         control=design.control,
         primary=None if design.primary is None else _ref(design.primary),
@@ -206,7 +211,7 @@ def design_form(design: Design) -> dict[str, Any]:
         ],
         sensors=[
             _kept(
-                kind=sensor.kind,
+                type=sensor.type,
                 metrics=list(sensor.metrics),
                 options=dict(sensor.options),
                 origin=sensor.origin,

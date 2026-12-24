@@ -59,7 +59,7 @@ GRACE_S = 15.0
 # A run's components get no matrix deadline (``deadline_s=None``, matrix's "no deadline"):
 # one experiment run is one matrix run, so its trials component lasts as long as all of the
 # experiment's trials, and matrix's default of an hour would cut a long experiment mid-way.
-# What bounds a trial is ix's: each probe's ``budget_s``, where its kind declares one.
+# What bounds a trial is ix's: each probe's ``budget_s``, where its adapter gives one.
 
 #: How long the environment's releases have when the run ends: a compose stack's ``down``
 #: stops each container and removes its volumes, which outlasts matrix's default.

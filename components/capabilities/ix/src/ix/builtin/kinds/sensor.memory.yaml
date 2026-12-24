@@ -1,9 +1,0 @@
-schema: ix.v1.kind
-name: ix.v1.sensor.memory
-summary: Peak resident memory of the subject's process group, sampled while the probe runs.
-overlap: forbidden
-options:
-  interval: {type: duration, default: 200ms, description: time between samples}
-needs: [pid]
-metrics:
-  - {name: memory_peak, unit: bytes, direction: lower, shape: scalar, contended: true, description: the highest resident memory sampled during the trial}

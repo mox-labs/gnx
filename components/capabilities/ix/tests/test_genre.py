@@ -2,7 +2,7 @@
 
 The requirements pinned here: a child may tighten its parent and never loosen it or add a
 mechanism (an analysis parameter included); ``extends`` goes one level; a genre file holds
-no code and names no kind; a genre's design carries its standing; the hypothesis sentence
+no code and names no type; a genre's design carries its standing; the hypothesis sentence
 refers only to what can be rendered; a third party ships a genre as a data file.
 """
 
@@ -10,16 +10,20 @@ from __future__ import annotations
 
 import copy
 import random
-from importlib import metadata
 from pathlib import Path
 from typing import Any
 
 import pytest
 import yaml
+from gnx.registry import Extension
+from ix_fakes import genre_files
+from matrix import default_registry
 from pydantic import ValidationError
 
-from ix.adapters._out.documents import GENRE_GROUP, GenreFiles, KindFiles, read_experiment
-from ix.composition import type_url_problem
+import ix
+from ix.adapters._out.documents import read_experiment, read_genres
+from ix.composition import Root, type_url_problem
+from ix.composition.entry_point import register
 from ix.domain.genre import (
     MUST_SETTABLE,
     Genre,
@@ -27,9 +31,9 @@ from ix.domain.genre import (
     genres,
     narrowing_violations,
 )
-from ix.domain.kind import kinds
 from ix.domain.problem import problem as a_problem
 from ix.domain.schema import DeclarationFile
+from ix.extension import GENRE
 
 # Changed requirement (ruling Q-CHECK): check, a predicate observed on every trial.
 # Changed requirement (Q-MUT): mutation-score and mutation-regress, data only.
@@ -233,7 +237,7 @@ class TestBuiltInGenres:
     def test_which_genres_trials_may_not_overlap(self, builtin_genres: Genres) -> None:
         """Ruling X4 (record §27): regress forbids overlap until the live validation slice
         passes, since a gate is taken up mechanically and a confound it missed would ship;
-        the other genres allow it and leave it to their kinds."""
+        the other genres allow it and leave it to their types."""
         overlap = {g.label: g.design.overlap for g in builtin_genres.genres.values()}
         assert overlap == {
             "characterize": "allowed", "check": "allowed", "compare": "allowed",
@@ -283,8 +287,8 @@ class TestBuiltInGenres:
             Genre.model_fields
         )
 
-    def test_a_genre_file_names_no_kind(self) -> None:
-        """No subject kind, probe kind, sensor, environment kind or tool appears in a genre
+    def test_a_genre_file_names_no_type(self) -> None:
+        """No subject, probe, sensor, environment or tool appears in a genre
         file: not in a field that ix acts on (any word), and not in prose (the ids that are
         not also plain English)."""
         acted_on = {
@@ -292,7 +296,7 @@ class TestBuiltInGenres:
             *("prompt", "http-load", "inspect-sample", "mutant"),
             *("timing", "memory", "activation", "function-test", "usage", "judge"),
             *("test-suite", "mutant-kill"),
-            *("k6", "compose", "kind"),
+            *("k6", "compose", "kind", "type"),
         }
         in_prose = {"http", "http-load", "inspect-sample", "function-test", "k6", "test-suite",
                     "mutant-kill"}  # fmt: skip
@@ -305,7 +309,7 @@ class TestBuiltInGenres:
                 return set().union(*(words(item) for item in value), set())
             return set(str(value).lower().replace(",", " ").replace(".", " ").split())
 
-        directory = Path(__file__).resolve().parents[1] / "src" / "ix" / "builtin" / "genres"
+        directory = Path(__file__).resolve().parents[1] / "src" / "ix" / "genres"
         files = sorted(directory.glob("*.yaml"))
         assert [file.stem for file in files] == list(BUILT_IN)
         for file in files:
@@ -335,7 +339,7 @@ class TestExtension:
         assert child.design.order == "interleaved"
 
     def test_extends_takes_a_short_name_of_a_built_in(self) -> None:
-        files = [*GenreFiles(packages=["ix.builtin.genres"]).files()]
+        files = genre_files()
         gate = {
             "name": "acme.v1.genre.gate",
             "extends": "compare",
@@ -396,7 +400,7 @@ class TestExtension:
         assert _paths(found) == ["analysis.params.alpha"]
         assert "alpha" in found.rejected[CHILD][0].message
 
-        files = [*GenreFiles(packages=["ix.builtin.genres"]).files()]
+        files = genre_files()
         added = {"id": "ix.v1.analysis.compare", "params": {"baseline": "stored"}}
         lab = {"name": "lab.v1.genre.x", "extends": "compare", "analysis": added}
         found = genres(
@@ -650,68 +654,73 @@ class TestNarrowingProperty:
 
 
 class TestGenreExtensionPoint:
-    def test_ix_registers_its_genres_at_the_point_it_owns(self) -> None:
-        points = {point.name: point.value for point in metadata.entry_points(group="ix.genre")}
-        assert GENRE_GROUP == "ix.genre"
-        assert points.get("ix") == "ix.builtin.genres"
+    def _root(self, file: Path) -> Root:
+        """A root over what ix ships, and ``file``, which a package registers as its genre."""
 
-    def test_discovery_finds_the_built_ins(self) -> None:
-        assert set(BUILT_IN) <= set(genres(GenreFiles().files(), grammar=type_url_problem).names())
+        def acme(registry: Any) -> None:
+            registry.register(GENRE, "acme.v1.genre.soak", lambda: file)
 
-    def test_a_third_party_ships_a_genre_as_a_data_file(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        """A package with a YAML file and no Python beyond ``__init__``, named at the entry
-        point, adds a genre."""
-        package = tmp_path / "acme_ix" / "genres"
-        package.mkdir(parents=True)
-        (tmp_path / "acme_ix" / "__init__.py").write_text("")
-        (package / "__init__.py").write_text("")
+        registry = default_registry(discover=False)
+        register(registry)
+        return Root(registry=registry.load([Extension(name="acme", origin="acme", register=acme)]))
+
+    def _soak(self, tmp_path: Path, **changes: Any) -> Path:
         soak = {"name": "acme.v1.genre.soak", "extends": "characterize",
-                "question": "Does it hold for hours?"}  # fmt: skip
-        (package / "soak.yaml").write_text(yaml.safe_dump(soak))
-        monkeypatch.syspath_prepend(str(tmp_path))
+                "question": "Does it hold for hours?", **changes}  # fmt: skip
+        file = tmp_path / "soak.yaml"
+        file.write_text(yaml.safe_dump(soak))
+        return file
 
-        real = metadata.entry_points
+    def test_ix_registers_its_genres_as_a_package_does(self) -> None:
+        """At the point it declares, from its ``gnx.extensions`` entry point."""
+        assert set(BUILT_IN) <= set(ix.genres().names())
 
-        def entry_points(**params: Any) -> Any:
-            found = list(real(**params))
-            if params.get("group") == "ix.genre":
-                found.append(metadata.EntryPoint("acme", "acme_ix.genres", "ix.genre"))
-            return found
-
-        monkeypatch.setattr(metadata, "entry_points", entry_points)
-        found = genres(GenreFiles().files(), grammar=type_url_problem)
+    def test_a_third_party_ships_a_genre_as_a_data_file(self, tmp_path: Path) -> None:
+        """A package registers the file under the genre's name, and holds no other Python."""
+        found = self._root(self._soak(tmp_path)).genres()
         soaked = found.get("acme.v1.genre.soak")
         assert soaked is not None, found.rejected
         assert soaked.extends == "ix.v1.genre.characterize"
         assert soaked.factors == "required"
         assert soaked.label == "acme.v1.genre.soak"
 
-    def test_a_package_that_cannot_be_read_is_one_refused_file(self) -> None:
-        files = GenreFiles(packages=["ix.builtin.genres", "no_such_package_anywhere"]).files()
-        found = genres(files, grammar=type_url_problem)
+    def test_a_file_that_names_another_genre_than_it_is_registered_as_is_refused(
+        self, tmp_path: Path
+    ) -> None:
+        """The registry holds a name to the package that may use it: a file that named ix's own
+        would take it otherwise."""
+        file = self._soak(tmp_path, name="ix.v1.genre.compare")
+        found = self._root(file).genres()
+        compare = found.get("compare")
+        assert (
+            compare is not None and compare.extends is None and len(found.genres) == len(BUILT_IN)
+        )
+        ((problem,),) = found.rejected.values()
+        assert (problem.path, problem.kind) == ("name", "genre_invalid")
+        assert "registered as acme.v1.genre.soak" in problem.message
+
+    def test_a_file_that_is_not_there_is_one_refused_genre(self, tmp_path: Path) -> None:
+        found = self._root(tmp_path / "absent.yaml").genres()
         assert len(found.genres) == len(BUILT_IN)
-        # The package named is not there: a name not defined.
-        assert [problems[0].kind for problems in found.rejected.values()] == ["name_unknown"]
+        ((problem,),) = found.rejected.values()
+        assert "absent.yaml" in problem.message
 
     def test_a_lab_keeps_genres_beside_its_experiment(self, tmp_path: Path) -> None:
         (tmp_path / "genres").mkdir()
         gate = {"name": "lab.v1.genre.gate", "extends": "regress"}
         (tmp_path / "genres" / "gate.yaml").write_text(yaml.safe_dump(gate))
-        library = GenreFiles(packages=["ix.builtin.genres"])
-        found = genres(library.files(str(tmp_path)), grammar=type_url_problem)
+        found = genres(genre_files(tmp_path), grammar=type_url_problem)
         assert _kinds(found, "lab.v1.genre.gate") == ["genre_depth"]
         gate["extends"] = "compare"
         (tmp_path / "genres" / "gate.yaml").write_text(yaml.safe_dump(gate))
-        found = genres(library.files(str(tmp_path)), grammar=type_url_problem)
+        found = genres(genre_files(tmp_path), grammar=type_url_problem)
         assert found.get("lab.v1.genre.gate") is not None
-        assert genres(library.files(), grammar=type_url_problem).get("lab.v1.genre.gate") is None
+        assert genres(genre_files(), grammar=type_url_problem).get("lab.v1.genre.gate") is None
 
-    @pytest.mark.parametrize("read", ["genre", "kind", "experiment"])
+    @pytest.mark.parametrize("read", ["genre", "experiment"])
     def test_a_file_is_data_and_runs_no_code(self, tmp_path: Path, read: str) -> None:
         """A YAML tag that would construct a Python object is a refused file, not a call:
-        for a genre file, a kind file and the experiment file alike."""
+        for a genre file and the experiment file alike."""
         marker = tmp_path / "ran"
         payload = f"name: !!python/object/apply:builtins.open [{str(marker)!r}, w]\n"
         # The payload is live: an unsafe loader creates the file. A tag that an unsafe loader
@@ -723,16 +732,9 @@ class TestGenreExtensionPoint:
         if read == "genre":
             (tmp_path / "genres").mkdir()
             (tmp_path / "genres" / "evil.yaml").write_text(payload)
-            files = GenreFiles(packages=[]).files(str(tmp_path))
-            found = genres(files, grammar=type_url_problem)
+            found = genres(read_genres({}, str(tmp_path)), grammar=type_url_problem)
             refused = [p[0].kind for p in found.rejected.values()]
             assert found.genres == {}
-        elif read == "kind":
-            (tmp_path / "kinds").mkdir()
-            (tmp_path / "kinds" / "evil.yaml").write_text(payload)
-            listed = kinds(KindFiles(packages=[]).files(str(tmp_path)), grammar=type_url_problem)
-            refused = [p[0].kind for p in listed.rejected.values()]
-            assert listed.kinds == {}
         else:
             (tmp_path / "experiment.yaml").write_text(payload)
             experiment = read_experiment(str(tmp_path))

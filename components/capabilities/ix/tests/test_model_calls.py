@@ -21,7 +21,7 @@ from ix.composition import Root
 from ix.composition.entry_point import register
 from ix.composition.settings import IxSettings
 from ix.domain.plan import Work
-from ix.extension import POINTS, RUNTIMES, Interaction, Sensed, Target
+from ix.extension import POINTS, RUNTIMES, Interaction, Metric, Sensed, SensorSpec, Target
 
 PACKAGE = Path(ix.__file__).resolve().parents[2]
 
@@ -39,11 +39,11 @@ def _session(**options: Any) -> dict[str, Any]:
         "name": "counted",
         "question": "Does the agent say hello?",
         "genre": "evaluate",
-        "subjects": {"agent": {"kind": "agent-session", "runtime": "claude-sdk", **options}},
-        "probes": [{"id": "hi", "kind": "prompt", "prompt": "Say hello."}],
+        "subjects": {"agent": {"type": "agent-session", "runtime": "claude-sdk", **options}},
+        "probes": [{"id": "hi", "type": "prompt", "prompt": "Say hello."}],
         "primary": {"metric": "text_matched"},
         "threshold": {"op": ">=", "value": 0.5},
-        "sensors": [{"kind": "text-match", "contains": "hello"}],
+        "sensors": [{"type": "text-match", "contains": "hello"}],
         "repeats": 5,
     }
 
@@ -70,9 +70,9 @@ class TestTheCount:
     def test_a_judge_adds_its_repeats_to_every_trial(self, write_experiment: Write) -> None:
         data = _session()
         data["sensors"] = [
-            {"kind": "text-match", "contains": "hello"},
+            {"type": "text-match", "contains": "hello"},
             {
-                "kind": "judge",
+                "type": "judge",
                 "rubric": "Polite.",
                 "model_runtime": "hardline",
                 "repeats": 2,
@@ -106,19 +106,17 @@ class Unsaid:
     def __init__(self, runtimes: object) -> None:
         self.runtimes = runtimes
 
-    def watch(self, target: Target, options: Mapping[str, Any]) -> None:
+    def watch(self, target: Target) -> None:
         return None
 
-    async def sense(
-        self, interaction: Interaction, *, truth: Mapping[str, Any], options: Mapping[str, Any]
-    ) -> Sensed:
+    async def sense(self, interaction: Interaction, *, truth: Mapping[str, Any]) -> Sensed:
         return Sensed(values={})
 
 
 class Raising(Unsaid):
-    """One that says, and cannot count these options."""
+    """One that says, and cannot count this config."""
 
-    def model_calls(self, options: Mapping[str, Any]) -> int:
+    def model_calls(self) -> int:
         raise ValueError("cannot count")
 
 
@@ -131,17 +129,21 @@ def test_an_entry_it_cannot_count_is_named_not_left_out(
 ) -> None:
     registry = matrix.default_registry(discover=False)
     register(registry)
-    registry.register(POINTS["sensor"], "acme.v1.sensor.unsaid", adapter, needs={RUNTIMES})
-    (tmp_path / "kinds").mkdir()
-    (tmp_path / "kinds" / "unsaid.yaml").write_text(
-        "schema: ix.v1.kind\nname: acme.v1.sensor.unsaid\nsummary: Says nothing.\n"
-        "needs: [response]\n"
-        "metrics: [{name: said_nothing, direction: higher, shape: boolean}]\n"
+    registry.register(
+        POINTS["sensor"],
+        "acme.v1.sensor.unsaid",
+        adapter,
+        needs={RUNTIMES},
+        summary="Says nothing.",
+        declares=SensorSpec(
+            needs=("response",),
+            metrics=(Metric(name="said_nothing", direction="higher", shape="boolean"),),
+        ),
     )
     data = _session(runtime="mock")
     data["sensors"] = [
-        {"kind": "text-match", "contains": "hello"},
-        {"kind": "acme.v1.sensor.unsaid"},
+        {"type": "text-match", "contains": "hello"},
+        {"type": "acme.v1.sensor.unsaid"},
     ]
     (tmp_path / "experiment.yaml").write_text(json.dumps(data))
     settings = matrix.Config[IxSettings](client=IxSettings(), matrix=matrix.MatrixConfig())

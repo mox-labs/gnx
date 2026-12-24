@@ -4,7 +4,7 @@ Each genre ix ships, what it decides, what an experiment must set, and how a gen
 
 A genre is a record in a YAML file: the roles subjects play, what the experiment must set,
 the comparisons it may make, how a run is laid out, which analysis decides, and what the
-report must contain. It holds no code and names no kind.
+report must contain. It holds no code and names no type.
 
 | genre | question | subjects | you must set | verdict |
 |---|---|---|---|---|
@@ -36,9 +36,9 @@ name: proxy-health
 question: Does the proxy answer its health check once it is up?
 genre: check
 subjects:
-  proxy: {kind: process, command: [./proxy], url: "http://127.0.0.1:8080"}
+  proxy: {type: process, command: [./proxy], url: "http://127.0.0.1:8080"}
 probes:
-  - kind: command
+  - type: command
     command: [curl, -fsS, "{url}/healthz"]
 primary: {metric: exited_ok}
 ```
@@ -56,7 +56,7 @@ The limit is one-sided, at 95%: after `n` clean campaigns, `1 - 0.05^(1/n)` (25.
 20, 5% for 59). Were the chance that high or higher, `n` clean campaigns in a row would happen less
 than one time in twenty. It is not the chance that the next campaign finds something, and it says
 nothing of inputs the generator does not make. It is given for each probe alone, never pooled, and
-not at all where campaigns share something: a subject its kind does not start for each trial
+not at all where campaigns share something: a subject that is not started for each trial
 (`http`), or an environment. The findings hold it as `searches[].limit`, with the
 `counterexample`. The run is falsified if any probe is, and not falsified only if every one is not.
 `fuzz` reads no threshold, margin or guardrail, and forbids overlap. See
@@ -76,7 +76,7 @@ refused with a `genre_narrowing` problem for each place it does.
 
 A genre's `design` (repeats, order, calibration, estimator, overlap) carries a note on its
 standing. Its `overlap` (`allowed` when unsaid) says whether its trials may overlap at all:
-`regress` says `forbidden`, so a gate's trials run one at a time whatever its kinds allow, and so
+`regress` says `forbidden`, so a gate's trials run one at a time whatever its types allow, and so
 does `fuzz`, whose campaigns would share the machine;
 a genre that extends another may forbid it, never allow it again.
 The built-in genres that estimate need at least 5 repeats to decide (3 for

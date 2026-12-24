@@ -52,8 +52,8 @@ EXIT_MEANINGS: dict[str, str] = {
     "(exploratory or dry); for status, events and stop, the run completed, which is no verdict",
     "unknown": "a failure ix did not classify",
     "usage": "a bad flag or argument",
-    "config": "the experiment is invalid, or it cannot be carried out here as written (a kind "
-    "with no adapter, a subject that cannot start, an unsupported analysis)",
+    "config": "the experiment is invalid, or it cannot be carried out here as written (an "
+    "adapter that cannot be built, a subject that cannot start, an unsupported analysis)",
     "conflict": "register met an experiment that changed since its registration",
     "not_found": "no experiment file, no registration, or no run",
     "unregistered": "ix run was given an experiment with no registration",
@@ -78,8 +78,8 @@ EXIT_NEXT: dict[str, str] = {
     "a run completed, `ix report <run directory>` reads what it found",
     "unknown": "report it as a bug in ix, with the command that raised it",
     "usage": "correct the command; `ix <command> --help` lists its arguments",
-    "config": "fix each problem at its `path` as its `fix` says, then validate again; for a "
-    "kind with no adapter, use a kind `ix kinds` marks runnable",
+    "config": "fix each problem at its `path` as its `fix` says, then validate again; for an "
+    "adapter that cannot be built here, `ix types` says why",
     "conflict": "run `ix deviations <path>`; restore the design, or "
     '`ix register <path> --amend --reason "<why>"`',
     "not_found": "check the path; register before `ix deviations`, run before `ix report`",
@@ -142,7 +142,7 @@ class UsageError(IxError):
 
 
 class ConfigError(IxError, ValueError):
-    """An experiment, a genre, a kind or a stored record is invalid, or what it names cannot
+    """An experiment, a genre or a stored record is invalid, or what it names cannot
     be carried out here as written."""
 
     kind = "config"

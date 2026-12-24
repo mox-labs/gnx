@@ -1,7 +1,0 @@
-schema: ix.v1.kind
-name: ix.v1.subject.code
-summary: Code that nothing has to start, for a probe that runs it itself (property, fuzz-target); its files are what was tested.
-overlap: allowed
-fresh: true
-options:
-  files: {type: paths, required: true, description: "the files and folders tested, the test's own among them, relative to the experiment: digested as what was tested, so a change after registration is a deviation"}

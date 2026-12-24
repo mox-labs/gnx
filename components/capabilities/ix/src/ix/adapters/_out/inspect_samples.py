@@ -47,25 +47,33 @@ import shutil
 import subprocess
 import tempfile
 from contextlib import asynccontextmanager
+from functools import cache
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Annotated, Any, Self
 
-from pydantic import Field, ValidationError
+from gnx.config import Config
+from pydantic import AfterValidator, Field, model_validator
 
-from ix.adapters._out.evaluators import KIND as EVALUATOR
-from ix.adapters._out.evaluators import READS_NO_SPANS
+from ix.adapters._out.evaluators import READS_NO_SPANS, EvaluatorConfig
 from ix.adapters._out.inspect_side.read_inspect_task import digest_of
-from ix.adapters._out.options import Duration, Options
 from ix.adapters._out.processes import run_to_end, startable, without_secrets
 from ix.extension import (
+    Duration,
+    Files,
     HarnessError,
     InspectScore,
     InspectScores,
+    LeftOut,
     Requirement,
+    Response,
     Sensed,
     SubjectError,
     Target,
+    Text,
     TrialError,
+    Usage,
+    Within,
+    misfit,
     placeholders,
     problem,
 )
@@ -75,12 +83,9 @@ if TYPE_CHECKING:
 
     from gnx.problems import Problem
 
-    from ix.extension import Interaction, Launcher, SubjectConfig, Surroundings
+    from ix.extension import Facet, Interaction, Launcher, Surroundings
 
 READER = Path(__file__).resolve().parent / "inspect_side" / "read_inspect_task.py"
-
-SAMPLE = "inspect-sample"
-SCORE = "ix.v1.sensor.inspect-score"
 
 #: The provider of Inspect's mock model, whose replies are canned: a stand-in.
 MOCK = "mockllm/"
@@ -110,45 +115,112 @@ TEARDOWN_S = 60.0
 
 _AMBIENT = "INSPECT_EVAL_"
 
-#: A sample's id that names one sample to Inspect.
-_ONE_ID = re.compile(r"^[^,*?\[\]]+$")
+
+def _one_id(value: str) -> str:
+    if not value or set(value) & set(",*?[]"):
+        raise ValueError(
+            f"{value!r} is not one sample's whole id: Inspect reads a comma in it as a list of "
+            "ids, and * ? [ ] as a pattern, so it could run more samples than one"
+        )
+    return value
 
 
-class InspectConfig(Options):
+class InspectConfig(Config):
     """The ``inspect`` subject's options, and the facet ``inspect_model``."""
 
-    #: The model, as Inspect names it: ``anthropic/claude-sonnet-4-5``.
-    model: str
-    model_args: dict[str, Any] = {}
-    model_base_url: str | None = None
-    #: The model each named role uses: ``{grader: openai/gpt-5}``.
-    model_roles: dict[str, str | dict[str, Any]] = {}
-    #: A solver in place of the task's own, as Inspect names it: ``solvers.py@react``.
-    solver: str | None = None
-    solver_args: dict[str, Any] = {}
-    #: Inspect's generation settings, by its names.
-    generate: dict[str, Any] = {}
-    sandbox: str | None = None
-    files: tuple[str, ...] = ()
+    model: str = Field(
+        description="the model, as Inspect names it (anthropic/claude-sonnet-4-5). There is no "
+        "default, so a model provider is never called implicitly; mockllm/model is Inspect's "
+        "mock, whose replies are canned"
+    )
+    model_args: dict[str, Any] = Field(
+        default={}, description="the model provider's own arguments, as Inspect takes them (-M)"
+    )
+    model_base_url: str | None = Field(
+        default=None, description="the provider's address, in place of its own"
+    )
+    model_roles: dict[str, str | dict[str, Any]] = Field(
+        default={},
+        description="the model of each named role: {grader: openai/gpt-5}. A scorer that asks a "
+        "model to grade uses grader; with none, Inspect lets the model under test grade itself, "
+        "and that reading is refused",
+    )
+    solver: Annotated[str | None, LeftOut("the task's own solver")] = Field(
+        default=None,
+        description="a solver in place of the task's own, as Inspect names it: solvers.py@react, "
+        "relative to the probe's cwd",
+    )
+    solver_args: dict[str, Any] = Field(default={}, description="the solver's arguments")
+    generate: dict[str, Any] = Field(
+        default={},
+        description="Inspect's generation settings, by its names: {temperature: 0, max_tokens: "
+        "1024}. ix adds seed, drawn from the trial's (a provider that takes no seed ignores it), "
+        "and max_retries: 5, unless they are given",
+    )
+    sandbox: Annotated[
+        str | None, LeftOut("the sandbox the task or its sample names; local is refused")
+    ] = Field(
+        default=None,
+        description="the sandbox samples run in, in place of the one the task names (docker, "
+        "docker:compose.yaml). local runs what the model writes on this machine, and is allowed "
+        "only when it is written here",
+    )
+    files: Annotated[tuple[str, ...], Files()] = Field(
+        default=(),
+        description="the files that hold the solver, relative to the experiment: digested as "
+        "what was tested",
+    )
+
+    @model_validator(mode="after")
+    def _arguments_have_a_solver(self) -> Self:
+        if self.solver_args and self.solver is None:
+            raise misfit(
+                "solver_args",
+                "they are the arguments of a solver, and none is named: name the solver, or "
+                "remove solver_args",
+            )
+        return self
 
 
-class InspectSampleConfig(Options):
+class InspectSampleConfig(Config):
     """The ``inspect-sample`` probe's options."""
 
-    #: The task, as Inspect names it: ``arith.py@sums``, ``inspect_evals/gsm8k``.
-    task: str
-    task_args: dict[str, Any] = {}
-    #: The sample's id. Inspect reads a comma as a list and ``*?[`` as a pattern.
-    sample: str = Field(pattern=_ONE_ID.pattern, coerce_numbers_to_str=True)
-    #: The digest of what the sample asks, as ix prints it when it differs.
-    sample_digest: str | None = None
-    #: The task's Python: on PATH, or a path relative to ``cwd``; left out, that of the
-    #: ``inspect`` on PATH.
-    python: str | None = None
-    cwd: str = "."
-    #: The sample's time limit, given to Inspect unless the task sets a shorter one.
-    timeout: Duration = 600.0
-    files: tuple[str, ...] = ()
+    task: str = Field(
+        description="the task, as Inspect names it: arith.py@sums, relative to cwd, or "
+        "inspect_evals/gsm8k"
+    )
+    task_args: dict[str, Any] = Field(default={}, description="the task's arguments")
+    sample: Annotated[Text, AfterValidator(_one_id)] = Field(
+        description="the id of one sample, whole; a comma or a pattern (* ? [ ]), which Inspect "
+        "reads as several, is refused. A sample with no id has its number, from 1"
+    )
+    sample_digest: Annotated[
+        str | None,
+        LeftOut("the sample as the task holds it when the run starts, the same for every trial"),
+    ] = Field(
+        default=None,
+        description="the digest of what the sample asks (sha256:...), as `ix plan` prints it, to "
+        "pin it across runs; a sample that differs is refused",
+    )
+    python: Annotated[str | None, Within("cwd"), LeftOut("that of the inspect on PATH")] = Field(
+        default=None,
+        description="the Python of the environment that has the task and Inspect: on PATH, or a "
+        "path relative to cwd (.venv/bin/python)",
+    )
+    cwd: str = Field(
+        default=".", description="the directory Inspect runs in, relative to the experiment"
+    )
+    timeout: Duration = Field(
+        default=600.0,
+        description="the sample's time limit, which Inspect enforces unless the task sets a "
+        "shorter one: a sample that reaches it is scored as it stands and reads hit_limit. "
+        "Inspect has half as long again to score, and five minutes to start",
+    )
+    files: Annotated[tuple[str, ...], Files()] = Field(
+        default=(),
+        description="the files that hold the task and its data, relative to the experiment: "
+        "digested as what was asked",
+    )
 
     def interpreter(self) -> str:
         """The task's Python, from anywhere. Raises :class:`HarnessError` (``tool_missing``)
@@ -167,14 +239,27 @@ class InspectSampleConfig(Options):
         return self.timeout * 1.5 + START_S
 
 
-class InspectScoreConfig(Options):
+class InspectScoreConfig(Config):
     """The ``inspect-score`` sensor's options."""
 
-    #: The scorer read, by the name Inspect gives it; left out, the sample's only one.
-    scorer: str | None = None
-    #: Whether a model produces the score; left out, true but for Inspect's own that call none.
-    judged: bool | None = None
-    pass_at: float = 1.0
+    scorer: Annotated[str | None, LeftOut("the sample's only scorer")] = Field(
+        default=None,
+        description="the scorer, by the name Inspect gives it. answer, choice, exact, f1, "
+        "includes, match, math and pattern call no model; any other is read as judged",
+    )
+    judged: Annotated[
+        bool | None, LeftOut("judged, unless scorer is one of Inspect's that call no model")
+    ] = Field(
+        default=None,
+        description="whether a model produces the score: false for a scorer of your own that "
+        "calls none. The log shows what a scorer called, so one that called a model is refused "
+        "all the same",
+    )
+    pass_at: float = Field(
+        default=1.0,
+        description="the score at which the sample passed: C is 1, P is 0.5, I and N are 0, and "
+        "a number is itself",
+    )
 
     @property
     def by_a_model(self) -> bool:
@@ -191,80 +276,79 @@ class InspectSubject:
     it. A :class:`~ix.extension.ModelCalls`: one session a trial, and one judge's run when a
     grader is named; none on Inspect's mock model."""
 
-    def review(self, options: Mapping[str, Any], around: Surroundings) -> list[Problem]:
-        try:
-            config = InspectConfig.model_validate(options)
-        except ValidationError:
-            return []  # the kind's declaration reports it
-        found = []
-        if config.solver_args and config.solver is None:
-            found.append(
-                problem(
-                    f"{around.path}.solver_args",
-                    kind="option_invalid",
-                    message="solver_args are the arguments of a solver, and none is named",
-                    fix="name the solver, or remove solver_args",
-                )
-            )
-        found += [
-            problem(
-                f"{at}.sample",
-                kind="option_invalid",
-                message="Inspect reads a comma in a sample's id as a list of ids, and * ? [ ] as "
-                "a pattern, so it could run more samples than one",
-                fix="name one sample by its whole id",
-                got=probe.options["sample"],
-            )
-            for at, probe in around.probes
-            if probe.kind == SAMPLE and not _ONE_ID.fullmatch(str(probe.options.get("sample", "-")))
-        ]
-        for sensor in around.sensors:
-            evaluator = str(sensor.options.get("evaluator", ""))
-            if sensor.kind == EVALUATOR and evaluator not in READS_NO_SPANS:
-                found.append(
-                    problem(
-                        around.path,
-                        kind="kind_unfit",
-                        message=f"{evaluator} reads the spans of a session in ix's own process, "
-                        "and Inspect runs in one of its own, so it would have none to read",
-                        fix="read the trial with inspect-score, tool-usage or an evaluator that "
-                        "reads no spans, or put an agent-session under test",
-                        got=evaluator,
-                    )
-                )
-        return found
+    def __init__(self, config: InspectConfig) -> None:
+        self._config = config
 
-    def model_calls(self, options: Mapping[str, Any]) -> int:
-        config = InspectConfig.model_validate(options)
-        grader = config.model_roles.get(GRADER)
+    def review(self, around: Surroundings) -> list[Problem]:
+        return [
+            problem(
+                around.path,
+                kind="type_unfit",
+                message=f"{sensor.config.evaluator} reads the spans of a session in ix's own "
+                "process, and Inspect runs in one of its own, so it would have none to read",
+                fix="read the trial with inspect-score, tool-usage or an evaluator that reads no "
+                "spans, or put an agent-session under test",
+                got=sensor.config.evaluator,
+            )
+            for sensor in around.sensors
+            if isinstance(sensor.config, EvaluatorConfig)
+            and sensor.config.evaluator not in READS_NO_SPANS
+        ]
+
+    def model_calls(self) -> int:
+        grader = self._config.model_roles.get(GRADER)
         named = grader.get("model", "") if isinstance(grader, dict) else grader
-        return sum(1 for m in (config.model, named) if m and not str(m).startswith(MOCK))
+        return sum(1 for m in (self._config.model, named) if m and not str(m).startswith(MOCK))
 
     @asynccontextmanager
-    async def reach(self, name: str, subject: SubjectConfig, *, base: str) -> AsyncIterator[Target]:
-        config = InspectConfig.model_validate(subject.options)
+    async def reach(self, name: str, *, base: str) -> AsyncIterator[Target]:
         yield Target(
             subject=name,
-            facets={"inspect_model": config.model_dump()},
-            simulated=config.model.startswith(MOCK),
+            facets={"inspect_model": self._config},
+            simulated=self._config.model.startswith(MOCK),
         )
 
 
 # --- the probe ---
 
 
+@cache
+def _held(interpreter: str, cwd: str, task: str, arguments: str, changed: int) -> dict[str, Any]:
+    """What ``task`` holds, read once in its own environment (the ``interpreter``'s), until its
+    file has ``changed``. Raises :class:`HarnessError` when it cannot be read."""
+    with tempfile.TemporaryDirectory(prefix="ix-inspect-") as scratch:
+        read = Path(scratch, "task.json")
+        try:
+            ran = subprocess.run(
+                [interpreter, str(READER), str(read)],
+                cwd=cwd,
+                env=_environment(cwd),
+                input=json.dumps({"task": task, "task_args": json.loads(arguments)}),
+                capture_output=True,
+                text=True,
+                timeout=READ_S,
+                check=False,
+            )
+        except (OSError, subprocess.TimeoutExpired) as error:
+            raise HarnessError("task_unread", f"{task}: {error}") from error
+        if ran.returncode != 0 or not read.is_file():
+            said = without_secrets((ran.stderr.strip().splitlines() or ["no reason"])[-1])
+            raise HarnessError("task_unread", f"{task} could not be loaded: {said}")
+        found: dict[str, Any] = json.loads(read.read_text(encoding="utf-8"))
+        return found
+
+
 class InspectSampleProbe:
     """One sample, run once: see the module docstring. A :class:`~ix.extension.Preflight`: the
     task's Python starts, and Inspect loads the task there and finds the sample in it."""
 
-    def __init__(self, launcher: Launcher) -> None:
+    def __init__(self, config: InspectSampleConfig, launcher: Launcher) -> None:
+        self._config = config
         self._launcher = launcher
-        #: What each task held when it was read, by all that says which: a run asks once.
-        self._tasks: dict[tuple[Any, ...], dict[str, Any]] = {}
 
-    def requirements(self, options: Mapping[str, Any], *, base: str) -> list[Requirement]:
-        config = InspectSampleConfig.model_validate(options)
-        if placeholders(dict(options)):
+    def requirements(self, *, base: str) -> list[Requirement]:
+        config = self._config
+        if placeholders(dict(config)):
             return []
         program = startable(config.python or "inspect", base=base, cwd=config.cwd)
         assert program is not None  # no placeholder is left
@@ -275,7 +359,7 @@ class InspectSampleProbe:
         config = config.model_copy(update={"cwd": str(Path(base, config.cwd))})
         why, held = "", ""
         try:
-            sample = self._sample(config)
+            sample = _sample(config)
             held = f" (sandbox {sample['sandbox'] or 'none'}, sample_digest {sample['digest']})"
         except HarnessError as error:
             why = str(error)
@@ -292,66 +376,15 @@ class InspectSampleProbe:
             ),
         ]
 
-    def budget_s(self, options: Mapping[str, Any]) -> float | None:
+    def budget_s(self) -> float:
         # Past Inspect's own limit, by the time it has to bring a sandbox down.
-        return InspectSampleConfig.model_validate(options).limit_s() + TEARDOWN_S + 30
+        return self._config.limit_s() + TEARDOWN_S + 30
 
-    def _task(self, config: InspectSampleConfig) -> dict[str, Any]:
-        """What the task holds, read in its own environment; once, until its file changes.
-        Raises :class:`HarnessError` when it cannot be read."""
-        file = Path(config.cwd, config.task.partition("@")[0])
-        changed = file.stat().st_mtime_ns if file.is_file() else 0
-        arguments = json.dumps(config.task_args, sort_keys=True)
-        key = (config.interpreter(), config.cwd, config.task, arguments, changed)
-        if key not in self._tasks:
-            with tempfile.TemporaryDirectory(prefix="ix-inspect-") as scratch:
-                read = Path(scratch, "task.json")
-                asked = json.dumps({"task": config.task, "task_args": config.task_args})
-                try:
-                    ran = subprocess.run(
-                        [config.interpreter(), str(READER), str(read)],
-                        cwd=config.cwd,
-                        env=_environment(config.cwd),
-                        input=asked,
-                        capture_output=True,
-                        text=True,
-                        timeout=READ_S,
-                        check=False,
-                    )
-                except (OSError, subprocess.TimeoutExpired) as error:
-                    raise HarnessError("task_unread", f"{config.task}: {error}") from error
-                if ran.returncode != 0 or not read.is_file():
-                    said = without_secrets((ran.stderr.strip().splitlines() or ["no reason"])[-1])
-                    raise HarnessError("task_unread", f"{config.task} could not be loaded: {said}")
-                self._tasks[key] = json.loads(read.read_text(encoding="utf-8"))
-        return self._tasks[key]
-
-    def _sample(self, config: InspectSampleConfig) -> dict[str, Any]:
-        """What was read of the probe's sample. Raises :class:`HarnessError` for one the task
-        does not have, and for one that asks something else than ``sample_digest`` pins."""
-        samples = self._task(config)["samples"]
-        if config.sample not in samples:
-            some = ", ".join(list(samples)[:5])
-            raise HarnessError(
-                "no_sample",
-                f"{config.task} has no sample {config.sample}; it has {len(samples)}: {some}",
-            )
-        sample: dict[str, Any] = samples[config.sample]
-        if config.sample_digest not in (None, sample["digest"]):
-            raise HarnessError(
-                "sample_changed",
-                f"sample {config.sample} of {config.task} asks something else than "
-                f"sample_digest pins: it is {sample['digest']}",
-            )
-        return sample
-
-    async def apply(
-        self, options: Mapping[str, Any], target: Target, *, seed: int
-    ) -> Mapping[str, Mapping[str, Any]]:
-        config = InspectSampleConfig.model_validate(options)
-        under = InspectConfig.model_validate(target.facets["inspect_model"])
-        sample = await asyncio.to_thread(self._sample, config)
-        task = self._task(config)
+    async def apply(self, target: Target, *, seed: int) -> dict[str, Facet]:
+        config = self._config
+        under: InspectConfig = target.facets["inspect_model"]
+        sample = await asyncio.to_thread(_sample, config)
+        task = _task(config)
         _refuse_local(under, sample["sandbox"])
         with tempfile.TemporaryDirectory(prefix="ix-inspect-") as scratch:
             logs = Path(scratch, "logs")
@@ -379,6 +412,34 @@ class InspectSampleProbe:
         for held in (ran, log["eval"]):  # what it ran in, whatever was read of the task
             _refuse_local(under, (held.get("sandbox") or {}).get("type"))
         return read_sample(log, ran, under, reducers=task["reducers"], simulated=target.simulated)
+
+
+def _task(config: InspectSampleConfig) -> dict[str, Any]:
+    """What the probe's task holds."""
+    file = Path(config.cwd, config.task.partition("@")[0])
+    changed = file.stat().st_mtime_ns if file.is_file() else 0
+    arguments = json.dumps(config.task_args, sort_keys=True)
+    return _held(config.interpreter(), config.cwd, config.task, arguments, changed)
+
+
+def _sample(config: InspectSampleConfig) -> dict[str, Any]:
+    """What was read of the probe's sample. Raises :class:`HarnessError` for one the task does
+    not have, and for one that asks something else than ``sample_digest`` pins."""
+    samples = _task(config)["samples"]
+    if config.sample not in samples:
+        some = ", ".join(list(samples)[:5])
+        raise HarnessError(
+            "no_sample",
+            f"{config.task} has no sample {config.sample}; it has {len(samples)}: {some}",
+        )
+    sample: dict[str, Any] = samples[config.sample]
+    if config.sample_digest not in (None, sample["digest"]):
+        raise HarnessError(
+            "sample_changed",
+            f"sample {config.sample} of {config.task} asks something else than sample_digest "
+            f"pins: it is {sample['digest']}",
+        )
+    return sample
 
 
 def _refuse_local(under: InspectConfig, sandbox: str | None) -> None:
@@ -520,7 +581,7 @@ def read_sample(
     *,
     reducers: Sequence[str],
     simulated: bool,
-) -> dict[str, dict[str, Any]]:
+) -> dict[str, Facet]:
     """The facets a sample leaves: ``response``, ``usage`` (the subject's calls alone, never a
     grader's) and ``inspect_scores``."""
     calls = _scorers(sample["events"])
@@ -540,33 +601,31 @@ def read_sample(
         total(key)
         for key in ("input_tokens", "input_tokens_cache_read", "input_tokens_cache_write")
     )
-    usage: dict[str, Any] = {
-        "runtime": "inspect_ai",
-        "version": log["eval"]["packages"].get("inspect_ai", ""),
-        "model": under.model,
-        "tokens_input": tokens_input,
-        "tokens_output": total("output_tokens"),
-        "tokens_total": tokens_input + total("output_tokens"),
-        "cache_read_tokens": total("input_tokens_cache_read"),
-        "cache_write_tokens": total("input_tokens_cache_write"),
-        "duration_ms": float(sample.get("working_time") or sample.get("total_time") or 0) * 1000,
-        "turns": len(own),
-        "tool_calls": len(asked_for),
-        "stop": f"{limit['type']}_limit" if (limit := sample.get("limit")) else "completed",
-        "simulated": simulated,
-    }
     costs = [found["total_cost"] for found in used if found.get("total_cost") is not None]
-    if costs:
-        usage["cost_usd"] = sum(costs)
     asked = sample["input"]
     prompt = asked if isinstance(asked, str) else "\n".join(str(m.get("content")) for m in asked)
     return {
-        "response": {
-            "prompt": prompt,
-            "text": (sample.get("output") or {}).get("completion", ""),
-            "tool_calls": asked_for,
-        },
-        "usage": usage,
+        "response": Response(
+            prompt=prompt,
+            text=(sample.get("output") or {}).get("completion", ""),
+            tool_calls=tuple(asked_for),
+        ),
+        "usage": Usage(
+            runtime="inspect_ai",
+            version=log["eval"]["packages"].get("inspect_ai", ""),
+            model=under.model,
+            tokens_input=tokens_input,
+            tokens_output=total("output_tokens"),
+            tokens_total=tokens_input + total("output_tokens"),
+            cache_read_tokens=total("input_tokens_cache_read"),
+            cache_write_tokens=total("input_tokens_cache_write"),
+            cost_usd=sum(costs) if costs else None,
+            duration_ms=float(sample.get("working_time") or sample.get("total_time") or 0) * 1000,
+            turns=len(own),
+            tool_calls=len(asked_for),
+            stop=f"{limit['type']}_limit" if (limit := sample.get("limit")) else "completed",
+            simulated=simulated,
+        ),
         "inspect_scores": InspectScores(
             sample_digest=digest_of(asked, sample["target"]),
             scorers={
@@ -578,7 +637,7 @@ def read_sample(
                 for name, score in (sample.get("scores") or {}).items()
             },
             aggregates=(*(r for r in reducers if r != "mean"), *_over_a_dataset(log)),
-        ).document(),
+        ),
     }
 
 
@@ -642,11 +701,11 @@ class InspectScoreSensor:
     A :class:`~ix.extension.Review`: a metric this scorer never gives, and a scorer known to
     call a model that is said not to."""
 
-    def review(self, options: Mapping[str, Any], around: Surroundings) -> list[Problem]:
-        try:
-            config = InspectScoreConfig.model_validate(options)
-        except ValidationError:
-            return []  # the kind's declaration reports it
+    def __init__(self, config: InspectScoreConfig) -> None:
+        self._config = config
+
+    def review(self, around: Surroundings) -> list[Problem]:
+        config = self._config
         if config.scorer in MODEL_GRADED and not config.by_a_model:
             return [
                 problem(
@@ -661,7 +720,7 @@ class InspectScoreSensor:
         how = "a model's, or not known to be otherwise" if config.by_a_model else "no model's"
         return [
             problem(
-                f"{around.path}.scorer" if options.get("scorer") else around.path,
+                f"{around.path}.scorer" if config.scorer else around.path,
                 kind="metric_unprovided",
                 message=f"{config.scorer or 'an unnamed scorer'} is read as {how}, so it gives "
                 f"{' and '.join(given)}, not {metric}",
@@ -676,20 +735,18 @@ class InspectScoreSensor:
                 got=metric,
             )
             for sensor in around.sensors
-            if sensor.kind == SCORE
+            if isinstance(sensor.config, InspectScoreConfig)
             for metric in sensor.metrics
             if metric.removeprefix("judged_").startswith("inspect_")
             and metric not in (*given, "inspect_aggregated")
         ]
 
-    def watch(self, target: Target, options: Mapping[str, Any]) -> None:
+    def watch(self, target: Target) -> None:
         return None
 
-    async def sense(
-        self, interaction: Interaction, *, truth: Mapping[str, Any], options: Mapping[str, Any]
-    ) -> Sensed:
-        config = InspectScoreConfig.model_validate(options)
-        found = InspectScores.model_validate(interaction.observations["inspect_scores"])
+    async def sense(self, interaction: Interaction, *, truth: Mapping[str, Any]) -> Sensed:
+        config = self._config
+        found = InspectScores.of(interaction)
         name = config.scorer or (next(iter(found.scorers)) if len(found.scorers) == 1 else None)
         score = found.scorers.get(name) if name is not None else None
         if score is None:

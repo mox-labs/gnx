@@ -39,8 +39,8 @@ def _check(probe: dict[str, Any], **changes: Any) -> dict[str, Any]:
         "name": "a-check",
         "question": "Does the command succeed?",
         "genre": "check",
-        "subjects": {"api": {"kind": "http", "url": "http://127.0.0.1:9"}},
-        "probes": [{"id": "run", "kind": "command", **probe}],
+        "subjects": {"api": {"type": "http", "url": "http://127.0.0.1:9"}},
+        "probes": [{"id": "run", "type": "command", **probe}],
         "primary": {"metric": "exited_ok"},
         **changes,
     }
@@ -180,8 +180,8 @@ class TestValidation:
 
     def test_a_primary_that_is_not_a_boolean_is_refused(self, vocabulary: Vocabulary) -> None:
         data = _check({"command": _python("pass")}, primary={"metric": "tests_pass_share"})
-        data["probes"] = [{"id": "ask", "kind": "prompt", "prompt": "Write f."}]
-        data["subjects"] = {"agent": {"kind": "agent-session", "runtime": "mock"}}
+        data["probes"] = [{"id": "ask", "type": "prompt", "prompt": "Write f."}]
+        data["subjects"] = {"agent": {"type": "agent-session", "runtime": "mock"}}
         found = {(p.path, p.kind) for p in examine(data, vocabulary).problems}
         assert ("primary.metric", "metric_shape") in found
 
@@ -239,7 +239,7 @@ class TestTheCommand:
     ) -> None:
         failing = {"command": _python("import sys; sys.exit(3)")}
         assert self._run(write_experiment, failing).indication == "fails"
-        report = self._run(write_experiment, failing, sensors=[{"kind": "exit-status", "code": 3}])
+        report = self._run(write_experiment, failing, sensors=[{"type": "exit-status", "code": 3}])
         assert report.indication == "holds"
 
     def test_one_that_overruns_is_the_harnesss_and_inconclusive(

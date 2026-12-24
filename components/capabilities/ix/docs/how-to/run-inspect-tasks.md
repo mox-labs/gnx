@@ -27,16 +27,16 @@ question: Does the solver that works the sum out pass more samples than the mode
 genre: compare
 control: alone
 subjects:
-  alone: {kind: inspect, model: mockllm/model}
-  works-it-out: {kind: inspect, model: mockllm/model, solver: arith.py@adds}
+  alone: {type: inspect, model: mockllm/model}
+  works-it-out: {type: inspect, model: mockllm/model, solver: arith.py@adds}
 comparison: superiority
 primary: {metric: inspect_passed}
 metrics: [tokens_total]
-sensors: [{kind: inspect-score, scorer: match}]
+sensors: [{type: inspect-score, scorer: match}]
 repeats: 5
 probes:
-  - {id: s1, kind: inspect-sample, task: arith.py@sums, sample: s1, python: .venv/bin/python, files: [arith.py]}
-  - {id: s2, kind: inspect-sample, task: arith.py@sums, sample: s2, python: .venv/bin/python, files: [arith.py]}
+  - {id: s1, type: inspect-sample, task: arith.py@sums, sample: s1, python: .venv/bin/python, files: [arith.py]}
+  - {id: s2, type: inspect-sample, task: arith.py@sums, sample: s2, python: .venv/bin/python, files: [arith.py]}
 ```
 
 ```bash
@@ -92,7 +92,7 @@ model under test grade its own answer. ix refuses that reading. Give one:
 
 ```yaml
 subjects:
-  model: {kind: inspect, model: openai/gpt-5, model_roles: {grader: anthropic/claude-sonnet-4-5}}
+  model: {type: inspect, model: openai/gpt-5, model_roles: {grader: anthropic/claude-sonnet-4-5}}
 ```
 
 `tokens_total` and the rest of `usage` count the subject's calls alone, never the grader's.
@@ -143,5 +143,5 @@ scored and not lost.
 - **Spans stay in Inspect's process**, so an `evaluator` that reads them (`ToolCorrectness`,
   `TrajectoryMatch`) is refused on an `inspect` subject. `tool-usage` reads the calls instead.
 
-Next: [kinds](../reference/kinds.md) for every option, [evaluating an agent](evaluate-an-agent.md) for
+Next: [types](../reference/types.md) for every option, [evaluating an agent](evaluate-an-agent.md) for
 an agent that is not an Inspect task, and `ix --skill -r inspect`.

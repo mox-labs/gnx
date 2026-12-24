@@ -134,7 +134,7 @@ def _at(old: str, *, after: str = "") -> tuple[list[int], list[int]]:
 
 def _mutant(old: str, new: str, *, after: str = "", **more: Any) -> dict[str, Any]:
     start, end = _at(old, after=after)
-    return {"kind": "mutant", "file": SCOPE, "start": start, "end": end, "original": old,
+    return {"type": "mutant", "file": SCOPE, "start": start, "end": end, "original": old,
             "replacement": new, "operator": "hand/swap", **more}  # fmt: skip
 
 
@@ -143,7 +143,7 @@ def _suite(experiment: Path, tree: Path, **options: Any) -> dict[str, Any]:
         return os.path.relpath(path, experiment)
 
     return {
-        "kind": "test-suite",
+        "type": "test-suite",
         "root": relative(tree),
         "command": [sys.executable, "-m", "pytest", "tests", "-q", "-p", "no:cacheprovider"],
         "tests": [relative(tree / "tests")],
@@ -822,7 +822,7 @@ def test_a_probe_file_reads_back_as_the_mutant_it_was_written_from() -> None:
     mutant = Mutant(file=SCOPE, key="op:0", operator="op", start=(2, 4), end=(2, 9),
                     original='"é\\n"', replacement="'ü: \\t'", file_digest="sha256:x")  # fmt: skip
     read = yaml.safe_load(probe_file(mutant, source="acme.v1.mutant-source", seed=1))
-    assert read == {"kind": "mutant", "options": mutant.options()}
+    assert read == {"type": "mutant", "options": mutant.options()}
 
 
 # --- the read side ---------------------------------------------------------------------------

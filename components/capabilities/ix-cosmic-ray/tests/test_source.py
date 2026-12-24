@@ -17,11 +17,13 @@ from typing import TYPE_CHECKING, Any
 import ix
 import matrix
 import yaml
+from click.testing import CliRunner
 from cosmic_ray.mutating import mutate_code
 from cosmic_ray.plugins import get_operator
+from ix.adapters._in.cli import main as cli
 from ix.composition import Root
 from ix.composition.settings import IxSettings
-from ix.extension import MUTANT_SOURCE, MutantSource
+from ix.extension import GENRE, MUTANT_SOURCE, MutantSource
 
 import ix_cosmic_ray
 from ix_cosmic_ray import TYPE_URL, build, register
@@ -156,7 +158,7 @@ def _suite(tmp_path: Path) -> Path:
         "genre": "mutation-score",
         "subjects": {
             "suite": {
-                "kind": "test-suite",
+                "type": "test-suite",
                 "root": "../tree",
                 "command": [
                     sys.executable,
@@ -183,7 +185,7 @@ def test_ix_samples_with_it_and_runs_what_it_made(tmp_path: Path) -> None:
     cosmic-ray's, recorded with cosmic-ray's version, and a run of it kills what the tests
     assert."""
     registry = matrix.default_registry(
-        points={*matrix.MATRIX_POINTS, *ix.extension.POINTS.values(), MUTANT_SOURCE}
+        points={*matrix.MATRIX_POINTS, *ix.extension.POINTS.values(), GENRE, MUTANT_SOURCE}
     )
     assert (MUTANT_SOURCE, TYPE_URL) in registry
     settings = matrix.Config[IxSettings](client=IxSettings(), matrix=matrix.MatrixConfig())
@@ -201,6 +203,13 @@ def test_ix_samples_with_it_and_runs_what_it_made(tmp_path: Path) -> None:
     assert read["read"] == found["sampled"] and read["killed"] >= read["read"] // 2, read
     record = json.loads((experiment / "mutation" / "population.json").read_text())
     assert all(":core/" in mutant for mutant in record["sampled"])
+
+
+def test_the_command_says_where_a_census_came_from(tmp_path: Path) -> None:
+    """A sample of every mutant once ran into the word after it: ``(every one: a census)from``."""
+    said = CliRunner().invoke(cli, ["mutants", "sample", str(_suite(tmp_path))])
+    assert said.exit_code == 0, said.output
+    assert f"(every one: a census) from {TYPE_URL}" in " ".join(said.output.split())
 
 
 def test_the_published_surface_is_pinned() -> None:

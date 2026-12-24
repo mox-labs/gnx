@@ -15,10 +15,11 @@ have tried at least one.
 
 from __future__ import annotations
 
-from typing import Literal, Self
+from typing import ClassVar, Literal, Self
 
 from pydantic import Field, model_validator
 
+from ix.domain.facets import Facet
 from ix.domain.schema import Record
 
 
@@ -40,9 +41,10 @@ class Counterexample(Record):
     artifact: str = ""
 
 
-class Campaign(Record):
+class Campaign(Facet):
     """What one campaign found: the facet ``campaign``."""
 
+    facet: ClassVar[str] = "campaign"
     schema_: Literal["ix.v1.campaign"] = Field(default="ix.v1.campaign", alias="schema")
     #: The tool that searched, and its version where it says.
     tool: str

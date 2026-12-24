@@ -4,9 +4,9 @@ It names its **genre** (the decision the answer informs), its **subjects**, its 
 the metric that decides and the decision parameters the genre asks for; the genre supplies
 the rest. A genre constrains values, never the shape of this record.
 
-A subject, a probe, a sensor and the environment each name a *kind*; the keys beside
-``kind`` are that kind's options, held to the kind's declaration. A key starting with ``x-``
-is a note and is not checked.
+A subject, a probe, a sensor and the environment each choose an adapter by ``type:``; the keys
+beside it are that adapter's options, held to its config. A key starting with ``x-`` is a note
+and is not checked.
 
 **Two reductions.** ``statistic`` reduces one trial's observation to a number (the p99 of a
 latency histogram); ``estimator`` combines the trials' numbers (their mean, or the rate of a
@@ -20,8 +20,8 @@ from collections.abc import Mapping
 from itertools import product
 from typing import Annotated, Any, Literal
 
-from pydantic import AfterValidator, Field, field_validator, model_validator
-from pydantic_core import PydanticCustomError
+from pydantic import AfterValidator, Field, ValidationError, field_validator, model_validator
+from pydantic_core import InitErrorDetails, PydanticCustomError
 
 from ix.domain import schema
 from ix.domain.schema import Record, canonical
@@ -188,11 +188,25 @@ class Guardrail(Record):
         return self
 
 
-def _fold(data: Any, reserved: frozenset[str]) -> Any:
-    """Gather the keys beside ``kind`` into ``options``.
+def _says_kind(entry: Any) -> bool:
+    return isinstance(entry, Mapping) and "kind" in entry and "type" not in entry
 
-    An author writes ``{kind: process, command: [...]}``; the record holds
-    ``kind`` and ``options: {command: [...]}``.
+
+def _renamed(loc: tuple[str | int, ...], kind: Any, more: str = "") -> ValidationError:
+    """An entry that says ``kind:``, as every one did before ix 0.13."""
+    said = PydanticCustomError(
+        "renamed_key", "{said}", {"said": f"`kind` is now `type`: write type: {kind}{more}"}
+    )
+    return ValidationError.from_exception_data(
+        "Experiment", [InitErrorDetails(type=said, loc=loc, input=kind)]
+    )
+
+
+def _fold(data: Any, reserved: frozenset[str]) -> Any:
+    """Gather the keys beside ``type`` into ``options``.
+
+    An author writes ``{type: process, command: [...]}``; the record holds
+    ``type`` and ``options: {command: [...]}``.
     """
     if not isinstance(data, Mapping):
         return data
@@ -207,38 +221,36 @@ def _fold(data: Any, reserved: frozenset[str]) -> Any:
 
 
 class SubjectConfig(Record):
-    """One subject as the experiment configures it: the subject kind it is (a registered
-    type) and that kind's options. The configuration under test.
+    """One subject as the experiment writes it: its type and that type's options. The
+    configuration under test."""
 
-    """
-
-    kind: str = Field(min_length=1)
+    type: str = Field(min_length=1)
     description: str = ""
     options: dict[str, Any] = {}
 
     @model_validator(mode="before")
     @classmethod
     def _options(cls, data: Any) -> Any:
-        return _fold(data, frozenset({"kind", "description", "options"}))
+        return _fold(data, frozenset({"type", "description", "options"}))
 
 
 class ProbeConfig(Record):
-    """One probe as the experiment configures it: the probe kind that says what applying
-    it means (a registered type) and that kind's options.
+    """One probe as the experiment writes it: its type, which says what applying it means, and
+    that type's options.
 
     ``truth`` is reference data a sensor measures against (an expected skill, test cases).
     It never reaches the subject.
     """
 
     id: str = ""
-    kind: str = Field(min_length=1)
+    type: str = Field(min_length=1)
     truth: dict[str, Any] = {}
     options: dict[str, Any] = {}
 
     @model_validator(mode="before")
     @classmethod
     def _options(cls, data: Any) -> Any:
-        return _fold(data, frozenset({"id", "kind", "truth", "options"}))
+        return _fold(data, frozenset({"id", "type", "truth", "options"}))
 
 
 #: Where probes are read from when the experiment writes none inline: this folder beside the
@@ -249,7 +261,7 @@ PROBES_FOLDER = "probes"
 PROBE_SUFFIXES = (".md", ".yaml", ".yml")
 
 #: The keys a probe file uses for the probe itself; every other key is the probe's truth.
-_PROBE_KEYS = frozenset({"id", "kind", "truth", "options", "body", "prompt"})
+_PROBE_KEYS = frozenset({"id", "type", "truth", "options", "body", "prompt"})
 
 
 class ProbeFile(Record):
@@ -257,14 +269,14 @@ class ProbeFile(Record):
     frontmatter, then the prompt) or a YAML file.
 
     The text after a markdown file's frontmatter, its ``body``, is the ``prompt``. ``id``
-    (default: the file's name without its suffix), ``kind`` (default ``prompt``) and
+    (default: the file's name without its suffix), ``type`` (default ``prompt``) and
     ``options`` are the probe's own; every other key is its truth, beside any written
     under ``truth:``. A ``prompt`` probe's text is its ``prompt`` option even when empty, so
     validation can say it is missing.
     """
 
     id: str = ""
-    kind: str = Field(default="prompt", min_length=1)
+    type: str = Field(default="prompt", min_length=1)
     truth: dict[str, Any] = {}
     options: dict[str, Any] = {}
     prompt: str | None = Field(default=None, alias="body")
@@ -274,6 +286,8 @@ class ProbeFile(Record):
     def _truth(cls, data: Any) -> Any:
         if not isinstance(data, Mapping):
             return data
+        if _says_kind(data):
+            raise _renamed(("kind",), data["kind"])
         rest = {key: value for key, value in data.items() if key not in _PROBE_KEYS}
         written = data.get("truth", {})
         if not rest or not isinstance(written, Mapping):
@@ -284,35 +298,35 @@ class ProbeFile(Record):
     def config(self) -> ProbeConfig:
         """The probe as the same probe written inline would be."""
         options = dict(self.options)
-        if self.prompt is not None and (self.prompt.strip() or self.kind == "prompt"):
+        if self.prompt is not None and (self.prompt.strip() or self.type == "prompt"):
             options["prompt"] = self.prompt
-        return ProbeConfig(id=self.id, kind=self.kind, truth=self.truth, options=options)
+        return ProbeConfig(id=self.id, type=self.type, truth=self.truth, options=options)
 
 
 class SensorConfig(Record):
-    """A sensor the author names, as a sensor kind (a registered type) and its options: to
-    give it options, or to say which of two sensors provides a metric both could."""
+    """A sensor the author names, as its type and options: to give it options, or to say which
+    of two sensors provides a metric both could."""
 
-    kind: str = Field(min_length=1)
+    type: str = Field(min_length=1)
     options: dict[str, Any] = {}
 
     @model_validator(mode="before")
     @classmethod
     def _options(cls, data: Any) -> Any:
-        return _fold(data, frozenset({"kind", "options"}))
+        return _fold(data, frozenset({"type", "options"}))
 
 
 class EnvironmentConfig(Record):
     """What must be up before the trials and down after them, and is not under test: the
-    environment kind (a registered type) and its options."""
+    environment's type and its options."""
 
-    kind: str = Field(default="none", min_length=1)
+    type: str = Field(default="none", min_length=1)
     options: dict[str, Any] = {}
 
     @model_validator(mode="before")
     @classmethod
     def _options(cls, data: Any) -> Any:
-        return _fold(data, frozenset({"kind", "options"}))
+        return _fold(data, frozenset({"type", "options"}))
 
 
 def _shape_slip(error_type: str, message: str) -> PydanticCustomError:
@@ -361,8 +375,30 @@ class Experiment(Record):
     seed: int | None = Field(default=None, ge=0)
     #: How many trials a run carries out at once: 1, one at a time, unless written. A
     #: condition of the run, so it is in the plan's digest; writing 1 digests as leaving it
-    #: out. Above 1 is refused where a kind, a deciding metric or the genre forbids overlap.
+    #: out. Above 1 is refused where a type, a deciding metric or the genre forbids overlap.
     trials_in_flight: int = Field(default=1, ge=1)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _typed(cls, data: Any) -> Any:
+        """Say once, of the first entry that says ``kind:``, what every one that does says now."""
+        if not isinstance(data, Mapping):
+            return data
+        held: list[tuple[tuple[str | int, ...], Any]] = [
+            (("environment",), data.get("environment"))
+        ]
+        for key in ("subjects", "probes", "sensors"):
+            listed = data.get(key)
+            if isinstance(listed, Mapping):
+                held += [((key, name), entry) for name, entry in listed.items()]
+            elif isinstance(listed, list | tuple):
+                held += [((key, index), entry) for index, entry in enumerate(listed)]
+        said = [(at, entry["kind"]) for at, entry in held if _says_kind(entry)]
+        if said:
+            at, kind = said[0]
+            more = f" (this file says it {len(said)} times)" if len(said) > 1 else ""
+            raise _renamed((*at, "kind"), kind, more)
+        return data
 
     @field_validator("subjects", mode="before")
     @classmethod
@@ -370,8 +406,8 @@ class Experiment(Record):
         if isinstance(value, list):
             raise _shape_slip(
                 "dict_type",
-                "subjects is a mapping of each subject's name to its kind and options, not a "
-                "list: subjects: {<name>: {kind: <subject kind>, ...}}",
+                "subjects is a mapping of each subject's name to its type and options, not a "
+                "list: subjects: {<name>: {type: process, ...}}",
             )
         return value
 
@@ -422,17 +458,18 @@ class Experiment(Record):
                 data.pop(field, None)
             for subject in data.get("subjects", {}).values():
                 subject.pop("description", None)
-            data = _unnoted(data)
+            data["subjects"] = {k: _unnoted(entry) for k, entry in data["subjects"].items()}
+            for key in ("probes", "sensors"):
+                data[key] = [_unnoted(entry) for entry in data.get(key, ())]
+            data["environment"] = _unnoted(data.get("environment", {}))
         return schema.digest(data)
 
 
-def _unnoted(value: Any) -> Any:
-    """``value`` without any key that is a note (``x-``), at any depth."""
-    if isinstance(value, dict):
-        return {k: _unnoted(v) for k, v in value.items() if not str(k).startswith("x-")}
-    if isinstance(value, list):
-        return [_unnoted(item) for item in value]
-    return value
+def _unnoted(entry: dict[str, Any]) -> dict[str, Any]:
+    """``entry`` without the notes (``x-``) beside its options. One deeper stays: whether it is
+    a note or data (a header ``x-mode``) only the adapter's config says."""
+    options = {k: v for k, v in entry.get("options", {}).items() if not str(k).startswith("x-")}
+    return {**entry, "options": options}
 
 
 def cells(factors: dict[str, tuple[Level, ...]]) -> tuple[dict[str, Level], ...]:

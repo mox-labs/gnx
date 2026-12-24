@@ -1,7 +1,0 @@
-schema: ix.v1.kind
-name: ix.v1.sensor.wall-time
-summary: How long the command a probe ran took.
-overlap: forbidden
-needs: [output]
-metrics:
-  - {name: wall_time, unit: ms, direction: lower, shape: scalar, contended: true, description: "from starting the command to its exit, its start-up included"}

@@ -21,10 +21,11 @@ import sys
 import time
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, ClassVar
+from typing import TYPE_CHECKING, Annotated, Any, ClassVar
 
 import pytest
 import yaml
+from gnx.config import Config as GnxConfig
 from gnx.errors import ConfigError as GnxConfigError
 from gnx.registry import Extension
 from ix_fakes import (
@@ -32,9 +33,11 @@ from ix_fakes import (
     FakeLoad,
     FakeSubject,
     FakeTiming,
-    declare_a_probe,
     experiment,
     fake_registry,
+    shipped,
+    shipped_types,
+    stand_for,
 )
 from matrix import (
     Config,
@@ -45,6 +48,7 @@ from matrix import (
 )
 from matrix.adapters._out.stores.jsonl import JsonlStoreConfig
 from matrix.testing import ConstructStoreConformance, ObserverConformance
+from pydantic import Field
 
 import ix
 from ix.adapters._in.matrix_components import (
@@ -64,14 +68,14 @@ from ix.composition import RUNS_DIRECTORY, Root
 from ix.composition.entry_point import register_run_path
 from ix.composition.settings import IxSettings
 from ix.domain import schema
-from ix.domain.kind import Metric
 from ix.domain.ports import Liveness, Preflight, Sensed
 from ix.domain.report import report as build_report
 from ix.domain.run import CALIBRATION, Failure, HarnessError, Interaction, Reading, Target
-from ix.extension import POINTS
+from ix.domain.types import SPECS, Metric
+from ix.extension import GENRE, POINTS, Files, SensorSpec, SubjectSpec
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncIterator, Mapping
+    from collections.abc import AsyncIterator
 
     from gnx.problems import Problem
     from matrix import ConstructStore, Observer
@@ -320,7 +324,7 @@ class TestWhatCallersRelyOn:
             on_event=lambda name, fields: seen.setdefault(name, set()).update(fields),
         )
         assert {name: fields for name, fields in seen.items() if name.startswith("ix.")} == {
-            "ix.environment.up": {"kind", "services"},
+            "ix.environment.up": {"type", "services"},
             "ix.trial.start": {"seq", "total", "subject", "role", "probe", "cell"},
             "ix.trial.end": {"seq", "total", "subject", "role", "failure", "duration_ms"},
             "ix.sense.end": {"readings", "interactions"},
@@ -713,13 +717,13 @@ class TestAReadingOfTheWrongShape:
         to values raised out of the sense step, failing every reading of the run."""
 
         class Odd:
-            def watch(self, target: Target, options: Any) -> None:
+            def watch(self, target: Target) -> None:
                 return None
 
-            async def sense(self, interaction: Any, *, truth: Any, options: Any) -> Any:
+            async def sense(self, interaction: Any, *, truth: Any) -> Any:
                 return given
 
-        measured = await running.measure(Odd(), self._INTERACTION, {}, {})
+        measured = await running.measure(Odd(), self._INTERACTION, {})
         assert isinstance(measured, Failure)
         assert (measured.owner, measured.reason) == ("sensor", "shape")
 
@@ -732,17 +736,19 @@ class TestAReadingOfTheWrongShape:
 class _Overrunning:
     """A load probe that takes far longer than the budget it declares."""
 
-    def budget_s(self, options: Any) -> float:
+    def __init__(self, config: Any) -> None: ...
+
+    def budget_s(self) -> float:
         return 0.05
 
-    async def apply(self, options: Any, target: Target, *, seed: int) -> Any:
+    async def apply(self, target: Target, *, seed: int) -> Any:
         await asyncio.sleep(30)
 
 
 class _BlindSensor:
     """A sensor whose watch cannot begin."""
 
-    def watch(self, target: Target, options: Any) -> Any:
+    def watch(self, target: Target) -> Any:
         @asynccontextmanager
         async def watching() -> AsyncIterator[dict[str, Any]]:
             raise RuntimeError("the counter could not be opened")
@@ -750,7 +756,7 @@ class _BlindSensor:
 
         return watching()
 
-    async def sense(self, interaction: Any, *, truth: Any, options: Any) -> Any:
+    async def sense(self, interaction: Any, *, truth: Any) -> Any:
         return {}
 
 
@@ -760,7 +766,7 @@ class _FailingEnvironment:
     def __init__(self) -> None:
         self.asked = 0
 
-    async def up(self, environment: Any, *, base: str, scope: Any) -> Any:
+    async def up(self, *, base: str, scope: Any) -> Any:
         return {"upstream": {"pid": 1}}
 
     async def lost(self, bindings: Any) -> str | None:
@@ -813,7 +819,7 @@ class TestWhoseFailureAtTheEdges:
     def test_a_defect_in_ix_raises_out_of_the_trial_instead_of_becoming_data(
         self, write_experiment: Write
     ) -> None:
-        """A sensor the design selected that the kit does not hold is ix's own mistake: the
+        """A type the design uses that the kit does not hold is ix's own mistake: the
         trial does not start, and nothing is recorded as anyone's failure."""
         LOG.clear()
         root = Root(registry=fake_registry())
@@ -825,13 +831,10 @@ class TestWhoseFailureAtTheEdges:
             examined, root.vocabulary(file.parent), None, run="r", base=str(file.parent),
             now="", version="", exploratory=True,
         )  # fmt: skip
-        kit = running.Kit(
-            subjects={schema.url("subject", "process"): FakeSubject()},
-            probes={schema.url("probe", "http-load"): FakeLoad()},
-            sensors={},
-            environments={},
+        kit = dataclasses.replace(running.equip(
+            running.setup_of(prepared.manifest), root.types(), root._adapter,
             clock_ns=time.time_ns,
-        )
+        ), types={})  # fmt: skip
         with pytest.raises(KeyError):
             asyncio.run(
                 running.invoke(
@@ -846,7 +849,7 @@ class TestWhoseFailureAtTheEdges:
         data = experiment()
         data["subjects"]["candidate"]["command"] = ["./proxy-typo"]
         file = write_experiment(data)
-        registry = fake_registry(subject=lambda: ProcessSubject(MatrixLauncher()))
+        registry = fake_registry(subject=lambda config: ProcessSubject(config, MatrixLauncher()))
         with pytest.raises(ix.ConfigError, match="subjects.candidate: './proxy-typo'") as refused:
             Root(registry=registry).run(file, exploratory=True)
         assert refused.value.exit_code == 3
@@ -860,7 +863,7 @@ class _StuckSensor:
     def __init__(self) -> None:
         self.begun = asyncio.Event()
 
-    def watch(self, target: Target, options: Any) -> Any:
+    def watch(self, target: Target) -> Any:
         @asynccontextmanager
         async def watching() -> AsyncIterator[dict[str, Any]]:
             self.begun.set()
@@ -869,7 +872,7 @@ class _StuckSensor:
 
         return watching()
 
-    async def sense(self, interaction: Any, *, truth: Any, options: Any) -> Any:
+    async def sense(self, interaction: Any, *, truth: Any) -> Any:
         return {}
 
 
@@ -889,7 +892,9 @@ class _Held:
 
 
 class _HeldSubject:
-    def reach(self, name: str, subject: Any, *, base: str) -> _Held:
+    def __init__(self, config: Any) -> None: ...
+
+    def reach(self, name: str, *, base: str) -> _Held:
         return _Held(name)
 
 
@@ -901,7 +906,8 @@ def test_a_trial_cancelled_mid_flight_by_matrix_still_releases_its_subject(
     returns."""
     monkeypatch.setattr(matrix_runs, "GRACE_S", 0.05)
     LOG.clear()
-    root = Root(registry=fake_registry())
+    sensor = _StuckSensor()
+    root = Root(registry=fake_registry(subject=_HeldSubject, sensor=lambda: sensor))
     file = write_experiment(experiment())
     vocabulary = root.vocabulary(file.parent)
     examined = ix.application.experiments.examine(yaml.safe_load(file.read_text()), vocabulary)
@@ -909,13 +915,8 @@ def test_a_trial_cancelled_mid_flight_by_matrix_still_releases_its_subject(
         examined, vocabulary, None, run="r", base=str(file.parent), now="", version="",
         exploratory=True,
     )  # fmt: skip
-    sensor = _StuckSensor()
-    kit = running.Kit(
-        subjects={schema.url("subject", "process"): _HeldSubject()},
-        probes={schema.url("probe", "http-load"): FakeLoad()},
-        sensors={schema.url("sensor", "timing"): sensor},
-        environments={schema.url("environment", "none"): NoEnvironment()},
-        clock_ns=time.time_ns,
+    kit = running.equip(
+        running.setup_of(prepared.manifest), root.types(), root._adapter, clock_ns=time.time_ns
     )
 
     async def cancelled_mid_trial() -> list[str]:
@@ -943,7 +944,7 @@ def test_a_trial_cancelled_mid_flight_by_matrix_still_releases_its_subject(
 class _LeakyEnvironment:
     """An environment whose deferred stop raises: what it started may be left running."""
 
-    async def up(self, environment: Any, *, base: str, scope: Any) -> Any:
+    async def up(self, *, base: str, scope: Any) -> Any:
         def stop() -> None:
             raise RuntimeError("the upstream would not stop")
 
@@ -969,13 +970,15 @@ class TestWhatTheRecordSaysWentWrong:
         """Without ix's components in the registry the run cannot be wired: matrix's config
         error reaches the caller as ix's, not as an unclassified failure."""
         registry = default_registry(discover=False)
-        for point in POINTS.values():
-            registry.add_point(point)
-        adapters = {"subject": ("process", FakeSubject), "probe": ("http-load", FakeLoad),
-                    "sensor": ("timing", FakeTiming),
-                    "environment": ("none", NoEnvironment)}  # fmt: skip
-        for family, (name, build) in adapters.items():
-            registry.register(POINTS[family], schema.url(family, name), build)
+        for port, point in POINTS.items():
+            registry.add_point(point, declares=SPECS[port])
+        registry.add_point(GENRE)
+        for entry in shipped().entries(GENRE):
+            registry.register(GENRE, entry.type_url, entry.build)
+        stand_for(registry, "subject", "process", FakeSubject)
+        stand_for(registry, "probe", "http-load", FakeLoad)
+        stand_for(registry, "sensor", "timing", FakeTiming)
+        stand_for(registry, "environment", "none", NoEnvironment)
         file = write_experiment(experiment())
         with pytest.raises(ix.ConfigError) as failed:
             Root(registry=registry).run(file, exploratory=True)
@@ -987,13 +990,11 @@ class TestABrokenExtension:
     def test_an_adapter_that_cannot_be_built_fails_only_the_run_that_uses_it(
         self, write_experiment: Write
     ) -> None:
-        def needs_a_client(*, s3_client: Any) -> Any:
+        def needs_a_client(config: Any, *, s3_client: Any) -> Any:
             return s3_client
 
         registry = fake_registry()
-        registry.register(
-            POINTS["sensor"], "ix.v1.sensor.memory", needs_a_client, needs={"s3_client"}
-        )
+        stand_for(registry, "sensor", "memory", needs_a_client, needs={"s3_client"})
         root = Root(registry=registry)
         plain = root.run(write_experiment(experiment(), "plain"), exploratory=True)
         assert plain.status == "completed"
@@ -1008,51 +1009,46 @@ class TestABrokenExtension:
         """Regression: an adapter whose ``needs`` nothing supplies was listed as
         runnable, ``validate`` said nothing and ``plan`` said runnable; only ``run`` refused."""
 
-        def needs_a_client(*, s3_client: Any) -> Any:
+        def needs_a_client(config: Any, *, s3_client: Any) -> Any:
             return s3_client
 
         registry = fake_registry()
-        registry.register(
-            POINTS["sensor"], "ix.v1.sensor.memory", needs_a_client, needs={"s3_client"}
-        )
+        stand_for(registry, "sensor", "memory", needs_a_client, needs={"s3_client"})
         root = Root(registry=registry)
-        found = root.kinds()
-        assert "ix.v1.sensor.memory" not in found.runnable
-        assert "s3_client" in found.unbuildable["ix.v1.sensor.memory"]
+        assert "s3_client" in root.types().unusable["ix.v1.sensor.memory"]
         file = write_experiment(experiment(metrics=["memory_peak"]))
         checked = root.validate(file)
         assert checked.valid  # the experiment is sound; this host's adapter is not
-        (warning,) = [w for w in checked.warnings if w.kind == "kind_unimplemented"]
+        (warning,) = [w for w in checked.warnings if w.kind == "adapter_unbuildable"]
         assert "cannot be built" in warning.message and "s3_client" in warning.message
         planned = root.plan(file)
         assert not planned.runnable
-        assert any("s3_client" in reason for reason in planned.unimplemented)
+        assert any("s3_client" in reason for reason in planned.unbuildable)
 
-    def test_an_adapter_whose_constructor_raises_is_unbuildable_and_breaks_nothing_else(
+    def test_an_adapter_whose_constructor_raises_is_not_runnable_and_breaks_nothing_else(
         self, write_experiment: Write
     ) -> None:
-        """Regression: only a matrix error from building an adapter was read as
-        "unbuildable"; any other exception from a third party's constructor escaped, and
-        since listing what is runnable builds every registered adapter, ``validate``,
-        ``plan`` and ``kinds`` raised it for every experiment, whether it used the kind or
-        not. Now the kind is unbuildable with its error, and the others are untouched."""
+        """Regression: an exception from a third party's constructor escaped ``validate``,
+        ``plan`` and the listing for every experiment, whether it used the adapter or not. It is
+        a requirement of the entries that use it that does not hold here, with the error; the
+        experiment is not wrong for it."""
 
-        def explodes() -> Any:
+        def explodes(config: Any) -> Any:
             raise RuntimeError("the acme sensor's licence server is down")
 
         registry = fake_registry()
-        registry.register(POINTS["sensor"], "ix.v1.sensor.memory", explodes)
+        stand_for(registry, "sensor", "memory", explodes)
         root = Root(registry=registry)
-        found = root.kinds()
-        assert "ix.v1.sensor.memory" not in found.runnable
-        why = found.unbuildable["ix.v1.sensor.memory"]
-        assert "RuntimeError: the acme sensor's licence server is down" in why
+        assert "ix.v1.sensor.memory" in root.types().types
         unrelated = write_experiment(experiment(), "plain")
         assert root.validate(unrelated).valid
         assert root.plan(unrelated).runnable
         assert root.run(unrelated, exploratory=True).status == "completed"
         uses_it = write_experiment(experiment(metrics=["memory_peak"]), "memory")
-        assert not root.plan(uses_it).runnable
+        assert root.validate(uses_it).valid
+        (unmet,) = root.plan(uses_it).unmet
+        assert unmet.needed_by == ("sensors",)
+        assert "RuntimeError: the acme sensor's licence server is down" in unmet.why
         with pytest.raises(ix.ConfigError, match="licence server is down"):
             root.run(uses_it, exploratory=True)
 
@@ -1066,18 +1062,20 @@ class TestABrokenExtension:
         naming the adapter and its error; an experiment that does not use it is untouched."""
 
         class Checking(FakeTiming):
-            def review(self, options: Mapping[str, Any], around: Surroundings) -> list[Problem]:
+            def __init__(self, config: Any) -> None: ...
+
+            def review(self, around: Surroundings) -> list[Problem]:
                 if raises_in == "review":
                     raise RuntimeError("the acme sensor's licence server is down")
                 return []
 
-            def requirements(self, options: Mapping[str, Any], *, base: str) -> list[Requirement]:
+            def requirements(self, *, base: str) -> list[Requirement]:
                 if raises_in == "requirements":
                     raise RuntimeError("the acme sensor's licence server is down")
                 return []
 
         registry = fake_registry()
-        registry.register(POINTS["sensor"], "ix.v1.sensor.memory", Checking)
+        stand_for(registry, "sensor", "memory", Checking)
         root = Root(registry=registry)
         uses_it = write_experiment(experiment(metrics=["memory_peak"]), "memory")
         said = "ix.v1.sensor.memory raised RuntimeError: the acme sensor's licence server is down"
@@ -1103,19 +1101,19 @@ class TestABrokenExtension:
         unrelated = write_experiment(experiment(), "plain")
         assert root.validate(unrelated).valid and root.plan(unrelated).runnable
 
-    def test_listing_the_vocabulary_builds_each_adapter_once(self) -> None:
-        """Regression: ``vocabulary()`` built every registered adapter twice (once for the
-        kinds, once for what is runnable), and every command lists it."""
+    def test_listing_the_vocabulary_builds_no_adapter(self) -> None:
+        """What a type is, its registration says: every command lists the vocabulary, so an
+        extension's constructor runs only for an experiment that uses it."""
         built: list[int] = []
 
-        def counted() -> Any:
+        def counted(config: Any) -> Any:
             built.append(1)
             return FakeTiming()
 
         registry = fake_registry()
-        registry.register(POINTS["sensor"], "ix.v1.sensor.memory", counted)
+        stand_for(registry, "sensor", "memory", counted)
         Root(registry=registry).vocabulary()
-        assert len(built) == 1
+        assert built == []
 
     def test_an_adapter_not_of_its_ports_shape_is_refused_when_it_is_registered(
         self, write_experiment: Write
@@ -1132,27 +1130,31 @@ class TestABrokenExtension:
         assert "reach" in str(refused.value)
 
         def register(registry: Any) -> None:
-            registry.register(POINTS["subject"], "acme.v1.subject.odd", NotASubject)
+            registry.register(
+                POINTS["subject"], "acme.v1.subject.odd", NotASubject, declares=SubjectSpec()
+            )
 
         loaded = fake_registry().load([Extension(name="acme", origin="acme", register=register)])
         assert "reach" in loaded.failures()[0].error
         assert "acme.v1.subject.odd" not in {entry.type_url for entry in loaded.entries()}
 
-    def test_a_kind_without_an_adapter_names_a_quarantined_extension(
+    def test_a_type_nothing_registers_names_a_quarantined_extension(
         self, evaluate_data: dict[str, Any], write_experiment: Write
     ) -> None:
+        """What an extension that failed to load would have registered is missing, so an
+        experiment that names it is told which one failed, and why."""
+
         def broken(registry: Any) -> None:
             raise ImportError("no module named acme_agents")
 
         registry = fake_registry().load([Extension(name="acme", origin="acme", register=broken)])
         root = Root(registry=registry)
-        assert root.kinds().quarantined == (
-            "acme (acme): ImportError: no module named acme_agents",
-        )
-        warnings = root.validate(write_experiment(evaluate_data)).warnings
-        unimplemented = [w for w in warnings if w.kind == "kind_unimplemented"]
-        assert unimplemented and all("matrix catalog" in w.fix for w in unimplemented)
-        assert "no module named acme_agents" in unimplemented[0].fix
+        said = "acme (acme): ImportError: no module named acme_agents"
+        assert root.types().quarantined == (said,)
+        checked = root.validate(write_experiment(evaluate_data))
+        assert not checked.valid
+        (warning,) = [w for w in checked.warnings if w.kind == "extension_refused"]
+        assert said in warning.message and "matrix catalog" in warning.fix
 
 
 class _Scope:
@@ -1179,7 +1181,9 @@ def _trial_positions(root: Root, file: Path) -> dict[tuple[str, str], list[int]]
 class _Upstream:
     """An environment that brings up one service and binds how to reach it."""
 
-    async def up(self, environment: Any, *, base: str, scope: Any) -> Any:
+    def __init__(self, config: Any) -> None: ...
+
+    async def up(self, *, base: str, scope: Any) -> Any:
         return {"upstream": {"host": "127.0.0.1", "port": 9, "url": "http://127.0.0.1:9"}}
 
 
@@ -1187,20 +1191,18 @@ class _Seeing(FakeSubject):
     """A fake subject that logs what its ``env`` option was filled with."""
 
     @asynccontextmanager
-    async def reach(self, name: str, subject: Any, *, base: str) -> AsyncIterator[Target]:
-        LOG.append(f"env {subject.options.get('env', {}).get('UPSTREAM')}")
-        async with super().reach(name, subject, base=base) as target:
+    async def reach(self, name: str, *, base: str) -> AsyncIterator[Target]:
+        LOG.append(f"env {self._config.env.get('UPSTREAM')}")
+        async with super().reach(name, base=base) as target:
             yield target
 
 
 class _Aiming(FakeLoad):
     """A fake load that logs the target it was given."""
 
-    async def apply(
-        self, options: Mapping[str, Any], target: Target, *, seed: int
-    ) -> Mapping[str, Mapping[str, Any]]:
-        LOG.append(f"target {options['target']}")
-        return await super().apply(options, target, seed=seed)
+    async def apply(self, target: Target, *, seed: int) -> Any:
+        LOG.append(f"target {self._config.target}")
+        return await super().apply(target, seed=seed)
 
 
 class TestBindingsReachTrials:
@@ -1210,12 +1212,12 @@ class TestBindingsReachTrials:
 
     def _registry(self) -> Any:
         registry = fake_registry(subject=_Seeing, probe=_Aiming)
-        registry.register(POINTS["environment"], "ix.v1.environment.process", _Upstream)
+        stand_for(registry, "environment", "process", _Upstream)
         return registry
 
     def _data(self, target: str = "{upstream.url}/x") -> dict[str, Any]:
         data = experiment()
-        data["environment"] = {"kind": "process", "services": {"upstream": {"command": ["up"]}}}
+        data["environment"] = {"type": "process", "services": {"upstream": {"command": ["up"]}}}
         for subject in data["subjects"].values():
             subject["env"] = {**subject["env"], "UPSTREAM": "{upstream.url}"}
         data["probes"][0]["target"] = target
@@ -1245,70 +1247,61 @@ class TestBindingsReachTrials:
         ]
 
 
+class _FileConfig(GnxConfig):
+    file: Annotated[str, Files()] = Field(description="the file to read")
+
+
 class _ReadsAFile:
     """A third party's sensor: reports the ``file`` option it was given."""
 
     seen: ClassVar[list[str]] = []
 
-    def watch(self, target: Target, options: Any) -> None:
+    def __init__(self, config: _FileConfig) -> None:
+        self._config = config
+
+    def watch(self, target: Target) -> None:
         return None
 
-    async def sense(self, interaction: Interaction, *, truth: Any, options: Any) -> Any:
-        _ReadsAFile.seen.append(str(options["file"]))
+    async def sense(self, interaction: Interaction, *, truth: Any) -> Any:
+        _ReadsAFile.seen.append(self._config.file)
         return {"lines": 1.0}
 
 
-class TestALabsOwnKinds:
-    def test_reach_the_run_so_a_sensors_path_is_placed(self, write_experiment: Write) -> None:
-        """Regression: the run's kit took the installed kinds only, so a sensor kind a lab
-        declares in ``<lab>/kinds/`` ran without its declaration: its ``path`` option reached
-        the adapter as written, not resolved against the experiment."""
-        registry = fake_registry()
-        sensor = "acme.v1.sensor.reads-file"
-        registry.register(POINTS["sensor"], sensor, _ReadsAFile)
-        file = write_experiment(
-            experiment(sensors=[{"kind": sensor, "file": "data.txt"}], metrics=["lines"])
-        )
-        (file.parent / "kinds").mkdir()
-        (file.parent / "kinds" / "reads-file.yaml").write_text(
-            yaml.safe_dump(
-                {
-                    "schema": "ix.v1.kind",
-                    "name": sensor,
-                    "summary": "Reads a file.",
-                    "options": {"file": {"type": "path", "required": True}},
-                    "metrics": [{"name": "lines", "direction": "higher", "shape": "scalar"}],
-                }
-            )
-        )
-        _ReadsAFile.seen.clear()
-        report = Root(registry=registry).run(file, exploratory=True)
-        assert report.status == "completed"
-        assert set(_ReadsAFile.seen) == {f"{file.parent.resolve()}/data.txt"}
+def test_a_sensors_file_is_given_to_it_resolved_against_the_experiment(
+    write_experiment: Write,
+) -> None:
+    registry, sensor = fake_registry(), "acme.v1.sensor.reads-file"
+    registry.register(
+        POINTS["sensor"],
+        sensor,
+        _ReadsAFile,
+        config=_FileConfig,
+        declares=SensorSpec(metrics=(Metric(name="lines", direction="higher", shape="scalar"),)),
+    )
+    file = write_experiment(
+        experiment(sensors=[{"type": sensor, "file": "data.txt"}], metrics=["lines"])
+    )
+    _ReadsAFile.seen.clear()
+    report = Root(registry=registry).run(file, exploratory=True)
+    assert report.status == "completed"
+    assert set(_ReadsAFile.seen) == {f"{file.parent.resolve()}/data.txt"}
 
 
 class TestWhatCannotRun:
-    def test_a_kind_with_no_adapter_is_a_warning_a_plan_note_and_a_refusal(
-        self, evaluate_data: dict[str, Any], write_experiment: Write
+    def test_an_adapter_nothing_can_build_is_a_warning_a_plan_note_and_a_refusal(
+        self, write_experiment: Write
     ) -> None:
-        """A declared kind with no adapter (one a lab wrote the declaration of alone) is a
-        valid declaration that this ix cannot carry out: it says so when checked and planned,
-        not after starting."""
-        evaluate_data["probes"][0] = {
-            "id": "ask", "kind": "lab.v1.probe.ask",
-            "truth": {"expectation": "must_trigger", "expected_skill": "review"},
-        }  # fmt: skip
-        file = write_experiment(evaluate_data)
-        declare_a_probe(file.parent)
-        checked = ix.validate(file)
+        """An adapter that needs what this ix does not supply: the experiment that names it is
+        told so when it is checked and planned, not after starting."""
+        root = Root(registry=fake_registry(probe=None))
+        file = write_experiment(experiment())
+        checked = root.validate(file)
         assert checked.valid
-        assert [(w.kind, w.got) for w in checked.warnings] == [
-            ("kind_unimplemented", "lab.v1.probe.ask")
-        ]
-        plan = ix.plan(file)
-        assert plan.unimplemented == ("probe kind lab.v1.probe.ask (probes.ask)",)
-        with pytest.raises(ix.ConfigError, match="no adapter for") as refused:
-            ix.run(file, exploratory=True)
+        assert [(w.kind, w.got) for w in checked.warnings] == [("adapter_unbuildable", "http-load")]
+        (said,) = root.plan(file).unbuildable
+        assert "http-load" in said and "what nothing supplies" in said
+        with pytest.raises(ix.ConfigError, match="cannot build") as refused:
+            root.run(file, exploratory=True)
         assert refused.value.exit_code == 3
         assert not (file.parent / RUNS_DIRECTORY).exists()
 
@@ -1317,7 +1310,7 @@ class TestWhatCannotRun:
     ) -> None:
         """ix's analyses take no parameters, so a genre that gives one asks for something
         the analysis would silently not do."""
-        compare = Path(ix.__file__).parent / "builtin" / "genres" / "compare.yaml"
+        compare = Path(ix.__file__).parent / "genres" / "compare.yaml"
         genre = yaml.safe_load(compare.read_text())
         genre["name"] = "lab.v1.genre.uncorrected"
         genre["analysis"]["params"] = {"correction": "none"}
@@ -1333,25 +1326,22 @@ class TestWhatCannotRun:
             root.run(file, exploratory=True)
         assert LOG == [] and not (file.parent / RUNS_DIRECTORY).exists()
 
-    def test_what_ix_can_run_is_listed_with_the_kinds(self) -> None:
-        """Changed requirement: ``compose`` has an adapter, and so does
-        ``evaluator``, pydantic-evals' evaluators, and mutation testing's three kinds."""
-        kinds = ix.kinds()
-        runnable = {schema.short(name) for name in kinds.runnable}
-        assert runnable == {
+    def test_every_type_ix_ships_can_be_built_here(self) -> None:
+        found = shipped_types()
+        assert found.unusable == {}
+        assert {schema.short(name) for name in found.types} == {
             "process", "http", "http-load", "timing", "memory", "none", "agent-session",
             "model-call", "prompt", "activation", "tool-usage", "function-test", "outcome",
             "text-match", "usage", "judge", "compose", "evaluator", "command", "exit-status",
             "test-suite", "mutant", "mutant-kill", "wall-time", "code", "property", "api-fuzz",
             "fuzz-target", "counterexample", "inspect", "inspect-sample", "inspect-score",
         }  # fmt: skip
-        assert set(kinds.kinds) == set(kinds.runnable)
 
     def test_a_plan_of_something_runnable_names_nothing_missing(
         self, compare_data: dict[str, Any], write_experiment: Write
     ) -> None:
         file = write_experiment(compare_data)
-        assert ix.plan(file).unimplemented == () and ix.validate(file).warnings == ()
+        assert ix.plan(file).unbuildable == () and ix.validate(file).warnings == ()
 
     def test_a_subject_this_host_cannot_start_is_in_the_plan_before_it_is_registered(
         self, compare_data: dict[str, Any], write_experiment: Write
@@ -1401,10 +1391,9 @@ class TestTheComponents:
         registry = default_registry()
         assert registry.failures() == ()
         assert registry.entry("component", TRIALS).origin == "ix"
-        for family, name in [("subject", "process"), ("probe", "http-load"),
-                             ("sensor", "memory"), ("subject", "agent-session"),
-                             ("sensor", "judge")]:  # fmt: skip
-            assert registry.entry(POINTS[family], schema.url(family, name)).origin == "ix"
+        for name in ("subject.process", "probe.http-load", "sensor.memory", "sensor.judge"):
+            assert registry.entry(f"ix.{name.split('.')[0]}", f"ix.v1.{name}").origin == "ix"
+        assert registry.entry(GENRE, "ix.v1.genre.compare").origin == "ix"
 
 
 # --- what a signal and a kill leave behind ---------------------------------------------
@@ -1536,7 +1525,7 @@ def test_an_environment_that_cannot_come_up_fails_the_run_and_the_record_says_wh
     write_experiment: Write,
 ) -> None:
     class Broken:
-        async def up(self, environment: Any, *, base: str, scope: Any) -> Any:
+        async def up(self, *, base: str, scope: Any) -> Any:
             raise RuntimeError("the upstream would not start")
 
     file = write_experiment(experiment())
@@ -1552,12 +1541,12 @@ def test_the_example_experiments_are_what_the_fakes_can_stand_in_for(
 ) -> None:
     """The example beside the delay server is an ordinary experiment: it validates, plans
     30 trials (the genre's 10 repeats of control, candidate and the control again), and
-    names only kinds this ix can run."""
+    names only types this ix can run."""
     for name in ("identical", "slower"):
         file = Path(__file__).resolve().parents[1] / "examples" / "delay-server" / f"{name}.yaml"
         assert ix.validate(file).valid
         plan = ix.plan(file)
-        assert plan.trials.total == 30 and plan.unimplemented == ()
+        assert plan.trials.total == 30 and plan.unbuildable == ()
         assert yaml.safe_load(file.read_text())["comparison"] == "superiority"
 
 
@@ -1573,10 +1562,12 @@ class _Unanswered:
     """A load probe whose subject has stopped answering: it waits until the subject's
     process is gone, then reports its own failure, as a load tool that got no answer might."""
 
-    def budget_s(self, options: Any) -> float:
+    def __init__(self, config: Any) -> None: ...
+
+    def budget_s(self) -> float:
         return 30.0
 
-    async def apply(self, options: Any, target: Target, *, seed: int) -> Any:
+    async def apply(self, target: Target, *, seed: int) -> Any:
         while _alive(target.facets["pid"]):
             await asyncio.sleep(0.01)
         await asyncio.sleep(0.05)  # let the loop see the child exit
@@ -1587,7 +1578,9 @@ class _Unanswered:
 def test_a_started_program_that_exits_mid_probe_is_the_subjects_failure(
     write_experiment: Write,
 ) -> None:
-    registry = fake_registry(subject=lambda: ProcessSubject(MatrixLauncher()), probe=_Unanswered)
+    registry = fake_registry(
+        subject=lambda config: ProcessSubject(config, MatrixLauncher()), probe=_Unanswered
+    )
     file = write_experiment(
         {
             "name": "short-lived",
@@ -1595,14 +1588,14 @@ def test_a_started_program_that_exits_mid_probe_is_the_subjects_failure(
             "genre": "evaluate",
             "subjects": {
                 "server": {
-                    "kind": "process",
+                    "type": "process",
                     "command": [sys.executable, "-c", "import time; time.sleep(0.3)"],
                 }
             },
             "probes": [
                 {
                     "id": "get",
-                    "kind": "http-load",
+                    "type": "http-load",
                     "target": "http://127.0.0.1:9/x",
                     "load_model": "closed",
                     "duration": "1s",
@@ -1621,36 +1614,27 @@ def test_a_started_program_that_exits_mid_probe_is_the_subjects_failure(
         assert "during the probe" in row["failure"]["message"]
 
 
-def test_an_extension_adds_an_adapter_for_its_own_kind_without_an_edit_to_ix(
+def test_an_extension_adds_a_type_of_its_own_without_an_edit_to_ix(
     write_experiment: Write,
 ) -> None:
-    """A third party declares a kind as data and registers its adapter at ix's point for the
-    family, under the kind's type URL. ix lists it as runnable and runs it."""
+    """A third party registers an adapter at ix's point for its port, under a type URL of its
+    own and with its spec. ix lists it and runs it."""
 
     class Echo:
         @asynccontextmanager
-        async def reach(self, name: str, subject: Any, *, base: str) -> AsyncIterator[Target]:
+        async def reach(self, name: str, *, base: str) -> AsyncIterator[Target]:
             yield Target(subject=name, facets={"url": "http://echo", "env": {}})
 
     registry = fake_registry()
-    registry.register(POINTS["subject"], "acme.v1.subject.echo", Echo)
+    registry.register(
+        POINTS["subject"], "acme.v1.subject.echo", Echo, declares=SubjectSpec(offers=("url",))
+    )
     data = experiment()
-    data["subjects"] = {name: {"kind": "acme.v1.subject.echo"} for name in ("one", "two")}
+    data["subjects"] = {name: {"type": "acme.v1.subject.echo"} for name in ("one", "two")}
     data["probes"][0]["target"] = "http://echo/x"
     file = write_experiment(data)
-    (file.parent / "kinds").mkdir()
-    (file.parent / "kinds" / "echo.yaml").write_text(
-        yaml.safe_dump(
-            {
-                "schema": "ix.v1.kind",
-                "name": "acme.v1.subject.echo",
-                "summary": "An endpoint that answers at once.",
-                "offers": ["url"],
-            }
-        )
-    )
     root = Root(registry=registry)
-    assert "acme.v1.subject.echo" in root.kinds(file.parent).runnable
+    assert "acme.v1.subject.echo" in root.types().types
     report = root.run(file, exploratory=True)
     assert report.status == "completed" and report.trials.carried_out == 15
     assert report.trials.subject_failures == report.trials.harness_failures == 0
@@ -1667,20 +1651,22 @@ def test_a_matrix_error_carried_over_keeps_its_details() -> None:
 def test_an_adapter_without_the_optional_checks_runs_with_nothing_to_check(
     write_experiment: Write,
 ) -> None:
-    """A subject kind that is not a Preflight and an environment provider that is not a
+    """A subject that is not a Preflight and an environment provider that is not a
     Liveness are whole adapters: there is nothing to check before the run or between
     trials, and the run proceeds."""
 
     class Bare:
+        def __init__(self, config: Any) -> None: ...
+
         @asynccontextmanager
-        async def reach(self, name: str, subject: Any, *, base: str) -> AsyncIterator[Target]:
+        async def reach(self, name: str, *, base: str) -> AsyncIterator[Target]:
             yield Target(subject=name, facets={"url": "http://bare", "env": {}})
 
     class Nothing:
-        async def up(self, environment: Any, *, base: str, scope: Any) -> Any:
+        async def up(self, *, base: str, scope: Any) -> Any:
             return {}
 
-    assert not isinstance(Bare(), Preflight) and not isinstance(Nothing(), Liveness)
+    assert not isinstance(Bare(None), Preflight) and not isinstance(Nothing(), Liveness)
     registry = fake_registry(subject=Bare, environment=Nothing)
     report = Root(registry=registry).run(write_experiment(experiment()), exploratory=True)
     assert report.status == "completed" and report.trials.carried_out == 15

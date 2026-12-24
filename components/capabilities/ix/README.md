@@ -64,7 +64,7 @@ ix run examples/harness-integrity --exploratory
 many model calls it may start:
 
 ```
-harness-integrity  evaluate (ix.v1.genre.evaluate)  plan 6dd748c91fb1
+harness-integrity  evaluate (ix.v1.genre.evaluate)  plan 29513f747303
 Question:     Do the function-test and outcome sensors grade answers of known worth as they should?
 Decides:      canned has tests_passed >= 0.5
 Verdict:      holds / fails / inconclusive
@@ -77,7 +77,7 @@ Model calls:  none: each entry that calls one is on a stand-in
 ```
 
 Below it, a `Design` table lists every value the run will use and where it came from: the
-experiment, the genre, the kind, or ix. `--exploratory` runs an experiment that is not
+experiment, the genre, the entry's type, or ix. `--exploratory` runs an experiment that is not
 registered and gives no verdict. The run takes a second, and its record lands beside the
 experiment, in `examples/harness-integrity/.ix/runs/<run id>/` (every run of an experiment
 goes to its `.ix/runs/`):
@@ -134,13 +134,13 @@ question: Does the agent write a correct merge(intervals) at least 80% of the ti
 genre: evaluate
 subjects:
   agent:
-    kind: agent-session
+    type: agent-session
     runtime: claude-sdk
     model: haiku
     tools: []
 probes:
   - id: merge
-    kind: prompt
+    type: prompt
     prompt: Write a Python function merge(intervals) that merges overlapping intervals.
     truth:
       function_name: merge
@@ -189,6 +189,6 @@ whether a skill fires, tool use, your own graders and a judge.
 | [Testing a test suite](docs/how-to/test-a-test-suite.md) | mutation testing: do the tests fail when the code is wrong |
 | [Searching for a counterexample](docs/how-to/search-for-a-counterexample.md) | fuzzing a function, an API or a parser, and what a clean search shows |
 | [Running Inspect AI's tasks](docs/how-to/run-inspect-tasks.md) | an Inspect task's samples as trials, under a design |
-| [Documentation index](docs/index.md) | every reference page: terms and commands, genres, kinds, runs and the record, the verdict's method, settings, the library, output |
+| [Documentation index](docs/index.md) | every reference page: terms and commands, genres, types, runs and the record, the verdict's method, settings, the library, output |
 | `ix --skill` | the guide an agent reads, for the installed version; `-r NAME` prints one of its references |
 | [CHANGELOG.md](CHANGELOG.md), [SECURITY.md](SECURITY.md), [CONTRACT.md](CONTRACT.md) | what changed; what ix reads, writes, starts and sends; what each published surface promises |

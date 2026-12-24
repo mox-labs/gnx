@@ -37,7 +37,7 @@ question: Do the tests fail when calc.ops is wrong?
 genre: mutation-score
 subjects:
   tests:
-    kind: test-suite
+    type: test-suite
     root: .
     command: [.venv/bin/python, -m, pytest, tests, -q]
     tests: [tests]
@@ -93,7 +93,7 @@ map, and then it registers and runs (a long run: `ix run --detach`, then `ix sta
 ```yaml
 subjects:
   recon:
-    kind: test-suite
+    type: test-suite
     root: ../../../components/capabilities
     command: [.venv/bin/python, -m, pytest, recon/tests, -q, -p, no:cacheprovider]
     tests: [../../../components/capabilities/recon/tests]

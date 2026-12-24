@@ -34,13 +34,13 @@ result, your own experiment.
 |----------|----------------|
 | [Terms and commands](reference/commands.md) | The words a report uses, the sequence from `validate` to `report`, and every command |
 | [Genres](reference/genres.md) | Each genre, what it decides and what it needs; `check`; how a genre extends another |
-| [Kinds](reference/kinds.md) | Subjects, probes, sensors and environments: declarations, what each adapter does, what `validate` holds an experiment to, writing an adapter, packaging genres and kinds |
+| [Types](reference/types.md) | Subjects, probes, sensors and environments: options and their defaults, what each adapter does, the facets, what `validate` holds an experiment to, and a type or a genre of your own |
 | [Registration, runs and the record](reference/runs.md) | What registration freezes, how a run proceeds, trials in flight, long runs, the run's tables, and what is not built |
 | [Settings and telemetry](reference/settings.md) | The `ix:` settings and the OpenTelemetry spans |
 | [The library](reference/library.md) | `import ix`: the declared API, and what a caller may rely on |
 | [Output and exit codes](reference/output.md) | The `--json` documents, the error envelope, and every exit code |
 | `ix --skill` | The skill an agent reads: what ix is for, a quick start, the commands, the exit codes and what to do next. `ix --skill -r NAME` prints one of the references it lists. Generated from what is installed |
-| `ix genres --json`, `ix kinds --json` | The installed genres and kinds as records |
+| `ix genres --json`, `ix types --json` | The genres and types installed, each type's options as a JSON schema |
 | [CONTRACT](../CONTRACT.md) | What each published surface hides, its members, defaults, failure behaviour and stability |
 | [SECURITY](../SECURITY.md) | What ix reads, writes, starts, runs and sends |
 | [CHANGELOG](../CHANGELOG.md) | What each release changed |

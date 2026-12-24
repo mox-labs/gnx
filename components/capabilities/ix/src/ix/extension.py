@@ -1,23 +1,57 @@
 """What an extension of ix implements, and what it is handed: the whole adapter contract.
 
-A package adds a kind in two parts. Its **declaration** is data: a YAML file at the
-``ix.kind`` entry point (:data:`ix.Kind`, read as the record of the kind's family), saying
-which options the kind takes and which facets it offers and needs. Its **adapter** is code:
-registered from the package's ``gnx.extensions`` entry point, named for the package and the
-family's point (:data:`POINTS`; ``"acme.ix.sensor" = "acme.ix_ext:register"``), under the
-kind's type URL, held to the family's port (:data:`PORTS`) when it is registered and again
-when it is built, and built with what its registration says it
-``needs``::
+A package adds a type an experiment may name with one registration, made from its
+``gnx.extensions`` entry point, which is named for the package and the port's point
+(:data:`POINTS`; ``"acme.ix.sensor" = "acme.ix_ext:register"``)::
 
-    from ix.extension import LAUNCHER, POINTS
+    from typing import Annotated
+
+    from gnx.config import Config
+    from ix.extension import POINTS, Files, Metric, Response, Sensed, SensorSpec
+    from pydantic import Field
+
+
+    class GlossaryConfig(Config):
+        terms: Annotated[str, Files()] = Field(description="a file of terms, one a line")
+
+
+    class Glossary:
+        def __init__(self, config: GlossaryConfig) -> None:
+            self._config = config
+
+        def watch(self, target):
+            return None
+
+        async def sense(self, interaction, *, truth):
+            with open(self._config.terms, encoding="utf-8") as file:
+                terms = file.read().split()
+            text = Response.of(interaction).text
+            return Sensed(values={"terms_used": sum(term in text for term in terms)})
+
 
     def register(registry):
         registry.register(
-            POINTS["subject"], "acme.v1.subject.echo", EchoSubject, needs={LAUNCHER}
+            POINTS["sensor"],
+            "acme.v1.sensor.glossary",
+            Glossary,
+            config=GlossaryConfig,
+            summary="How many of a glossary's terms the reply uses.",
+            declares=SensorSpec(
+                overlap="allowed",
+                needs=("response",),
+                metrics=(Metric(name="terms_used", direction="higher", shape="scalar"),),
+            ),
         )
 
-Each need is a name the adapter's factory takes as a keyword argument, and the Protocol of
-what it is given:
+**The registration says everything ix knows of a type before it is built.** Its ``config`` is
+the closed pydantic model its options are; its ``declares`` the spec of its port
+(:class:`SubjectSpec`, :class:`ProbeSpec`, :class:`SensorSpec`, :class:`EnvironmentSpec`): the
+facets it offers and needs, the metrics it provides, whether trials may overlap in it. The type
+URL names the port: ``<namespace>.v1.sensor.<name>``. What registers is held to the port
+(:data:`PORTS`) when it is registered and again when it is built.
+
+**An adapter is built with its config**, validated, as the first argument (none where it takes
+no option), and then with what its registration says it ``needs``, each a keyword argument:
 
 ========================  ==========================================================
 :data:`LAUNCHER`          a :class:`Launcher`: starts a child in a process group of its
@@ -31,17 +65,18 @@ what it is given:
 :data:`MUTANT_SOURCES`    :class:`MutantSources`: the mutant sources installed, by name
 ========================  ==========================================================
 
-**A mutant source** is an extension of its own kind, not an adapter of a family: it makes the
-mutants a mutation experiment samples (``ix mutants sample``). It registers at
-:data:`MUTANT_SOURCE` under a type URL of its own namespace, held to :class:`MutantSource`:
-given one Python file's text, every mutant it makes of it, each a :class:`Mutation` (the
-span it replaces and the text put there), and what it meant to make and could not
-(:class:`Unmade`). ix applies each to the text, keeps those that parse and differ from the
-original, and draws the sample; a source decides nothing else. A probe file of kind
-``mutant`` is the same record as data, so mutants written by any other tool, or by hand,
-run with no source installed.
+**What ix needs of an option beyond its type** is metadata in the field's ``Annotated``:
+:class:`Prompt` (text sent to a model, and the placeholders the adapter fills in it),
+:class:`Files` (a path of the experiment's, digested), :class:`Within` (a program or a command,
+relative to the directory another option names), :class:`DefaultBy` (a default that follows
+another option), :class:`DefaultFrom` (a default that is the runtime's own), :class:`LeftOut`
+(what leaving the option out means) and :class:`Choices` (an open set, each with what it means).
+A field's ``description`` is what ix says the option is. :data:`Duration`, :data:`Seconds`,
+:data:`Rate`, :data:`Command` and :data:`Text` read what an author writes. A rule about several
+options is a ``model_validator(mode="after")`` that raises :func:`misfit` at one of them; it
+waits for the trial where an option holds a placeholder only a trial fills.
 
-An adapter's own role is one of the four family ports (:class:`Subject`, :class:`Probe`,
+An adapter's own role is one of the four ports (:class:`Subject`, :class:`Probe`,
 :class:`Sensor`, :class:`Environment`). What else it can say is a separate optional
 Protocol, read with ``isinstance`` and never by an attribute's name: :class:`Preflight`
 (what it needs of this host), :class:`Review` (what is wrong with how an entry is written),
@@ -50,31 +85,37 @@ model calls a trial starts, which ``ix plan`` counts as work), :class:`SpanReade
 sensor reads a trial's spans) and :class:`Liveness` (whether an environment is still up).
 An adapter that is none of them has nothing to say there, and the run proceeds. The scope a
 run hands an environment is a :class:`Scope`, and may also be :class:`Traced` and
-:class:`Recorded`.
+:class:`Recorded`. :mod:`ix.domain.ports` says what an adapter may rely on in each.
 
-**What an adapter is given.** A :class:`StandIn` is given an entry's options as
-written, since what it returns is written in their place. Every other call (a
-:class:`Review`, a :class:`Preflight`, :class:`ModelCalls` and every member of the family
-ports) is given them as carried out: each option the entry leaves out that its kind
-declares a default for is there, inside a mapping the kind declares field by field too, so
-an adapter holds no default of its own. A sensor's options
-also have each ``path`` option resolved against the experiment's directory; a subject, an
-environment and a preflight are given that directory as ``base``.
+**A facet is a closed, versioned record** (:class:`Facet`). A probe's registration names those it
+offers by their classes, a sensor's those it needs by their names; the run holds what the probe
+returned to them, and :meth:`Facet.of` reads one back. :data:`FACETS` are those ix publishes:
+:class:`Load`, :class:`Output`, :class:`Response`, :class:`Usage`, :class:`Campaign` (what one
+search for an input that breaks a property found) and :class:`InspectScores`. A package's own is
+a :class:`Facet` of its own.
 
-**Two facets have a published shape** (:data:`FACETS`): ``campaign``, what one search for an
-input that breaks a property found (:class:`Campaign`), and ``inspect_scores``, what Inspect's
-scorers said of one sample (:class:`InspectScores`). Each is a closed record under a versioned
-schema. A probe that offers one returns the record's ``document()``, and the run holds what it
-returned to the record, so a sensor that needs the facet reads it whatever probe left it. Any
-other facet is a mapping the probe and its sensors agree on.
+**A genre** is a YAML file. A package registers each of its own at :data:`GENRE`, under the
+genre's type URL, as what gives the file::
+
+    registry.register(GENRE, "acme.v1.genre.soak", lambda: files("acme") / "soak.yaml")
+
+**A mutant source** is an extension of its own, not an adapter behind a port: it makes the
+mutants a mutation experiment samples (``ix mutants sample``). It registers at
+:data:`MUTANT_SOURCE` under a type URL of its own namespace, held to :class:`MutantSource`:
+given one Python file's text, every mutant it makes of it, each a :class:`Mutation` (the
+span it replaces and the text put there), and what it meant to make and could not
+(:class:`Unmade`). ix applies each to the text, keeps those that parse and differ from the
+original, and draws the sample; a source decides nothing else. A probe file of type
+``mutant`` is the same record as data, so mutants written by any other tool, or by hand,
+run with no source installed.
 
 **Failure is part of the contract.** ``reach`` and ``apply`` raise :class:`SubjectError`
 when the subject failed and :class:`HarnessError` when the harness or its tool did; anything
 else is read as the harness's. A sensor that raises gives each of its metrics a sensor
 failure. None of these fails the run.
 
-**Stability.** Everything here is ix's published extension contract (``ix.v1``) and changes
-only with a version's breaking section in the changelog. :class:`JudgeModels` and
+**Stability.** Everything here is ix's published extension contract and changes only with a
+version's breaking section in the changelog. :class:`JudgeModels` and
 :class:`SpanReader` have one built-in user each and are **provisional**: they may change
 without a deprecation until a second user arrives; so are :data:`MUTANT_SOURCE`, its records
 and :class:`MutantSources`, until a second mutant source registers there. ``inspect_scores``
@@ -84,16 +125,33 @@ has one probe and is provisional too; ``campaign`` has three.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, Final, Literal, Protocol, runtime_checkable
+from typing import TYPE_CHECKING, Any, ClassVar, Final, Literal, Protocol, runtime_checkable
 
+from gnx.config import Config
 from pydantic import Field
 
 from ix.domain.campaign import Campaign, Counterexample
-from ix.domain.design import SelectedSensor
-from ix.domain.experiment import EnvironmentConfig, ProbeConfig, SubjectConfig
-from ix.domain.kind import arrivals, duration_of, placeholders, seconds
+from ix.domain.config import (
+    Arrivals,
+    Choices,
+    Command,
+    DefaultBy,
+    DefaultFrom,
+    Duration,
+    Files,
+    LeftOut,
+    Prompt,
+    Rate,
+    Seconds,
+    Text,
+    Within,
+    misfit,
+)
+from ix.domain.facets import Distribution, Facet, Load, Output, Response, Usage
+from ix.domain.placeholders import placeholders
 from ix.domain.ports import (
     Attribution,
+    Beside,
     Environment,
     Flag,
     Liveness,
@@ -118,6 +176,16 @@ from ix.domain.ports import (
 from ix.domain.problem import problem
 from ix.domain.run import Bindings, HarnessError, Interaction, SubjectError, Target, TrialError
 from ix.domain.schema import Record
+from ix.domain.types import PORTS as _PORTS
+from ix.domain.types import (
+    Confusion,
+    EnvironmentSpec,
+    Metric,
+    Port,
+    ProbeSpec,
+    SensorSpec,
+    SubjectSpec,
+)
 
 if TYPE_CHECKING:
     import asyncio
@@ -125,17 +193,12 @@ if TYPE_CHECKING:
 
     import matrix
 
-#: The extension point of each family of adapter.
-POINTS: Final[dict[str, str]] = {
-    "subject": "ix.subject",
-    "probe": "ix.probe",
-    "sensor": "ix.sensor",
-    "environment": "ix.environment",
-}
+#: The extension point of each port's adapters.
+POINTS: Final[dict[Port, str]] = {port: f"ix.{port}" for port in _PORTS}
 
-#: The port each family's point holds what is registered there to: a class that lacks one
-#: of its members is refused at registration, and what a factory builds when it is built.
-PORTS: Final[dict[str, type]] = {
+#: The port each point holds what is registered there to: a class that lacks one of its
+#: members is refused at registration, and what a factory builds when it is built.
+PORTS: Final[dict[Port, type]] = {
     "subject": Subject,
     "probe": Probe,
     "sensor": Sensor,
@@ -157,6 +220,9 @@ MUTANT_SOURCES: Final = "mutant_sources"
 
 #: The extension point of a mutant source, whose port is :class:`MutantSource`.
 MUTANT_SOURCE: Final = "ix.mutant-source"
+
+#: The extension point of a genre, whose entry gives the YAML file that declares it.
+GENRE: Final = "ix.genre"
 
 #: matrix's two runtime points: an agent session (a loop and tools) and one model call.
 type Point = Literal["agent-runtime", "model-runtime"]
@@ -215,6 +281,28 @@ class Runtimes(Protocol):
         ...
 
 
+class Feedback(Config):
+    """The tests whose failures an agent in a test-feedback loop is shown: each is run on
+    ``function_name`` in the code it answered with."""
+
+    function_name: str = Field(min_length=1)
+    test_cases: tuple[dict[str, Any], ...] = Field(min_length=1)
+
+
+@dataclass(frozen=True)
+class Asked:
+    """What a probe puts to a :class:`Respondent`."""
+
+    prompt: str
+    #: What a stand-in replies; any other respondent ignores it.
+    canned: str | None = None
+    feedback: Feedback | None = None
+    #: The files of a session's working directory to read back, and the largest one kept, in
+    #: bytes.
+    collect: tuple[str, ...] = ()
+    collect_limit: int = 1_000_000
+
+
 class Respondent(Protocol):
     """What a probe puts its prompt to, by the handle a subject opened it under: an agent
     session or a model call."""
@@ -222,11 +310,9 @@ class Respondent(Protocol):
     #: Whether a stand-in answers: canned replies, not a model's.
     simulated: bool
 
-    async def answer(
-        self, prompt: str, options: Mapping[str, Any]
-    ) -> Mapping[str, Mapping[str, Any]]:
-        """Put ``prompt`` and return what was left behind, by facet: ``response`` and
-        ``usage``. ``options`` are the probe's. Raises the runtime's error as it stands."""
+    async def answer(self, asked: Asked) -> Mapping[str, Facet]:
+        """Answer, and return what was left behind, by facet: ``response`` and ``usage``.
+        Raises the runtime's error as it stands."""
         ...
 
 
@@ -339,9 +425,10 @@ class InspectScore(Record):
     self_graded: bool = False
 
 
-class InspectScores(Record):
+class InspectScores(Facet):
     """What Inspect's scorers said of one sample: the facet ``inspect_scores``."""
 
+    facet: ClassVar[str] = "inspect_scores"
     schema_: Literal["ix.v1.inspect-scores"] = Field(default="ix.v1.inspect-scores", alias="schema")
     #: The digest of what the sample asked: ``sample_digest`` pins it.
     sample_digest: str
@@ -352,13 +439,16 @@ class InspectScores(Record):
     aggregates: tuple[str, ...] = ()
 
 
-#: The facets whose shape is published, each with the record it is held to.
-FACETS: Final[dict[str, type[Record]]] = {"campaign": Campaign, "inspect_scores": InspectScores}
+#: The facets ix publishes, each with the record it is held to.
+FACETS: Final[dict[str, type[Facet]]] = {
+    facet.facet: facet for facet in (Load, Output, Response, Usage, Campaign, InspectScores)
+}
 
 
 __all__ = [
     "AGENT_RUNTIME",
     "FACETS",
+    "GENRE",
     "JUDGE_MODELS",
     "LAUNCHER",
     "MODEL_RUNTIME",
@@ -368,12 +458,25 @@ __all__ = [
     "PORTS",
     "RUNTIMES",
     "SESSIONS",
+    "Arrivals",
+    "Asked",
     "Attribution",
+    "Beside",
     "Bindings",
     "Campaign",
+    "Choices",
+    "Command",
+    "Confusion",
     "Counterexample",
+    "DefaultBy",
+    "DefaultFrom",
+    "Distribution",
+    "Duration",
     "Environment",
-    "EnvironmentConfig",
+    "EnvironmentSpec",
+    "Facet",
+    "Feedback",
+    "Files",
     "Flag",
     "HarnessError",
     "InspectScore",
@@ -381,42 +484,51 @@ __all__ = [
     "Interaction",
     "JudgeModels",
     "Launcher",
+    "LeftOut",
     "Liveness",
+    "Load",
     "Measured",
+    "Metric",
     "ModelCalls",
     "MutantSource",
     "MutantSources",
     "Mutation",
     "Mutations",
+    "Output",
     "Point",
     "Preflight",
     "Probe",
-    "ProbeConfig",
+    "ProbeSpec",
+    "Prompt",
+    "Rate",
     "Recorded",
     "Requirement",
     "Respondent",
+    "Response",
     "Review",
     "Runtimes",
     "Scope",
-    "SelectedSensor",
+    "Seconds",
     "Sensed",
     "Sensor",
+    "SensorSpec",
     "Sessions",
     "Span",
     "SpanReader",
     "StandIn",
     "StoodIn",
     "Subject",
-    "SubjectConfig",
     "SubjectError",
+    "SubjectSpec",
     "Surroundings",
     "Target",
+    "Text",
     "Traced",
     "TrialError",
     "Unmade",
-    "arrivals",
-    "duration_of",
+    "Usage",
+    "Within",
+    "misfit",
     "placeholders",
     "problem",
-    "seconds",
 ]
