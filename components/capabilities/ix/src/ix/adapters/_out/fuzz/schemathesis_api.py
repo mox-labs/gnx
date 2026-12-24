@@ -44,6 +44,7 @@ from ix.extension import (
     Campaign,
     Counterexample,
     Duration,
+    Files,
     HarnessError,
     Requirement,
     Within,
@@ -62,7 +63,7 @@ FAILED = 1
 class ApiFuzzConfig(Config):
     """The ``api-fuzz`` probe's options."""
 
-    spec: str = Field(
+    spec: Annotated[str, Files(), Within("cwd")] = Field(
         description="the API's OpenAPI or GraphQL specification: the URL it is served at "
         "({url}/openapi.json), or a file relative to cwd. Requests go to the subject's url, "
         "never to a server the specification names"

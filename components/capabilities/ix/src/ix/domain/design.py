@@ -35,7 +35,6 @@ from ix.domain.config import (
     left_to_runtime,
     merged,
     read,
-    required,
     unfollowed,
 )
 from ix.domain.experiment import (
@@ -353,18 +352,7 @@ def _chosen_by_ix(
     installed = [sensor for sensor in types.of("sensor") if _provides(sensor, metric)]
     fitting = [sensor for sensor in installed if _fits(sensor, offered)]
     if len(fitting) == 1:
-        (sensor,) = fitting
-        label = schema.short(sensor.name)
-        return (sensor, "ix", {}), [
-            problem(
-                "sensors",
-                kind="option_missing",
-                message=f"metric {metric!r} comes from sensor {label}, which requires option "
-                f"{name!r}",
-                fix=f"sensors: [{{type: {label}, {name}: <value>}}]",
-            )
-            for name in required(sensor.config)
-        ]
+        return (fitting[0], "ix", {}), []
     if len(fitting) > 1:
         labels = [schema.short(sensor.name) for sensor in fitting]
         return None, [
@@ -676,10 +664,24 @@ def entries(
             *(one for each in configured for one in each.read.problems),
         ]:
             once.setdefault((one.path, one.kind), one)
-        found.append(
-            Entry(key, where, of, options, configured, tuple(once.values()), read_from.get(key, ()))
-        )
+        metrics = read_from.get(key, ())
+        if where == "sensors":  # ix chose it, so there is nowhere yet to write what it lacks
+            once = {at: _unlisted(one, of, metrics[0]) for at, one in once.items()}
+        found.append(Entry(key, where, of, options, configured, tuple(once.values()), metrics))
     return tuple(found)
+
+
+def _unlisted(one: Problem, sensor: _Sensor, metric: str) -> Problem:
+    """``one``, a problem with the options of a ``sensor`` ix chose for ``metric``, as what to
+    write under ``sensors``."""
+    option = one.path.removeprefix("sensors.")
+    _, end, choices = (one.fix or "").partition("; ")
+    return problem(
+        "sensors",
+        kind=one.kind,
+        message=f"metric {metric!r} comes from a sensor ix chose: {one.message}",
+        fix=f"sensors: [{{type: {sensor.label}, {option}: <value>}}]{end}{choices}",
+    )
 
 
 def in_use(entries: Sequence[Entry]) -> dict[str, str]:

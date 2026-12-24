@@ -8,6 +8,7 @@ between any tool and that verdict, so the last test brings a tool ix has never h
 
 from __future__ import annotations
 
+from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -16,6 +17,7 @@ import pytest
 from pydantic import ValidationError
 
 import ix
+from ix.application import experiments
 from ix.application.experiments import examine
 from ix.composition import Root
 from ix.composition.entry_point import register
@@ -200,6 +202,23 @@ class TestTheVerdict:
         for search in found.findings[0].searches:
             assert search.limit is None
             assert "not independent" in search.reason and shared in search.reason
+
+    def test_whether_campaigns_share_something_is_frozen(self, vocabulary: Vocabulary) -> None:
+        """Regression: it decides whether a clean run gives a limit, and a type that came to
+        say otherwise after a registration was no deviation."""
+        freeze = experiments.register
+        stored = freeze(
+            examine(_fuzz(), vocabulary), vocabulary, None, location="r", now="t", version="v"
+        )
+        code = "ix.v1.subject.code"
+        one = vocabulary.types.types[code]
+        says = one.spec.model_copy(update={"fresh": not one.spec.fresh})
+        later = replace(
+            vocabulary.types, types={**vocabulary.types.types, code: replace(one, spec=says)}
+        )
+        moved = replace(vocabulary, types=later)
+        found = experiments.find_deviations(examine(_fuzz(), moved), moved, stored.registration)
+        assert [one.field for one in found.deviations] == ["design.shared", "plan_digest"]
 
 
 class TestThePlan:

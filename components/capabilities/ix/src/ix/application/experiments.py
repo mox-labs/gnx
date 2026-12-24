@@ -18,7 +18,7 @@ from ix.domain.analysis import Spread, spread
 from ix.domain.errors import ConfigError, NotFoundError
 from ix.domain.experiment import PROBES_FOLDER, Experiment, ProbeConfig, ProbeSet, probe_set
 from ix.domain.plan import Plan, RegistrationStatus, Required, Work, plan, sensitivity
-from ix.domain.ports import Beside, Review, Surroundings
+from ix.domain.ports import Beside, Review, SpanReader, Surroundings
 from ix.domain.problem import InvalidExperimentError, Validation, problem
 from ix.domain.registration import (
     Deviations,
@@ -183,6 +183,7 @@ def reviewed(examined: Examined, build: Build, *, base: str) -> Examined:
                     type=entry.of.name,
                     config=next(iter(entry.configs), None),
                     metrics=entry.metrics,
+                    reads_spans=_reads_spans(build, entry),
                     id=probe.id if probe is not None else "",
                     truth=probe.truth if probe is not None else {},
                 )
@@ -200,6 +201,16 @@ def reviewed(examined: Examined, build: Build, *, base: str) -> Examined:
     if not found:
         return examined
     return replace(examined, problems=(*examined.problems, *found), design=None)
+
+
+def _reads_spans(build: Build, entry: Entry) -> bool:
+    """Whether the adapter of ``entry`` is a sensor that reads spans. One that cannot be asked
+    here says nothing: what is wrong with it is said where it is reviewed and planned."""
+    try:
+        built = build(entry.of.name, entry.configs[0])
+        return isinstance(built, SpanReader) and built.reads_spans()
+    except Exception:
+        return False
 
 
 def _review(build: Build, entry: Entry, one: Configured, around: Surroundings) -> Sequence[Problem]:

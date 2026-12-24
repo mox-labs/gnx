@@ -272,7 +272,7 @@ class ProbeFile(Record):
     (default: the file's name without its suffix), ``type`` (default ``prompt``) and
     ``options`` are the probe's own; every other key is its truth, beside any written
     under ``truth:``. A ``prompt`` probe's text is its ``prompt`` option even when empty, so
-    validation can say it is missing.
+    validation can say it asks nothing.
     """
 
     id: str = ""

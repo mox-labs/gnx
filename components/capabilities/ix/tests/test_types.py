@@ -21,7 +21,7 @@ import ix
 from ix.composition import Root
 from ix.composition.entry_point import register
 from ix.domain import schema
-from ix.domain.config import Choices, DefaultFrom, Prompt, marked, read, shapes
+from ix.domain.config import Choices, DefaultFrom, Prompt, marked, model_in, read, shapes
 from ix.domain.design import select_sensors
 from ix.domain.experiment import Experiment, probe_set
 from ix.domain.types import (
@@ -367,21 +367,30 @@ class TestOptions:
 
         session = builtin_types.get("subject", "agent-session")
         assert session is not None
-        prompt = marked(session.config.model_fields["loop"], Prompt)
+        loop, _ = model_in(session.config.model_fields["loop"])
+        assert loop is not None
+        prompt = marked(loop.model_fields["prompt"], Prompt)
         assert prompt is not None and prompt.fills == ROUND
 
     def test_the_options_a_model_reads_as_text_are_marked_so(self, builtin_types: Types) -> None:
         """Which options are prompt text is the config's to say, not a list of names in ix:
         there an unbound ``{name}`` is sent as written and only warned of."""
-        said = {
-            (one.label, name)
+        fields = [
+            (one.label, name, field)
             for one in builtin_types.types.values()
             for name, field in one.config.model_fields.items()
-            if marked(field, Prompt) is not None
-        }
+        ]
+        fields += [
+            (label, f"{name}.{key}", inside)
+            for label, name, field in fields
+            if (inner := model_in(field)[0]) is not None
+            for key, inside in inner.model_fields.items()
+        ]
+        said = {(label, name) for label, name, field in fields if marked(field, Prompt)}
         assert said == {
             ("agent-session", "system_prompt"),
-            ("agent-session", "loop"),
+            ("agent-session", "loop.prompt"),
+            ("agent-session", "loop.until"),
             ("model-call", "system_prompt"),
             ("prompt", "prompt"),
             ("prompt", "mock_response"),

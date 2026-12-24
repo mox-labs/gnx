@@ -75,7 +75,7 @@ import matrix
 from gnx.config import Config
 from gnx.errors import GnxError
 from gnx.files import load
-from pydantic import Field, ValidationError, field_validator
+from pydantic import AfterValidator, Field, ValidationError, field_validator
 
 from ix.adapters._out.agent_sensors import ActivationConfig, ToolUsageConfig
 from ix.adapters._out.processes import startable
@@ -154,7 +154,7 @@ class LoopConfig(Config):
         description="every round, the first included: 1 is the first answer alone, so a sweep "
         "over the rounds can start from no loop at all",
     )
-    until: str = Field(
+    until: Annotated[str, Prompt(ROUND)] = Field(
         default="SOLUTION_VERIFIED",
         description="for self-review: the text an answer that should end the loop carries",
     )
@@ -176,6 +176,7 @@ class LoopConfig(Config):
                 "\n\nTask:\n{prompt}\n\nYour previous answer:\n{response}",
             },
         ),
+        Prompt(ROUND),
     ] = Field(description="the next round's task")
 
     @field_validator("until")
@@ -258,7 +259,7 @@ class SessionConfig(Config):
         description="how long the setup command may take; one that runs past it fails the trial "
         "as the harness's (setup_failed)",
     )
-    loop: Annotated[LoopConfig | None, Prompt(ROUND)] = Field(
+    loop: LoopConfig | None = Field(
         default=None,
         description="more rounds after the first, each a fresh session in the same working "
         "directory; a prompt is the next round's task, with {prompt}, {response}, {until} and, "
@@ -892,10 +893,16 @@ def _trace(rounds: Sequence[Round]) -> list[dict[str, Any]]:
     ]
 
 
+def _asks(value: str) -> str:
+    if not value.strip():
+        raise ValueError("it asks nothing: write the text put to the agent or the model")
+    return value
+
+
 class PromptConfig(Config):
     """The ``prompt`` probe's options."""
 
-    prompt: Annotated[str, Prompt()] = Field(
+    prompt: Annotated[str, Prompt(), AfterValidator(_asks)] = Field(
         description="the text put to the agent or the model; a probe file's body"
     )
     collect: tuple[str, ...] = Field(

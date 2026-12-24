@@ -37,7 +37,7 @@ from pydantic import ValidationError
 from ix.application.experiments import standing, valid
 from ix.domain import schema
 from ix.domain.analysis import ANALYSES, analysis_unsupported
-from ix.domain.config import fill_options, placed, read
+from ix.domain.config import fill_options, read
 from ix.domain.design import (
     ENVIRONMENT,
     Design,
@@ -51,6 +51,7 @@ from ix.domain.errors import ConfigError, UnregisteredError, UsageError
 from ix.domain.experiment import Experiment, ProbeConfig
 from ix.domain.placeholders import placeholders
 from ix.domain.ports import Liveness, Recorded, Sensed, StandIn, Traced
+from ix.domain.provenance import placed
 from ix.domain.registration import deviations
 from ix.domain.run import (
     Failure,

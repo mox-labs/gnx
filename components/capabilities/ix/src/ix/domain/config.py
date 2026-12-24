@@ -7,20 +7,23 @@ to know of it beyond those is metadata in its ``Annotated``: :class:`Prompt`, :c
 :class:`Choices`. A default is the model's, never a constant of the adapter's code, so the
 design resolves it, the plan shows it and a registration freezes it.
 
+An option may itself be a model (a session's ``loop``) or a mapping of names to one (an
+environment's ``services``). What ix knows of an option it knows of those inside, at any depth:
+:func:`walk` goes over them all.
+
 **A rule about one option is in its type; a rule about several is a**
 ``model_validator(mode="after")`` **of the model**, which places what it refuses at an option by
 raising :func:`misfit`.
 
 **How options are read** (:func:`read`). pydantic runs no rule about several options once one of
 them has failed, so a failure that is only a placeholder waiting for its trial would hide every
-such rule behind it. So:
+such rule behind it. So each model, those inside one first, is read:
 
-* options with no placeholder left are read whole;
-* options that still hold one only a trial fills are read option by option: a name the model
-  does not have, one it needs, and each value without a placeholder against its own type. The
-  rules about several wait for the trial, and :attr:`Read.waits` says for which options;
-* a placeholder inside longer text, in an option that takes no text, is refused: whatever fills
-  it, the value is text.
+* whole, with no placeholder left in it;
+* option by option, while it holds one only a trial fills: a name it does not have, one it needs,
+  and every value against its type but for what fails only as a placeholder. The rules about
+  several wait for the trial, and :attr:`Read.waits` says for which options;
+* never with a placeholder inside longer text where no text goes: whatever fills it is text.
 
 Values are held to their types strictly, as JSON data: ``"8"`` is not an integer, nor is
 ``true``.
@@ -29,7 +32,7 @@ Values are held to their types strictly, as JSON data: ``"8"`` is not an integer
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import asdict, dataclass
 from functools import cache
 from typing import TYPE_CHECKING, Annotated, Any, Literal, NamedTuple, get_args, get_origin
@@ -44,8 +47,9 @@ from pydantic import (
     ValidationError,
     WithJsonSchema,
     create_model,
+    field_validator,
 )
-from pydantic_core import InitErrorDetails, PydanticCustomError, to_json
+from pydantic_core import ErrorDetails, InitErrorDetails, PydanticCustomError, to_json
 
 from ix.domain.placeholders import as_text, fill, is_one, placeholders
 from ix.domain.problem import problem
@@ -61,6 +65,10 @@ NOTE_PREFIX = "x-"
 
 #: An option of the subjects a probe or a sensor reads, as :class:`DefaultFrom` names one.
 SUBJECT_PREFIX = "subject."
+
+#: An option of the probes applied to a subject, as :class:`Within` names one.
+PROBE_PREFIX = "probe."
+ELSEWHERE = (SUBJECT_PREFIX, PROBE_PREFIX)
 
 #: The defaults an entry is carried out with besides what it writes: an option's value, or,
 #: for a mapping that is a model, the defaults inside it.
@@ -92,14 +100,19 @@ class Prompt(_Marker):
 @dataclass(frozen=True)
 class Files(_Marker):
     """The value names a file or a folder of the experiment, or a list of them, relative to its
-    directory: digested as what was tested."""
+    directory: digested as what was tested. ``upto``: what ends the path in the value, where
+    more follows it (``@`` in ``task.py@name``). One that is also :class:`Within` a directory may
+    name something else (a URL, a package's task), and is digested where a file is there."""
+
+    upto: str = ""
 
 
 @dataclass(frozen=True)
 class Within(_Marker):
-    """The value is a program, or a command (a program and its arguments), relative to the
-    directory the option ``directory`` names, itself relative to the experiment's; to the
-    experiment's, when it names none. Each file a command names is digested."""
+    """The value is relative to the directory the option ``directory`` names, itself relative to
+    the experiment's; to the experiment's, when it names none. ``probe.<option>`` is an option of
+    the probes, for a subject that is run where they are. A command (a program and its arguments)
+    has each file it names digested."""
 
     directory: str = ""
 
@@ -239,37 +252,63 @@ def shapes(model: type[BaseModel]) -> dict[str, dict[str, Any]]:
 
 
 def json_types(shape: Mapping[str, Any]) -> set[str]:
-    """The JSON types a value of ``shape`` may have; ``any`` for one that says none, and
-    ``choice`` for a closed set of texts, which takes no other text."""
+    """The JSON types a value of ``shape`` may have; ``any`` for one that says none."""
     if "anyOf" in shape:
         return {name for part in shape["anyOf"] for name in json_types(part)}
-    if "enum" in shape or "const" in shape:
-        return {"choice"}
     named = shape.get("type", "any")
     return {named} if isinstance(named, str) else set(named)
 
 
 def model_in(field: FieldInfo) -> tuple[type[BaseModel] | None, bool]:
-    """The model the mapping in ``field`` is read as, if any, and whether the mapping's keys are
-    the author's, each value one of it (``services: dict[str, Service]``)."""
-    annotation = field.annotation
+    """The model the value of ``field`` is read as, if any, and whether it is a mapping whose
+    keys are the author's, each value one of it (``services: dict[str, Service]``)."""
+    held = get_args(field.annotation)
+    some = [part for part in held if part is not type(None)]
+    annotation = some[0] if len(some) == 1 < len(held) else field.annotation
     keyed = get_origin(annotation) is dict
-    for part in (annotation, *get_args(annotation)):
-        if isinstance(part, type) and issubclass(part, BaseModel):
-            return part, keyed
-    return None, False
+    one = get_args(annotation)[1] if keyed else annotation
+    return (one, keyed) if isinstance(one, type) and issubclass(one, BaseModel) else (None, False)
 
 
-def _inside(
-    field: FieldInfo, value: Any, each: Callable[[type[BaseModel], Mapping[str, Any]], Any]
-) -> Any:
-    """``value`` with ``each`` applied to every mapping in it that ``field`` reads as a model."""
+def inside(field: FieldInfo, value: Any) -> dict[str, tuple[type[BaseModel], Mapping[str, Any]]]:
+    """Each mapping in ``value`` that ``field`` reads as a model, by its key; by ``""`` for the
+    value itself. None where any of it is something else: the option is then one value."""
     model, keyed = model_in(field)
     if model is None or not isinstance(value, Mapping):
-        return value
-    if not keyed:
-        return each(model, value)
-    return {k: each(model, v) if isinstance(v, Mapping) else v for k, v in value.items()}
+        return {}
+    held = value if keyed else {"": value}
+    whole = all(isinstance(one, Mapping) for one in held.values())
+    return {str(key): (model, one) for key, one in held.items()} if whole else {}
+
+
+def together(field: FieldInfo, parts: Mapping[str, Any]) -> Any:
+    """What :func:`inside` took apart, put together again."""
+    return parts if model_in(field)[1] else parts[""]
+
+
+class Option(NamedTuple):
+    """One option of a config, at any depth: its path, its field, and the options as written of
+    the model it is in, its own value among them where it is written."""
+
+    path: str
+    name: str
+    field: FieldInfo
+    beside: Mapping[str, Any]
+
+    @property
+    def value(self) -> Any:
+        return self.beside.get(self.name)
+
+
+def walk(model: type[BaseModel], written: Mapping[str, Any], at: str = "") -> Iterator[Option]:
+    """Every option of ``model``, and of each model inside it that ``written`` writes, but for
+    those models themselves."""
+    for name, field in model.model_fields.items():
+        models = inside(field, written.get(name))
+        for key, (inner, held) in models.items():
+            yield from walk(inner, held, f"{at}{name}.{key}{'.' if key else ''}")
+        if not models:
+            yield Option(f"{at}{name}", name, field, written)
 
 
 def _followed(model: type[BaseModel], by: DefaultBy, beside: Mapping[str, Any]) -> Any:
@@ -295,12 +334,10 @@ def defaults(model: type[BaseModel], written: Mapping[str, Any]) -> Filled:
         by = marked(field, DefaultBy)
         if name not in written:
             value = None if by is None else _followed(model, by, {**found, **written})
-        elif model_in(field)[0] is not None and isinstance(written[name], Mapping):
-            value = _inside(field, written[name], defaults)
-            if model_in(field)[1]:
-                value = {key: inner for key, inner in value.items() if inner}
         else:
-            continue
+            held = inside(field, written[name]).items()
+            left = {key: more for key, (of, one) in held if (more := defaults(of, one))}
+            value = left if model_in(field)[1] else left.get("")
         if value not in (None, {}):
             found[name] = value
     return found
@@ -309,14 +346,11 @@ def defaults(model: type[BaseModel], written: Mapping[str, Any]) -> Filled:
 def merged(defaults: Mapping[str, Any], written: Mapping[str, Any]) -> dict[str, Any]:
     """``written`` with each value of ``defaults`` it leaves out, mapping by mapping: an
     entry's options as it is carried out. What is written wins."""
-    found = dict(defaults)
-    for key, value in written.items():
-        held = found.get(key)
-        if isinstance(held, Mapping) and isinstance(value, Mapping):
-            found[key] = merged(held, value)
-        else:
-            found[key] = value
-    return found
+    return {**defaults, **written} | {
+        key: merged(held, written[key])
+        for key, held in defaults.items()
+        if isinstance(held, Mapping) and isinstance(written.get(key), Mapping)
+    }
 
 
 def left_to_runtime(
@@ -326,25 +360,25 @@ def left_to_runtime(
     (:class:`DefaultFrom`), with the runtime as ``written`` names it, or, for
     ``subject.<option>``, as ``subjects`` do, joined; empty when none is."""
     found: dict[str, str] = {}
-    for name, field in model.model_fields.items():
-        source = marked(field, DefaultFrom)
-        if source is None or name in written:
+    for option in walk(model, written):
+        source = marked(option.field, DefaultFrom)
+        if source is None or option.name in option.beside:
             continue
         runtimes: list[str] = []
         for key in source.options:
-            of = subjects if key.startswith(SUBJECT_PREFIX) else [written]
+            of = subjects if key.startswith(SUBJECT_PREFIX) else [option.beside]
             key = key.removeprefix(SUBJECT_PREFIX)
             runtimes = runtimes or sorted({str(options[key]) for options in of if options.get(key)})
-        found[name] = ", ".join(runtimes)
+        found[option.path] = ", ".join(runtimes)
     return found
 
 
 def left_out(model: type[BaseModel], written: Mapping[str, Any]) -> dict[str, str]:
     """Each option ``written`` leaves out that says what that means, with its meaning."""
     return {
-        name: said.meaning
-        for name, field in model.model_fields.items()
-        if name not in written and (said := marked(field, LeftOut)) is not None
+        option.path: said.meaning
+        for option in walk(model, written)
+        if option.name not in option.beside and (said := marked(option.field, LeftOut)) is not None
     }
 
 
@@ -357,22 +391,41 @@ def required(model: type[BaseModel]) -> tuple[str, ...]:
     )
 
 
+def _models(annotation: Any) -> set[type[BaseModel]]:
+    """Every model in ``annotation``, at any depth of it."""
+    annotation = getattr(annotation, "__value__", annotation)  # one given a name with ``type``
+    if isinstance(annotation, type) and issubclass(annotation, BaseModel):
+        return {annotation}
+    return {model for part in get_args(annotation) for model in _models(part)}
+
+
 def incoherent(model: type[BaseModel]) -> str:
-    """Why ``model`` cannot be an adapter's config; empty when it can: it ignores an option it
-    does not have, or a field's metadata names an option it does not have."""
-    if model.model_config.get("extra") != "forbid":
-        return f"{model.__name__} is open: it would ignore a misspelt option (gnx.config.Config)"
-    for name, field in model.model_fields.items():
-        by, within = marked(field, DefaultBy), marked(field, Within)
-        source = marked(field, DefaultFrom)
-        named = {by.option} if by is not None else set()
-        named |= {within.directory} - {""} if within is not None else set()
-        named |= set(source.options) if source is not None else set()
-        beside = {key for key in named if not key.startswith(SUBJECT_PREFIX)}
-        if name in beside or not beside <= set(model.model_fields):
-            return (
-                f"{model.__name__}.{name} names {', '.join(sorted(beside))}, not options beside it"
-            )
+    """Why ``model`` cannot be an adapter's config; empty when it can: it, or a model inside it,
+    ignores an option it does not have, holds a model where ix does not look inside, or has
+    metadata that names an option it does not have."""
+    held = [model]
+    for one in held:  # which grows by the models each holds
+        if one.model_config.get("extra") != "forbid":
+            return f"{one.__name__} is open: it would ignore a misspelt option (gnx.config.Config)"
+        for name, field in one.model_fields.items():
+            models = _models(field.annotation)
+            if models - {model_in(field)[0]} or (
+                models and any(marked(field, by) for by in (Prompt, Files, Within))
+            ):
+                return (
+                    f"{one.__name__}.{name} holds {', '.join(m.__name__ for m in models)} where ix "
+                    "does not look inside: write an option as a model, or as a mapping of names to "
+                    "one, and put what ix needs to know on the options in it"
+                )
+            held += models - set(held)
+            by, within = marked(field, DefaultBy), marked(field, Within)
+            source = marked(field, DefaultFrom)
+            named = [*(source.options if source else ()), by.option if by else ""]
+            named.append(within.directory if within else "")
+            beside = {key for key in named if key and not key.startswith(ELSEWHERE)}
+            if name in beside or not beside <= set(one.model_fields):
+                said = ", ".join(sorted(beside))
+                return f"{one.__name__}.{name} names {said}, not options beside it"
     try:
         shapes(model)
     except Exception as error:  # pydantic's, of several classes
@@ -380,7 +433,7 @@ def incoherent(model: type[BaseModel]) -> str:
     return ""
 
 
-# --- options, filled and placed ----------------------------------------------------------
+# --- options, filled ---------------------------------------------------------------------
 
 
 def fill_options(
@@ -404,7 +457,10 @@ def fill_options(
     for key, value in options.items():
         field = model.model_fields.get(key)
         prompt = None if field is None else marked(field, Prompt)
-        if ahead:
+        if field is not None and (models := inside(field, value)):
+            each = {k: fill_options(of, one, bound, ahead=ahead) for k, (of, one) in models.items()}
+            found = together(field, each)
+        elif ahead:
             found = fill(value, bound, escaped=True)
             found = found if prompt is None else as_text(found)
         elif prompt is not None:
@@ -417,19 +473,6 @@ def fill_options(
     return filled
 
 
-def placed(model: type[BaseModel], options: Mapping[str, Any], base: str) -> dict[str, Any]:
-    """``options`` with each path :class:`Files` marks, and each directory another option is
-    :class:`Within`, resolved against the directory ``base``; an absolute one stands."""
-    joined = dict(options)
-    within = {found.directory for f in model.model_fields.values() if (found := marked(f, Within))}
-    for name, field in model.model_fields.items():
-        value = joined.get(name)
-        located = name in within or marked(field, Files) is not None
-        if located and isinstance(value, str) and not value.startswith("/"):
-            joined[name] = f"{base.rstrip('/')}/{value}"
-    return joined
-
-
 # --- options, read as a config -----------------------------------------------------------
 
 
@@ -439,10 +482,12 @@ class Read:
 
     #: The config; None when there is a problem. Where options wait, each holds the text that
     #: was written, whatever its type.
-    config: Any = None
-    #: The options that hold a placeholder only a trial fills.
-    waits: tuple[str, ...] = ()
-    problems: tuple[Problem, ...] = ()
+    config: Any
+    #: The options that hold a placeholder only a trial fills, each by its path.
+    waits: tuple[str, ...]
+    problems: tuple[Problem, ...]
+    #: The options as they were read: no notes, and each default that follows another.
+    options: Mapping[str, Any]
 
 
 def misfit(option: str, message: str, *, missing: bool = False) -> ValidationError:
@@ -456,27 +501,36 @@ def misfit(option: str, message: str, *, missing: bool = False) -> ValidationErr
     )
 
 
-def _completed(model: type[BaseModel], options: Mapping[str, Any]) -> dict[str, Any]:
-    """``options`` without the notes beside them, and with each default that follows another
-    option; in every mapping that is a model."""
-    found = {key: value for key, value in options.items() if not str(key).startswith(NOTE_PREFIX)}
-    for name, field in model.model_fields.items():
-        by = marked(field, DefaultBy)
-        if name in found:
-            found[name] = _inside(field, found[name], _completed)
-        elif by is not None and (value := _followed(model, by, found)) is not None:
-            found[name] = value
-    return found
-
-
 @cache
-def _one_by_one(model: type[BaseModel], waiting: frozenset[str]) -> type[BaseModel]:
-    """``model``'s fields without its rules about several, each of ``waiting`` taking anything."""
+def _one_by_one(model: type[BaseModel], loose: frozenset[str]) -> type[BaseModel]:
+    """``model``'s fields, each with the validators written for it, without its rules about
+    several, and each of ``loose`` taking anything."""
     fields: dict[str, Any] = {
-        name: (Any, ...) if name in waiting else (field.rebuild_annotation(), field)
+        name: (Any, ...) if name in loose else (field.annotation, field)
         for name, field in model.model_fields.items()
     }
-    return create_model(model.__name__, __base__=Config, **fields)
+    held = {}
+    for name, one in model.__pydantic_decorators__.field_validators.items():
+        of = [f for f in fields.keys() - loose if {f, "*"} & set(one.info.fields)]
+        if of:
+            held[name] = field_validator(*of, mode=one.info.mode)(one.func)
+    return create_model(model.__name__, __base__=Config, __validators__=held, **fields)
+
+
+#: What pydantic, and :func:`misfit`, say of an option that is to be written and is not.
+_ABSENT = {"missing", "option_missing"}
+#: What pydantic says of a value whatever text it holds, beside its errors that end in ``_type``.
+_ANY_TEXT = {"literal_error", "enum", "none_required", "too_short", "too_long"}
+
+
+def _waiting(item: ErrorDetails) -> bool:
+    """Whether a value failed only as one that waits for its trial: it is a placeholder, or it
+    holds one and what refused it is a validator that read the text."""
+    kind, value = item["type"], item["input"]
+    if kind in ("missing", "extra_forbidden"):
+        return False
+    read = kind not in _ANY_TEXT and not kind.endswith("_type")
+    return is_one(value) or (read and bool(placeholders(value)))
 
 
 def read(
@@ -485,161 +539,133 @@ def read(
     """``options`` as a ``model``, the config of the adapter ``label`` (``probe http-load``)
     written at ``path``. ``whole`` when nothing more will be filled in, so a ``{name}`` left is
     text; otherwise one waits for its trial (see the module's docstring)."""
-    given = _completed(model, options)
+    given = {key: value for key, value in options.items() if not str(key).startswith(NOTE_PREFIX)}
+    problems: list[Problem] = []
+    within: dict[str, Any] = {}
+    for name, field in model.model_fields.items():
+        by = marked(field, DefaultBy)
+        if name not in given and by and (value := _followed(model, by, given)) is not None:
+            given[name] = value
+        reads: dict[str, Read] = {}
+        for key, (of, one) in inside(field, given.get(name)).items():
+            at, holder = (f"{name}.{key}", f"{name} {key!r}") if key else (name, f"option {name!r}")
+            reads[key] = read(of, one, f"{path}.{at}", holder, whole=whole)
+            problems += reads[key].problems
+        if reads:
+            given[name] = together(field, {key: found.options for key, found in reads.items()})
+            within[name] = together(field, {key: found.config for key, found in reads.items()})
     # Prompt text is text whatever is filled into it: it waits for nothing.
     waits = tuple(
-        name
-        for name, field in model.model_fields.items()
-        if not whole and marked(field, Prompt) is None and placeholders(given.get(name))
+        option.path
+        for option in walk(model, given)
+        if not whole and marked(option.field, Prompt) is None and placeholders(option.value)
     )
-    problems = [
-        problem(
-            f"{path}.{name}",
-            kind="option_invalid",
-            message=f"{name} holds a placeholder inside longer text, and takes no text",
-            fix=f"write the placeholder alone, as in {name}: '{{{placeholders(given[name])[0]}}}'",
-            got=given[name],
-        )
-        for name in waits
-        if isinstance(given[name], str)
-        and not is_one(given[name])
-        and not json_types(shapes(model)[name]) & {"string", "any"}
-    ]
-    chosen = _one_by_one(model, frozenset(waits)) if waits else model
-    try:
-        config: Any = chosen.model_validate_json(to_json(given), strict=True)
-    except ValidationError as error:
-        problems += _problems(error, model, given, path, label)
-    if problems:
-        return Read(waits=waits, problems=tuple(problems))
-    if waits:
-        config = model.model_construct(**{n: getattr(config, n) for n in model.model_fields})
-    return Read(config=config, waits=waits)
+    loose = frozenset(within)
+    config, failed = _tried(_one_by_one(model, loose), given)
+    aside = {keys for keys, item in failed if not whole and _waiting(item)}
+    failed = [one for one in failed if one[0] not in aside]
+    if aside and not failed:  # again, so that the rest is of its type
+        loose |= {keys[0] for keys in aside}
+        config, failed = _tried(_one_by_one(model, loose), given)
+    if not (waits or failed or problems):
+        config, failed = _tried(model, given)  # its rules about several
+    problems += _problems(failed, model, path, label, whole=whole)
+    if waits and not problems:
+        known = {name: getattr(config, name) for name in model.model_fields}
+        config = model.model_construct(**{**known, **within})
+    return Read(None if problems else config, waits, tuple(problems), given)
 
 
 def unfollowed(model: type[BaseModel], written: Mapping[str, Any], path: str) -> list[Problem]:
     """An option left out whose default follows one a cell fills: which default applies is
     known only per cell, and a design holds one default per entry, so it must be written."""
-    found: list[Problem] = []
-    for name, field in model.model_fields.items():
-        by = marked(field, DefaultBy)
-        if name in written:
-            inner, keyed = model_in(field)
-            if inner is not None and isinstance(written[name], Mapping):
-                held = written[name].items() if keyed else [("", written[name])]
-                for key, value in held:
-                    at = f"{path}.{name}" + (f".{key}" if key else "")
-                    found += unfollowed(inner, value, at) if isinstance(value, Mapping) else []
-        elif by is not None and placeholders(written.get(by.option)):
-            found.append(
-                problem(
-                    f"{path}.{name}",
-                    kind="option_missing",
-                    message=f"{name}'s default follows {by.option}, which a cell fills, so which "
-                    "default applies is known only per trial",
-                    fix=f"write {name!r}, or write {by.option!r} without a placeholder",
-                )
-            )
-    return found
+    return [
+        problem(
+            f"{path}.{option.path}",
+            kind="option_missing",
+            message=f"{option.name}'s default follows {by.option}, which a cell fills, so which "
+            "default applies is known only per trial",
+            fix=f"write {option.name!r}, or write {by.option!r} without a placeholder",
+        )
+        for option in walk(model, written)
+        if option.name not in option.beside
+        and (by := marked(option.field, DefaultBy)) is not None
+        and placeholders(option.beside.get(by.option))
+    ]
 
 
 # --- pydantic's errors, as problems at the options ---------------------------------------
 
 _QUOTED = re.compile(r"'([^']*)'")
 
-
-def _keys(loc: tuple[Any, ...], given: Any, *, absent: bool) -> list[str]:
-    """``loc`` without the names pydantic gives the branches of a union, which are no key of
-    what was written. ``absent``: its last is a key that was to be written and was not."""
-    keys: list[str] = []
-    held = given
-    for at, part in enumerate(loc, start=1):
-        try:
-            held = held[part]
-        except (KeyError, IndexError, TypeError):
-            if not (absent and at == len(loc)):
-                continue
-        keys.append(str(part))
-    return keys
+type _Failed = tuple[tuple[str, ...], ErrorDetails]
 
 
-def _owner(model: type[BaseModel], keys: list[str], label: str) -> tuple[type[BaseModel], str]:
-    """The model the last of ``keys`` is an option of, and what holds it, in words."""
-    owner, skip = model, False
-    for at, key in enumerate(keys[:-1]):
-        if skip:
-            skip, label = False, f"{keys[at - 1]} {key!r}"
-            continue
-        field = owner.model_fields.get(key)
-        inner, skip = model_in(field) if field is not None else (None, False)
-        if inner is None:
-            break
-        owner, label = inner, f"option {key!r}"
-    return owner, label
+def _tried(model: type[BaseModel], given: Mapping[str, Any]) -> tuple[Any, list[_Failed]]:
+    """``given`` as a ``model``, or each failure with the keys to it: its place without the names
+    pydantic gives the branches of a union, which are no key of what was written."""
+    try:
+        return model.model_validate_json(to_json(given), strict=True), []
+    except ValidationError as error:
+        items = error.errors()
+    failed: list[_Failed] = []
+    for item in items:
+        keys: list[str] = []
+        held: Any = given
+        for at, part in enumerate(item["loc"], start=1):
+            try:
+                held = held[part]
+            except (KeyError, IndexError, TypeError):
+                # The last of a key that was to be written, and was not, is still one.
+                if item["type"] not in _ABSENT or at < len(item["loc"]):
+                    continue
+            keys.append(str(part))
+        failed.append((tuple(keys), item))
+    return None, failed
 
 
 def _problems(
-    error: ValidationError, model: type[BaseModel], given: Mapping[str, Any], path: str, label: str
+    failed: list[_Failed], model: type[BaseModel], path: str, label: str, *, whole: bool
 ) -> list[Problem]:
     found: dict[tuple[str, str], Problem] = {}
-    following: dict[tuple[str, str], str] = {}
-    for item in error.errors():
-        absent = item["type"] in ("missing", "option_missing")
-        keys = _keys(tuple(item["loc"]), given, absent=absent)
-        at, key = ".".join((path, *keys)), keys[-1] if keys else ""
-        owner, holder = _owner(model, keys, label)
-        field = owner.model_fields.get(key)
+    wrong = {keys[0] for keys, _ in failed if keys}
+    for keys, item in failed:
+        at, key, got = ".".join((path, *keys)), ".".join(keys), item["input"]
+        field, absent = model.model_fields.get(key), item["type"] in _ABSENT
         message = str(item["msg"]).removeprefix("Value error, ")
+        kind, allowed = "option_invalid", tuple[str, ...]()
         if item["type"] == "extra_forbidden":
-            known = tuple(owner.model_fields)
-            made = problem(
-                at,
-                kind="option_unknown",
-                message=f"{holder} takes no option {key!r}; it takes {', '.join(known) or 'none'}",
-                fix=f"remove {key!r} or correct its spelling"
-                + (f" (options: {', '.join(known)})" if known else "")
-                + f"; prefix a note with {NOTE_PREFIX!r}",
-                allowed=known,
-                got=key,
-            )
+            kind, got = "option_unknown", key
+            allowed = tuple(model.model_fields) if len(keys) == 1 else ()
+            said = f"takes no option {key!r}; it takes {', '.join(allowed) or 'none'}"
+            fix = f"remove {key!r} or correct its spelling"
+            fix += f" (options: {', '.join(allowed)})" if allowed else ""
+            fix += f"; prefix a note with {NOTE_PREFIX!r}"
         elif absent:
-            described = field.description if field is not None else None
+            by = marked(field, DefaultBy) if field is not None else None
+            if by is not None and by.option in wrong:
+                continue  # a default that follows an option that is wrong is that option's problem
             choices = marked(field, Choices) if field is not None else None
-            made = problem(
-                at,
-                kind="option_missing",
-                message=f"{holder} requires option {key!r}"
-                + (f": {described}" if described else "")
-                + ("" if item["type"] == "missing" else f" ({message})"),
-                fix=f"add {key!r} "
-                + ("beside its type" if len(keys) == 1 else f"in {'.'.join(keys[:-1])}")
-                + (
-                    "; choose one of "
-                    + ", ".join(f"{value} ({means})" for value, means in choices.meanings.items())
-                    if choices is not None
-                    else ""
-                ),
-            )
+            kind, got = "option_missing", None
+            said = f"requires option {key!r}"
+            said += f": {field.description}" if field is not None and field.description else ""
+            said += "" if item["type"] == "missing" else f" ({message})"
+            fix = f"add {key!r} to {label}"
+            if choices is not None:
+                each = (f"{value} ({means})" for value, means in choices.meanings.items())
+                fix += f"; choose one of {', '.join(each)}"
         else:
-            got = item.get("input")
-            closed = item["type"] == "literal_error"
-            allowed = (
-                _QUOTED.findall(str((item.get("ctx") or {}).get("expected"))) if closed else []
-            )
-            made = problem(
-                at,
-                kind="option_invalid",
-                message=holder + (f" option {key!r}" if key else "") + f": {message}",
-                fix=f"{key}: one of {', '.join(allowed)}"
-                if closed
-                else f"give {key or 'the options'} a value that fits: {message}",
-                allowed=allowed,
-                got=got if isinstance(got, str | int | float | bool) else None,
-            )
-        found.setdefault((at, made.kind), made)
-        by = marked(field, DefaultBy) if absent and field is not None else None
-        if by is not None:
-            following[at, made.kind] = ".".join((path, *keys[:-1], by.option))
-    # A default that follows an option that is wrong itself is that option's problem.
-    wrong = {at for at, _ in found}
-    return [one for where, one in found.items() if following.get(where) not in wrong]
+            fix = f"give {key or 'the options'} a value that fits: {message}"
+            if item["type"] == "literal_error":
+                allowed = tuple(_QUOTED.findall(str(item["ctx"]["expected"])))
+                fix = f"{key}: one of {', '.join(allowed)}"
+            if not whole and isinstance(got, str) and (held := placeholders(got)):
+                message = "it holds a placeholder inside longer text, and takes no text"
+                fix = f"write the placeholder alone, as in {key}: '{{{held[0]}}}'"
+            said = (f"option {key!r}" if key else "its options") + f": {message}"
+            got = got if isinstance(got, str | int | float | bool) else None
+        found.setdefault(
+            (at, kind),
+            problem(at, kind=kind, message=f"{label} {said}", fix=fix, allowed=allowed, got=got),
+        )
+    return list(found.values())

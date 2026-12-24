@@ -58,6 +58,10 @@ adapter. The option language of the kind files is gone, and with it the files.
   `sense(interaction, *, truth)`, `up(*, base, scope)`, `requirements(*, base)`, `review(around)`,
   `model_calls()`, `stand_in()`, `reads_spans()`. A subject and a probe are built for each trial, so
   what one keeps does not outlive it. `ix.extension`'s docstring holds a whole sensor to copy.
+- **A problem or a warning inside an option is at its own path**: `subjects.agent.loop.prompt`,
+  `environment.services.db.command`, where a placeholder in either was said of the whole `loop` or
+  `services`. Of a loop, `prompt` and `until` alone are prompt text: a `{name}` nothing fills in its
+  `rounds` is refused, as in any other option.
 - **The registration is the declaration**: `config=` is the closed model (`gnx.config.Config`), and
   `declares=` the spec of the port. The entry-point group `ix.kind` is gone; so is a lab's `kinds/`
   folder, where a type could be declared with no adapter.
@@ -104,6 +108,10 @@ adapter. The option language of the kind files is gone, and with it the files.
 
 ### Fixed
 
+- **An edit to what a registered run reads is a deviation** where it was not: the script of a
+  `process` environment's service, and the first file a `*` matches when it matched none before.
+- **A prompt that asks nothing is refused**: a probe file with no text after its frontmatter was valid,
+  and put an empty prompt.
 - The judge in `docs/how-to/evaluate-an-agent.md` is YAML that parses: its rubric ends in a question
   mark, which a plain value inside braces may not.
 - `ix mutants sample` puts a space between a census and the source it came from.

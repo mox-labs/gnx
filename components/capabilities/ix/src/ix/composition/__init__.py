@@ -872,7 +872,10 @@ class Root:
                     for cell, _ in one.trials:
                         by_cell[cell] = max(calls, by_cell.get(cell, 0))
             except Exception as error:
-                uncounted.append(f"{entry.where} (its adapter raised {type(error).__name__})")
+                why = f"its adapter raised {type(error).__name__}"
+                if one.read.waits:
+                    why = "it waits for its trial"
+                uncounted.append(f"{entry.where} ({why})")
                 continue
             if by_cell:
                 counted[entry.key] = (entry.where, by_cell)

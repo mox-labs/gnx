@@ -14,7 +14,15 @@ from typing import TYPE_CHECKING, Annotated, Any, Literal
 
 import pytest
 from gnx.config import Config
-from pydantic import BaseModel, Field, TypeAdapter, ValidationError, model_validator
+from pydantic import (
+    BaseModel,
+    Field,
+    TypeAdapter,
+    ValidationError,
+    create_model,
+    field_validator,
+    model_validator,
+)
 
 from ix.domain.config import (
     Arrivals,
@@ -38,11 +46,11 @@ from ix.domain.config import (
     left_to_runtime,
     merged,
     misfit,
-    placed,
     read,
     unfollowed,
 )
 from ix.domain.placeholders import as_text, fill, placeholders
+from ix.domain.provenance import placed
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -69,7 +77,11 @@ class LoadConfig(Config):
 class LoopConfig(Config):
     strategy: Literal["review", "tests"]
     rounds: int = Field(default=3, ge=1)
-    prompt: Annotated[str, DefaultBy("strategy", {"review": "{response}?", "tests": "{failed}"})]
+    prompt: Annotated[
+        str,
+        DefaultBy("strategy", {"review": "{response}?", "tests": "{failed}"}),
+        Prompt(("response", "failed")),
+    ]
 
 
 class AgentConfig(Config):
@@ -79,7 +91,7 @@ class AgentConfig(Config):
     turns: Annotated[int | None, DefaultFrom(("runtime",))] = None
     tools: Annotated[tuple[str, ...] | None, LeftOut("every tool")] = None
     system: Annotated[str | None, Prompt()] = None
-    loop: Annotated[LoopConfig | None, Prompt(("response", "failed"))] = None
+    loop: LoopConfig | None = None
     fixtures: Annotated[tuple[str, ...], Files()] = ()
     setup: Annotated[Command, Within()] = ()
     cwd: str = "."
@@ -94,6 +106,37 @@ class ServiceConfig(Config):
 
 class StackConfig(Config):
     services: dict[str, ServiceConfig]
+
+
+class Cases(Config):
+    """Options inside an option, with a rule of their own about two of them."""
+
+    name: str
+    cases: tuple[int, ...] = ()
+    all_of_them: bool = False
+
+    @model_validator(mode="after")
+    def _some(self) -> Cases:
+        if not self.cases and not self.all_of_them:
+            raise misfit("cases", "name some, or say all_of_them", missing=True)
+        return self
+
+
+class SuiteConfig(Config):
+    """Options that hold others: a list, a mapping and a model."""
+
+    command: Command = ("run",)
+    env: dict[str, Text] = {}
+    span: tuple[int, int] = (0, 1)
+    tests: Cases | None = None
+    label: str = ""
+
+    @field_validator("label")
+    @classmethod
+    def _one_word(cls, value: str) -> str:
+        if " " in value:
+            raise ValueError("a label is one word")
+        return value
 
 
 LOAD = {"target": "http://x", "model": "closed"}
@@ -235,6 +278,53 @@ class TestWhatWaitsForATrial:
         }
 
     @pytest.mark.parametrize(
+        ("written", "wrong"),
+        [
+            ({"command": ["./s", "{db.url}", True]}, {("command.2", "option_invalid")}),
+            ({"env": {"A": "{db.url}", "B": [1, 2]}}, {("env.B", "option_invalid")}),
+            ({"span": ["{a}", "x"]}, {("span.1", "option_invalid")}),
+            ({"span": ["{a}1", 2]}, {("span.0", "option_invalid")}),
+            ({"span": ["{a}", 2, 3]}, {("span", "option_invalid")}),
+            ({"command": {"{a}": "{b}"}}, {("command", "option_invalid")}),
+            (
+                {"tests": {"nane": "{db.host}", "cases": ["a"]}},
+                {
+                    ("tests.nane", "option_unknown"),
+                    ("tests.name", "option_missing"),
+                    ("tests.cases.0", "option_invalid"),
+                },
+            ),
+            ({"command": ["{db.url}"], "label": "two words"}, {("label", "option_invalid")}),
+        ],
+    )
+    def test_a_mistake_beside_a_placeholder_inside_one_option_is_found(
+        self, written: dict[str, Any], wrong: set[tuple[str, str]]
+    ) -> None:
+        """Regression: one placeholder anywhere in a list, a mapping or a model turned off every
+        check of that option."""
+        assert _found(SuiteConfig, written) == wrong
+
+    def test_only_what_holds_a_placeholder_inside_a_model_waits(self) -> None:
+        """Regression: a loop's ``rounds`` was refused for the placeholder it held."""
+        written = {"runtime": "mock", "loop": {"strategy": "review", "rounds": "{db.pool}"}}
+        found = _read(AgentConfig, written)
+        assert found.problems == () and found.waits == ("loop.rounds",)
+        # An adapter asked about it before the run reads the rest as it will be.
+        assert isinstance(found.config.loop, LoopConfig)
+        assert (found.config.loop.strategy, found.config.loop.prompt) == ("review", "{response}?")
+
+    def test_a_models_own_rule_waits_for_what_is_in_it_and_nothing_else(self) -> None:
+        told = {("tests.cases", "option_missing")}
+        beside = {"command": ["{db.url}"], "tests": {"name": "n"}}
+        assert _found(SuiteConfig, beside) == told
+        within = {"tests": {"name": "{db.host}"}}
+        assert _read(SuiteConfig, within).waits == ("tests.name",)
+        assert _found(SuiteConfig, within) == set()
+        filled = fill_options(SuiteConfig, within, {"db.host": "h"})
+        found = _read(SuiteConfig, filled, whole=True).problems
+        assert {(p.path.removeprefix("probes.0."), p.kind) for p in found} == told
+
+    @pytest.mark.parametrize(
         "written",
         [{"target": "{url}/x"}, {"length": "{n}s"}, {"rate": "{n}/s"}, {"clients": "{n}"}],
     )
@@ -295,7 +385,67 @@ class TestDefaults:
         assert left_out(AgentConfig, {"tools": []}) == {}
 
 
+class TestPaths:
+    def test_every_path_an_option_names_is_the_experiments_wherever_ix_runs(self) -> None:
+        """Regression: only an option that is one path was resolved, so each of a list was read
+        from the directory ix was started in."""
+
+        class Inner(Config):
+            file: Annotated[str, Files()] = "a"
+
+        class Paths(Config):
+            one: Annotated[str, Files()] = "a"
+            many: Annotated[tuple[str | dict[str, str], ...], Files()] = ()
+            inner: Inner | None = None
+            keyed: dict[str, Inner] = {}
+            cwd: str = "."
+            source: Annotated[str, Files("@"), Within("cwd")] = ""
+            other: str = "a"
+
+        written = {
+            "one": "a", "many": ["b", "/c", {"type": "local", "path": "d"}],
+            "inner": {"file": "e"}, "keyed": {"k": {"file": "f"}},
+            "cwd": "sub", "source": "g.py@task", "other": "h",
+        }  # fmt: skip
+        assert placed(Paths, written, "/lab") == {
+            "one": "/lab/a", "many": ["/lab/b", "/c", {"type": "local", "path": "/lab/d"}],
+            "inner": {"file": "/lab/e"}, "keyed": {"k": {"file": "/lab/f"}},
+            # What is relative to a directory another option names follows that directory.
+            "cwd": "/lab/sub", "source": "g.py@task", "other": "h",
+        }  # fmt: skip
+
+
 class TestAModelThatCannotBeAConfig:
+    def test_a_model_inside_one_is_held_to_what_it_is(self) -> None:
+        """Regression: an open model inside a config was accepted, and a misspelt option in it
+        dropped in silence."""
+
+        class Open(BaseModel):
+            size: int = 1
+
+        class Lost(Config):
+            size: Annotated[int, DefaultBy("nope", {"a": 1})]
+
+        for inside, why in ((Open, "Open is open"), (Lost, "names nope")):
+            shapes: list[Any] = [inside, inside | None, dict[str, inside]]  # type: ignore[valid-type]
+            for shape in shapes:
+                assert why in incoherent(create_model("C", __base__=Config, at=(shape, ...)))
+
+    @pytest.mark.parametrize(
+        "annotation",
+        [tuple[Cases, ...], list[Cases], dict[str, tuple[Cases, ...]], str | Cases],
+    )
+    def test_one_where_ix_does_not_look_is_refused(self, annotation: Any) -> None:
+        """Regression: the defaults of each of a list of models were left out of the plan."""
+        assert "Cases" in incoherent(create_model("C", __base__=Config, at=(annotation, ...)))
+
+    def test_one_that_holds_itself_is_looked_at_once(self) -> None:
+        class Node(Config):
+            size: int = 1
+            under: dict[str, Node] = {}
+
+        assert incoherent(Node) == ""
+
     def test_an_open_one_is_refused(self) -> None:
         class Open(BaseModel):
             files: tuple[str, ...] = ()

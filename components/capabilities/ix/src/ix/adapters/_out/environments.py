@@ -6,7 +6,7 @@ import asyncio
 import os
 from functools import partial
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Annotated, Any
 from urllib.parse import urlsplit
 
 from gnx.config import Config
@@ -19,6 +19,7 @@ from ix.extension import (
     HarnessError,
     StoodIn,
     Text,
+    Within,
 )
 
 if TYPE_CHECKING:
@@ -41,7 +42,10 @@ class NoEnvironment:
 class ServiceConfig(Config):
     """One program a ``process`` environment starts."""
 
-    command: Command = Field(description="the program and its arguments")
+    command: Annotated[Command, Within("cwd")] = Field(
+        description="the program and its arguments; the program, and each file an argument "
+        "names, relative to cwd, are digested as what was tested"
+    )
     url: str | None = Field(default=None, description="where the program listens once it is up")
     ready: str | None = Field(
         default=None,

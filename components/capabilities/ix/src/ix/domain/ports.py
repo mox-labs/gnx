@@ -217,6 +217,9 @@ class Beside:
     config: Any = None
     #: The metrics the experiment reads from it, for a sensor.
     metrics: tuple[str, ...] = ()
+    #: Whether it reads the spans a trial leaves in this process, for a sensor: a subject that
+    #: runs in another leaves none.
+    reads_spans: bool = False
     #: Its id and the truth it is measured against, for a probe.
     id: str = ""
     truth: Mapping[str, Any] = field(default_factory=dict)

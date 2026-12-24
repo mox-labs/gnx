@@ -317,10 +317,14 @@ default and its `description`. What ix needs beyond those is metadata:
   runtime offers). The plan lists it from the type, with no value and that meaning as its note.
 - `Choices(meanings)`: an open set, listed in the fix of a missing option and never enforced.
 - `Prompt(fills)`: text sent to a model, and the placeholders the adapter fills in it itself.
-- `Files()`, `Within(directory)`: what is digested as what was tested, and relative to what.
+- `Files(upto)`, `Within(directory)`: what is digested as what was tested, and relative to what.
+  `Files("@")` names the file in `task.py@name`. One that is also `Within` a directory may name
+  something else (a URL, a package's task), and is digested where a file is there.
 
-A mapping may be read as a model, or as one for each key the author names (`dict[str, Service]`); the
-same rules hold inside it. The design holds what is filled in as `defaults`, by entry key
+An option may be read as a model, or as one for each key the author names (`dict[str, Service]`). All
+of this holds inside it, at any depth: its defaults are in the plan, its files are digested, its
+rules wait only for what it holds itself. A config that holds a model any other way (a list of them),
+or one that is open, is refused where it is registered. The design holds what is filled in as `defaults`, by entry key
 (`environment`, `subjects.<name>`, `probes.<id>`, `sensors.<type>`), a time in seconds (`"60s"`); the
 plan's provenance lists each, from `type` with the type URL, and each value left to a runtime, from
 `runtime`, naming it.
@@ -328,8 +332,8 @@ plan's provenance lists each, from `type` with the type URL, and each value left
 **How options are read.** Values are held to their types strictly, as JSON data. Options with no
 placeholder left are read whole, the rules about several of them included. Options that hold one only
 a trial fills are read one by one: a name the config does not have, one it needs, and each value
-without a placeholder against its own type; those that hold one, and the rules about several, are
-checked when the trial starts. `Plan.waits` lists each such entry with its options.
+against its own type, those beside a placeholder in one list or mapping included; what holds one,
+and the rules about several, are checked when the trial starts. `Plan.waits` lists each such entry with its options.
 
 **Defaults.** An option with no default has no value when it is left out: a feature not used.
 Defaults fill inside a written mapping; what is written wins, key by key.

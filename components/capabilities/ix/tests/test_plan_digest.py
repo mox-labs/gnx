@@ -31,32 +31,32 @@ PACKAGE = Path(ix.__file__).resolve().parents[2]
 #: The plan digest of each checked-in example, version 1 of the form.
 EXAMPLE_DIGESTS = {
     "examples/delay-server/identical.yaml": (
-        "210bc7a08948efa2cd8a6caf667262c109ca3a3452fbb9799d7d8026b20c1935"
+        "021ffee0b9c8175a65c26d6c9a3f2a65f0520ec82ddb4959f3cbc07aea928ca6"
     ),
     "examples/delay-server/slower.yaml": (
-        "57c1630a6e6405dc2c28ad79f7007b0156197963589f86bcaa91f2b8534bf455"
+        "d4a6acc41d00f483bfe43223c4ca36c2bdcbb3529fb75e08234767948f7703be"
     ),
     "examples/harness-integrity": (
-        "29513f7473033df3edb9483cc4d5436f49f8807c4624a71c43dc7af38becf836"
+        "2d65f52d17bddaac7c4065a1c1fa00f9a08d713d2b7b8fc59387550b4f428b15"
     ),
     "examples/proxy-streaming": (
-        "a0bec4fc751de2091854cf079cd6204e9f2b680e27fd5f32c60f2edab97afb70"
+        "e30f8e34e36b927407a21416b8fc7da9ac201ae89bf8de674f00b6ddcb9d8960"
     ),
     "examples/trials-in-flight/experiment.yaml": (
-        "41d3c9fbad2c34fb8766067c11f8cc2eab85686fa103b09badb66e5baac4c3d2"
+        "785eecfaacf51a81f535d30a2b6d16837273c847cdd542601c255c7107b525af"
     ),
     "examples/trials-in-flight/k6-control.yaml": (
-        "9494658c5a295f43cb8b81ebf247f739aee1cfbe5d3d4a31c93586346c54f942"
+        "7ba6ab569b3cef5c1a6705a90d7d3153d0eced7be4fbd045d3ea5a923a4f1eef"
     ),
 }
 
 #: The plan digest of the ``--skill`` example of each built-in genre.
 GENRE_EXAMPLE_DIGESTS = {
-    "evaluate": "ec9da12f5e4b9015cd7577329aa4ff5a1a831291a6857af8fef5c9caa34b50fd",
-    "compare": "93b122614ab722c25ffa7ab7389f357d005b47862f44b7b0d6dd93feae888da4",
-    "characterize": "770279a7e335ec7807d38da4a76daac280e20bcfbd583c382874181cfcb07cd7",
-    "regress": "fd2e8b29a9f0057c3cb0152ef691a5026ad4f5fccafcc74e43d56973976db5f0",
-    "check": "36a7793c9aca0e734c3aee4bc3201e82abee050dd4d392875f997f5fe9fc1bb2",
+    "evaluate": "cb1ce6594e0086c1a48670b9b5853b05471c2a72e4f3fe03d2c779e9000ed06b",
+    "compare": "9b10f4b5b792db7ecf39f7e40d1db8111babbd4e71fb77188c14e24c5eb88cfd",
+    "characterize": "20583abf3bdbebf4f4c9f19d284df96a577f1e02c07a9ab77fce60982a621d6e",
+    "regress": "2f8998d3bd08649c512ce083e1249cef48bbee06c41f176d33bbe962b05802ce",
+    "check": "876b8d21102f6c8ced06d37a512321cb9553156acd9744765994311563d9ff3f",
 }
 
 #: The registered form of examples/delay-server/slower.yaml, whole: every key the form
@@ -96,6 +96,7 @@ SLOWER_FORM: dict[str, Any] = {
     "trials_in_flight": 1,
     "order": "interleaved",
     "calibration": "aa",
+    "shared": [],
     "analysis": {"id": "ix.v1.analysis.compare", "params": {}},
     "verdict_form": "three-way",
     "report": ["question", "design", "estimates", "calibration", "failures", "warrant", "raw"],

@@ -23,7 +23,7 @@ from pydantic import ValidationError
 
 from ix.domain import schema
 from ix.domain.analysis import ANALYSES, MIN_BLOCKS, analysis_unsupported, observes
-from ix.domain.config import NOTE_PREFIX, Prompt, marked
+from ix.domain.config import NOTE_PREFIX, Prompt, marked, walk
 from ix.domain.design import (
     assign_roles,
     entries,
@@ -44,7 +44,7 @@ if TYPE_CHECKING:
     from ix.domain.design import Design, Entry, Instruments
     from ix.domain.experiment import Guardrail, Margin, MetricRef, ProbeSet, Threshold
     from ix.domain.genre import Genre, Genres
-    from ix.domain.types import AdapterType, Metric, Types
+    from ix.domain.types import Metric, Types
 
 _MUST_SET_FIX = {
     "rationale": "rationale: <why you expect it, in a sentence>",
@@ -753,10 +753,6 @@ def _placeholders(
     that a trial fills elsewhere, and every ``{{name}}``, is sent as written, and is a
     warning."""
 
-    def prompt(of: AdapterType[Any] | None, key: str) -> Prompt | None:
-        field = None if of is None else of.config.model_fields.get(key)
-        return None if field is None else marked(field, Prompt)
-
     factors = sorted(experiment.factors)
     environment = experiment.environment
     brought_up = types.get("environment", environment.type)
@@ -779,14 +775,12 @@ def _placeholders(
         of = types.get("subject", subject.type)
         facets = set(of.spec.offers) - set(of.options) if of else set()
         shared.append(set(subject.options) | facets)
-        for key, value in subject.options.items():
-            if key.startswith(NOTE_PREFIX):
-                continue
-            text = prompt(of, key)
+        for option in walk(of.config, subject.options) if of is not None else ():
+            text = marked(option.field, Prompt)
             found, cautions = _unbound(
-                f"subjects.{name}.{key}",
-                value,
-                served([*factors, *(text.fills if text else ())], value),
+                f"subjects.{name}.{option.path}",
+                option.value,
+                served([*factors, *(text.fills if text else ())], option.value),
                 "declare factors: {{{name}: [...]}}, or name a service the environment binds "
                 "({{<service>.url}})",
                 text=text is not None,
@@ -798,32 +792,33 @@ def _placeholders(
     inline = bool(experiment.probes)
     for index, probe in enumerate(probes.probes if probes else ()):
         applied = types.get("probe", probe.type)
-        for key, value in probe.options.items():
+        for option in walk(applied.config, probe.options) if applied is not None else ():
             found, cautions = _unbound(
-                f"probes.{index if inline else probe.id}.{key}",
-                value,
-                served(bound, value),
+                f"probes.{index if inline else probe.id}.{option.path}",
+                option.value,
+                served(bound, option.value),
                 "declare factors: {{{name}: [...]}}, set {name!r} on every subject, or name a "
                 "service the environment binds ({{<service>.url}})",
-                text=prompt(applied, key) is not None,
+                text=marked(option.field, Prompt) is not None,
                 filled_somewhere=somewhere,
             )
             problems += found
             warnings += cautions
     filled = {*somewhere, *(f"{service}.{key}" for service in services or () for key in keys)}
-    for key, value in environment.options.items():
-        if not key.startswith(NOTE_PREFIX):
-            warnings += _unfilled(f"environment.{key}", value, filled, "an environment's")
+    for option in walk(brought_up.config, environment.options) if brought_up is not None else ():
+        warnings += _unfilled(
+            f"environment.{option.path}", option.value, filled, "an environment's"
+        )
     for index, sensor in enumerate(experiment.sensors):
         reading = types.get("sensor", sensor.type)
-        for key, value in sensor.options.items():
-            if prompt(reading, key) is None:
-                if not key.startswith(NOTE_PREFIX):
-                    warnings += _unfilled(f"sensors.{index}.{key}", value, filled, "a sensor's")
+        for option in walk(reading.config, sensor.options) if reading is not None else ():
+            path = f"sensors.{index}.{option.path}"
+            if marked(option.field, Prompt) is None:
+                warnings += _unfilled(path, option.value, filled, "a sensor's")
                 continue
             _, cautions = _unbound(
-                f"sensors.{index}.{key}",
-                value,
+                path,
+                option.value,
                 (),
                 "write the text as it is to be sent: nothing fills a sensor's options",
                 text=True,
@@ -1093,7 +1088,7 @@ def check(experiment: Experiment, genres: Genres, types: Types, probes: ProbeSet
     problems += unknown_types(experiment, types, probes)
     instruments = select_sensors(experiment, types, probes)
     found = entries(experiment, types, probes, instruments.sensors)
-    problems += [one for entry in found for one in entry.problems if entry.where != "sensors"]
+    problems += [one for entry in found for one in entry.problems]
     problems += _fit(experiment, types, probes)
     problems += instruments.problems
     overlapping, contended = _in_flight(experiment, genre, found, instruments)

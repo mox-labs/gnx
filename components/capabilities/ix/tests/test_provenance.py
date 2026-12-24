@@ -9,8 +9,11 @@ import os
 import subprocess
 from typing import TYPE_CHECKING, Any
 
+import pytest
+import yaml
 from ix_fakes import shipped_types
 
+import ix
 from ix.adapters._out.provenance import checkout, contents, digest
 from ix.application.experiments import examine
 from ix.domain.config import read
@@ -20,7 +23,6 @@ from ix.domain.registration import Registration, deviations
 if TYPE_CHECKING:
     from pathlib import Path
 
-    import pytest
     from gnx.problems import Problem
 
     from ix.application.experiments import Vocabulary
@@ -162,14 +164,84 @@ class TestTheFilesACommandNames:
         assert _problems("subject", "process", {"command": ["./p", 80, 1.5, "{x}"]}) == []
 
 
-def test_a_registration_that_froze_no_contents_is_not_compared() -> None:
-    """A registration an earlier ix wrote holds no contents: nothing is compared, as a
-    design value only one of two records holds is not."""
-    skill = Content(entry="subjects.a", option="skills", path="s", label="skill s", digest="1")
-    assert (
-        deviations(Registration(experiment="e"), Registration(experiment="e", contents=(skill,)))
-        == ()
-    )
+class TestAFileEditedAfterRegistration:
+    """What a run reads and an entry names is frozen, wherever in the entry it is named."""
+
+    def _edited(self, lab: Path, data: dict[str, Any], file: str) -> set[str]:
+        """What the deviations of ``data`` are at once ``file``, there when it was registered,
+        says something else."""
+        lab.mkdir()
+        (lab / file).parent.mkdir(parents=True, exist_ok=True)
+        (lab / file).write_text("before\n")
+        (lab / "experiment.yaml").write_text(yaml.safe_dump(data))
+        ix.register(lab)
+        assert ix.deviations(lab).deviations == ()
+        (lab / file).write_text("after\n")
+        return {found.field for found in ix.deviations(lab).deviations}
+
+    def test_a_service_s_script(self, tmp_path: Path) -> None:
+        services = {"api": {"command": ["python3", "stub.py"], "cwd": "app"}}
+        data = {
+            "name": "x", "question": "?", "genre": "characterize", "factors": {"n": [1, 2]},
+            "environment": {"type": "process", "services": services},
+            "subjects": {"a": {"type": "http", "url": "http://127.0.0.1:1"}},
+            "probes": [{"type": "http-load", "target": "{url}/", "load_model": "closed",
+                        "duration": "1s", "concurrency": "{n}"}],
+            "primary": {"metric": "error_rate"},
+        }  # fmt: skip
+        assert self._edited(tmp_path / "lab", data, "app/stub.py") == {
+            "environment.services.api.command[app/stub.py]"
+        }
+
+    def test_an_api_s_specification_that_is_a_file(self, tmp_path: Path) -> None:
+        data = {
+            "name": "x", "question": "?", "genre": "fuzz",
+            "subjects": {"a": {"type": "http", "url": "http://127.0.0.1:1"}},
+            "probes": [{"id": "p", "type": "api-fuzz", "spec": "openapi.json", "cwd": "api"}],
+            "primary": {"metric": "property_held"},
+        }  # fmt: skip
+        assert self._edited(tmp_path / "lab", data, "api/openapi.json") == {
+            "probes.p.spec[api/openapi.json]"
+        }
+        data["probes"] = [{"id": "p", "type": "api-fuzz", "spec": "{url}/openapi.json"}]
+        assert self._edited(tmp_path / "served", data, "openapi.json") == set()
+
+    def test_the_test_a_campaign_runs(self, tmp_path: Path) -> None:
+        data = {
+            "name": "x", "question": "?", "genre": "fuzz",
+            "subjects": {"a": {"type": "code", "files": ["src"]}},
+            "probes": [{"id": "p", "type": "property", "test": "tests/test_x.py::test_y"}],
+            "primary": {"metric": "property_held"},
+        }  # fmt: skip
+        assert self._edited(tmp_path / "lab", data, "tests/test_x.py") == {
+            "probes.p.test[tests/test_x.py]"
+        }
+
+    @pytest.mark.parametrize("cwd", [".", "tasks"])
+    def test_an_inspect_task_and_a_solver(self, tmp_path: Path, cwd: str) -> None:
+        """Regression: each was digested only when ``files`` named it too."""
+        data: dict[str, Any] = {
+            "name": "x", "question": "?", "genre": "evaluate",
+            "subjects": {"m": {"type": "inspect", "model": "mockllm/model",
+                               "solver": "solve.py@react"}},
+            "probes": [{"id": "s", "type": "inspect-sample", "task": "sums.py@sums",
+                        "sample": "1", "cwd": cwd},
+                       {"id": "t", "type": "inspect-sample", "task": "inspect_evals/gsm8k",
+                        "sample": "1", "cwd": cwd}],
+            "sensors": [{"type": "inspect-score", "scorer": "match"}],
+            "primary": {"metric": "inspect_passed"}, "threshold": {"op": ">=", "value": 0.5},
+        }  # fmt: skip
+        at = "" if cwd == "." else f"{cwd}/"
+        for file, where in (("sums.py", "probes.s.task"), ("solve.py", "subjects.m.solver")):
+            assert self._edited(tmp_path / file, data, f"{at}{file}") == {f"{where}[{at}{file}]"}
+
+    def test_the_first_file_a_glob_finds(self, tmp_path: Path) -> None:
+        """Regression: a registration that named files and found none was compared on none."""
+        skill = Content(entry="subjects.a", option="skills", path="s", label="skill s", digest="1")
+        (found,) = deviations(
+            Registration(experiment="e"), Registration(experiment="e", contents=(skill,))
+        )
+        assert found.message == "skill s was added to the experiment after registration"
 
 
 class TestTheCommit:
