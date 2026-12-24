@@ -177,7 +177,7 @@ come from an allowlist, and content needs `capture_content`. Regression tests:
   scratch `cwd`, or a definition with `tools: []`.
 - matrix does not redact agent output. An agent that reads a secret and prints it puts that
   secret in an `AgentResponse`, which is recorded as a row and written to the run's store.
-- Entry-point discovery (`matrix.extensions`) imports every installed extension at
+- Entry-point discovery (`gnx.extensions`) imports every installed extension at
   composition. Installing a package is trusting it.
 - An extension's origin, which owns its namespace, is its top-level package, accepted only
   when the installed metadata shows the declaring distribution alone installs that package.

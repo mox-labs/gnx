@@ -26,7 +26,7 @@ it cannot (a domain function that shells out through a helper, a port that leaks
 adapter's type).
 
 **H3. One registry, composed from config.** Everything that plugs in registers through the
-one registry (matrix's `Registry`, discovered from the `matrix.extensions` entry point)
+one registry (matrix's `Registry`, discovered from the `gnx.extensions` entry point)
 under a point its namespace owns. The composition root builds what config names by
 resolving it through the registry. A hard-coded table of adapters in a composition root is
 a fail: it makes the package unextensible without editing it.

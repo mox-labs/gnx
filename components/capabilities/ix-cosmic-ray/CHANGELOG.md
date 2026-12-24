@@ -1,5 +1,10 @@
 # Changelog — ix-cosmic-ray
 
+## 0.2.2 — 2026-12-18
+
+- Registers at `gnx.extensions`, the new name of the `matrix.extensions` group.
+- Requires ix 0.12.
+
 ## 0.2.1 — 2026-12-14
 
 ### Changed

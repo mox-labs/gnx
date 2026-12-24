@@ -165,11 +165,13 @@ def test_the_config_keys_are_the_models_and_unknown_ones_are_refused() -> None:
         load_config(sources=[io.StringIO("matrix: {runtimez: {}}\n")])
 
 
-def test_there_are_no_extras_to_name() -> None:
-    """Owner ruling 2026-10-22 (no extras): every runtime and telemetry is a dependency of matrix,
-    so the package declares no extra and the skill names none to install."""
-    assert not metadata("matrix").get_all("Provides-Extra")
-    assert "matrix[" not in matrix.skill() and "There are no extras." in matrix.skill()
+def test_the_one_extra_is_named_where_it_is_needed() -> None:
+    """Changed requirement (ruling 2026-12-18, replacing "no extras" of 2026-10-22): the
+    `claude-sdk` runtime's SDK is the `claude` extra, and the skill says how to install it
+    from gnx-sdk, never as PyPI's unrelated `matrix`."""
+    assert metadata("matrix").get_all("Provides-Extra") == ["claude"]
+    assert 'uv tool install "gnx-sdk[claude]"' in matrix.skill()
+    assert "matrix[" not in matrix.skill()
 
 
 def test_the_install_lines_name_gnx_sdk_and_no_tag() -> None:
@@ -217,7 +219,7 @@ def test_the_extension_example_registers_wires_runs_and_refuses_an_unknown_key()
     skill = matrix.skill("components")  # registering moved there from the main text
     assert f"```python\n{EXTENSION_EXAMPLE.rstrip()}\n```" in skill
     assert f"```toml\n{ENTRY_POINT.rstrip()}\n```" in skill
-    group = tomllib.loads(ENTRY_POINT)["project"]["entry-points"]["matrix.extensions"]
+    group = tomllib.loads(ENTRY_POINT)["project"]["entry-points"]["gnx.extensions"]
     assert group == {"acme.component": "acme.matrix_extension:register"}
     namespace: dict[str, Any] = {}
     exec(compile(EXTENSION_EXAMPLE, "<skill>", "exec"), namespace)

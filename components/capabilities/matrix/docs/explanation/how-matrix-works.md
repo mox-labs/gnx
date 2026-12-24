@@ -243,7 +243,7 @@ some implementations do is a protocol of its own (`SupportsWarnings`, `SupportsL
 implementation to run.
 
 Every extension, matrix's built-ins included, is found the same way: an entry point in the
-`matrix.extensions` group. An extension that fails to import or register is quarantined: none
+`gnx.extensions` group. An extension that fails to import or register is quarantined: none
 of its entries stay, the failure is recorded, `matrix catalog` reports it, and the others load.
 An extension that registers at a point not declared yet is retried after the others have
 loaded.

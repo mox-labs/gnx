@@ -3,7 +3,7 @@
 It names recon's built-ins (:func:`builtins`): each built-in adapter module's own
 ``register(registry)`` (collector types, source kinds, converters, the ``$markitdown``
 transform) and the pure transforms, which recon registers on matrix's registry from its
-``matrix.extensions`` entry point exactly as a third party registers its own (``recon._matrix``,
+``gnx.extensions`` entry point exactly as a third party registers its own (``recon._matrix``,
 the one module that names matrix); and it reads the installed ones back from there
 (:func:`load_plugins`). A plugin that fails to load is reported as a ``BrokenPlugin`` and left
 out; every other plugin still loads.

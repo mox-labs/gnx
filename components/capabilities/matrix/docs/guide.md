@@ -41,7 +41,7 @@ supplies when the run starts are declared as `inputs`. A wiring runs any number 
 In Python, you hand `wire` instances of your classes, as the first run does. A config names a
 component by its **type URL** instead (`type: acme.v1.scorer`), and matrix finds it in its
 registry. A component reaches the registry one way: from an installed package with a
-`matrix.extensions` entry point. Until it is installed, `matrix check` says so:
+`gnx.extensions` entry point. Until it is installed, `matrix check` says so:
 
 ```
 error (config): the components cannot be wired (1 problem):
@@ -61,8 +61,8 @@ diffs.jsonl
 ```
 
 `acme/pyproject.toml`. The extension imports nothing of matrix, so for a local try it need not
-depend on it; [publish your extension](#publish-your-extension) says how to declare the
-matrix it was built against.
+depend on it; [publish your extension](#publish-your-extension) says what a published one
+depends on.
 
 ```toml
 [project]
@@ -73,7 +73,7 @@ dependencies = ["pydantic>=2"]
 
 # One line per point the extension registers at, named <its top-level package>.<point>,
 # each naming its register function.
-[project.entry-points."matrix.extensions"]
+[project.entry-points."gnx.extensions"]
 "acme.component" = "acme.matrix_ext:register"
 "acme.payload-type" = "acme.matrix_ext:register"
 
@@ -163,7 +163,7 @@ Install the package into the environment matrix runs in, then run it:
 ```bash
 uv pip install -e ./acme           # into the venv that has matrix
 # or, for the matrix command installed as a uv tool:
-uv tool install --with-editable ./acme "git+https://github.com/mox-labs/gnx@matrix-v0.12.0#subdirectory=components/capabilities/matrix"
+uv tool install --with-editable ./acme "git+https://github.com/mox-labs/gnx@matrix-v0.13.0#subdirectory=components/capabilities/matrix"
 # or, from a clone of gnx (C=gnx/components/capabilities):
 uv pip install $C/matrix $C/hardline -e ./acme                    # a venv
 uv tool install $C/matrix --with $C/hardline --with-editable ./acme
@@ -210,35 +210,27 @@ that registers at a point its entry points do not name; the message says which l
 
 ### Publish your extension
 
-Nobody needs a package index to use your extension: push it to a git repository, tag a
-release, and install from the tag. matrix itself is installed the same way, and is on no
-index: the names `matrix` and `hardline` on PyPI belong to unrelated projects.
-
-Declare the matrix you built against. Before 1.0 a matrix minor release may break the
-component-author contract ([CONTRACT.md](../CONTRACT.md)), so bound it to the minor you
-tested, and tell uv where matrix comes from:
+Depend on `gnx-sdk`, the one distribution on PyPI that installs matrix, and bound it to the
+minor you tested: before 1.0 a `gnx-sdk` minor release may break the component-author contract
+([CONTRACT.md](../CONTRACT.md)), and a patch release does not.
 
 ```toml
 [project]
 dependencies = [
     "pydantic>=2",
-    "matrix>=0.12,<0.13",  # before 1.0 a minor may break the contract
+    "gnx-sdk>=0.1,<0.2",
 ]
-
-# matrix is on no package index: resolve it from its repository, at its release tag
-[tool.uv.sources]
-matrix = { git = "https://github.com/mox-labs/gnx", rev = "matrix-v0.12.0", subdirectory = "components/capabilities/matrix" }
 ```
 
-Give the tag as `rev =`, so it matches the `@tag` of the install line below: written another
-way (`branch =`, tried) uv reports "conflicting URLs for package `matrix`". A user then
-installs matrix with your extension beside it:
+Never depend on `matrix` by that name. On PyPI it is an unrelated project, and a `matrix`
+installed from this repository beside `gnx-sdk` puts the same files in the environment twice:
+matrix then refuses every extension in them, its own included, and says which distributions
+to uninstall. A user installs your extension beside the tools:
 
 ```bash
-uv tool install "git+https://github.com/mox-labs/gnx@matrix-v0.12.0#subdirectory=components/capabilities/matrix" \
-  --with "acme @ git+https://github.com/you/acme@v0.1.0"
-# or into a project or venv: matrix resolves through acme's [tool.uv.sources]
-uv pip install "acme @ git+https://github.com/you/acme@v0.1.0"
+uv tool install gnx-sdk --with acme
+# or into a project or venv
+uv pip install acme
 ```
 
 Name your type URLs under your package's own name (`acme.*`, the rules above). A name under

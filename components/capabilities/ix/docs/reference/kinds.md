@@ -88,7 +88,7 @@ adapter that skips its check on a placeholder still checks the rest.
 
 An adapter plugs in through matrix's registry, as every extension does. A package declares
 its kind as data at the `ix.kind` entry point, and registers the adapter from its
-`matrix.extensions` entry point at ix's point for the family (`ix.extension.POINTS`:
+`gnx.extensions` entry point at ix's point for the family (`ix.extension.POINTS`:
 `ix.subject`, `ix.probe`, `ix.sensor`, `ix.environment`) under the kind's type URL; the entry
 point's name is the package's top-level name and that point (`"acme.ix.sensor" =
 "acme.ix_ext:register"`), so only a session that

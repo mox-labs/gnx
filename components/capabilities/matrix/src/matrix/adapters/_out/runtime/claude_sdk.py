@@ -53,7 +53,13 @@ from typing import TYPE_CHECKING, Any, Literal, cast
 from pydantic import AliasChoices, BaseModel, ConfigDict, Field
 
 from matrix.domain.agent import AgentCapabilities, AgentResponse
-from matrix.domain.errors import AgentRuntimeError, ConfigError, RuntimeReason, missing_dependency
+from matrix.domain.errors import (
+    SOURCE,
+    AgentRuntimeError,
+    ConfigError,
+    RuntimeReason,
+    missing_dependency,
+)
 from matrix.domain.ports._out.agent_runtime import RUNTIME_LOGGER
 from matrix.domain.problems import Problem, problem
 
@@ -197,12 +203,14 @@ class ClaudeSdkRuntime:
         config: ClaudeSdkRuntimeConfig | None = None,
         *,
         trace_environment: Callable[[], Mapping[str, str]] | None = None,
+        extra: str = f"matrix[claude] @ {SOURCE}",
     ) -> None:
+        """``extra`` is the requirement that brings the SDK, named when it is missing."""
         try:
             import claude_agent_sdk  # noqa: F401
         except ImportError as e:
             raise missing_dependency(
-                needed_by="the claude-sdk runtime", module="claude_agent_sdk"
+                needed_by="the claude-sdk runtime", module="claude_agent_sdk", extra=extra
             ) from e
         self._config = config or ClaudeSdkRuntimeConfig()
         self._trace_environment = trace_environment

@@ -620,7 +620,7 @@ def test_the_published_surface_is_pinned() -> None:
     assert set(FailedCall.model_fields) == {"type_url", "attempts", "attempt_log", "limit"}
     declared = {
         point.name: point.value
-        for point in entry_points(group="matrix.extensions")
+        for point in entry_points(group="gnx.extensions")
         if point.name in ("matrix.model-runtime", "matrix.payload-type")
     }
     assert declared == dict.fromkeys(

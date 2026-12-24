@@ -10,9 +10,9 @@ Install it from this repository:
 
 ```bash
 # run it once, at the release's tag
-uvx --from "git+https://github.com/mox-labs/gnx@hardline-v0.4.0#subdirectory=components/capabilities/hardline" hardline models
+uvx --from "git+https://github.com/mox-labs/gnx@hardline-v0.4.1#subdirectory=components/capabilities/hardline" hardline models
 # or install the command
-uv tool install "git+https://github.com/mox-labs/gnx@hardline-v0.4.0#subdirectory=components/capabilities/hardline"
+uv tool install "git+https://github.com/mox-labs/gnx@hardline-v0.4.1#subdirectory=components/capabilities/hardline"
 ```
 
 From a clone:

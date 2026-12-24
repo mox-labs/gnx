@@ -30,13 +30,13 @@ dev = [
     { name = "hardline", editable = "hardline" },
     { name = "ix", editable = "ix" },
     { name = "ix-cosmic-ray", editable = "ix-cosmic-ray" },
-    { name = "matrix", editable = "matrix" },
+    { name = "matrix", extras = ["claude"], editable = "matrix" },
     { name = "mypy", specifier = ">=2.4.1" },
     { name = "pytest", specifier = ">=9.2.0" },
     { name = "pytest-asyncio", specifier = ">=1.5.0" },
     { name = "pytest-cov", specifier = ">=7.0" },
     { name = "pytest-timeout", specifier = ">=2.3" },
-    { name = "recon", editable = "recon" },
+    { name = "recon", extras = ["documents"], editable = "recon" },
     { name = "ruff", specifier = ">=0.17.5" },
     { name = "types-pyyaml" },
 ]
@@ -1158,7 +1158,7 @@ wheels = [
 
 [[package]]
 name = "gnx"
-version = "0.3.0"
+version = "0.3.1"
 source = { editable = "gnx" }
 dependencies = [
     { name = "click" },
@@ -1205,7 +1205,7 @@ wheels = [
 
 [[package]]
 name = "hardline"
-version = "0.4.0"
+version = "0.4.1"
 source = { editable = "hardline" }
 dependencies = [
     { name = "httpx2" },
@@ -1299,7 +1299,7 @@ wheels = [
 
 [[package]]
 name = "ix"
-version = "0.11.0"
+version = "0.12.0"
 source = { editable = "ix" }
 dependencies = [
     { name = "httpx2" },
@@ -1326,7 +1326,7 @@ requires-dist = [
 
 [[package]]
 name = "ix-cosmic-ray"
-version = "0.2.1"
+version = "0.2.2"
 source = { editable = "ix-cosmic-ray" }
 dependencies = [
     { name = "cosmic-ray" },
@@ -1670,10 +1670,9 @@ xlsx = [
 
 [[package]]
 name = "matrix"
-version = "0.12.0"
+version = "0.13.0"
 source = { editable = "matrix" }
 dependencies = [
-    { name = "claude-agent-sdk" },
     { name = "hardline" },
     { name = "opentelemetry-api" },
     { name = "opentelemetry-exporter-otlp-proto-http" },
@@ -1685,9 +1684,14 @@ dependencies = [
     { name = "rich-click" },
 ]
 
+[package.optional-dependencies]
+claude = [
+    { name = "claude-agent-sdk" },
+]
+
 [package.metadata]
 requires-dist = [
-    { name = "claude-agent-sdk", specifier = ">=0.1.51" },
+    { name = "claude-agent-sdk", marker = "extra == 'claude'", specifier = ">=0.1.51" },
     { name = "hardline", editable = "hardline" },
     { name = "opentelemetry-api", specifier = ">=1.45.1" },
     { name = "opentelemetry-exporter-otlp-proto-http", specifier = ">=1.23" },
@@ -1698,6 +1702,7 @@ requires-dist = [
     { name = "rich", specifier = ">=15.0.0" },
     { name = "rich-click", specifier = ">=1.9.9" },
 ]
+provides-extras = ["claude"]
 
 [[package]]
 name = "mcp"
@@ -3000,14 +3005,13 @@ wheels = [
 
 [[package]]
 name = "recon"
-version = "0.21.0"
+version = "0.22.0"
 source = { editable = "recon" }
 dependencies = [
     { name = "duckdb" },
     { name = "fastmcp-slim", extra = ["client"] },
     { name = "httpx2" },
     { name = "jsonschema" },
-    { name = "markitdown", extra = ["docx", "outlook", "pdf", "pptx", "xls", "xlsx"] },
     { name = "matrix" },
     { name = "opentelemetry-api" },
     { name = "opentelemetry-exporter-otlp-proto-http" },
@@ -3022,13 +3026,18 @@ dependencies = [
     { name = "xmltodict" },
 ]
 
+[package.optional-dependencies]
+documents = [
+    { name = "markitdown", extra = ["docx", "outlook", "pdf", "pptx", "xls", "xlsx"] },
+]
+
 [package.metadata]
 requires-dist = [
     { name = "duckdb", specifier = ">=1.0,<2" },
     { name = "fastmcp-slim", extras = ["client"], specifier = ">=4.1.8,<5" },
     { name = "httpx2", specifier = ">=2.12,<3" },
     { name = "jsonschema", specifier = ">=4.20" },
-    { name = "markitdown", extras = ["docx", "outlook", "pdf", "pptx", "xls", "xlsx"], specifier = ">=0.1.7" },
+    { name = "markitdown", extras = ["docx", "outlook", "pdf", "pptx", "xls", "xlsx"], marker = "extra == 'documents'", specifier = ">=0.1.7" },
     { name = "matrix", editable = "matrix" },
     { name = "opentelemetry-api", specifier = ">=1.45.1" },
     { name = "opentelemetry-exporter-otlp-proto-http", specifier = ">=1.27" },
@@ -3042,6 +3051,7 @@ requires-dist = [
     { name = "tenacity", specifier = ">=9.0" },
     { name = "xmltodict", specifier = ">=0.13" },
 ]
+provides-extras = ["documents"]
 
 [[package]]
 name = "referencing"
