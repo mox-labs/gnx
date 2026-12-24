@@ -32,7 +32,8 @@ from __future__ import annotations
 import threading
 from typing import TYPE_CHECKING, Any
 
-from recon.core.domain.errors import Problem
+from gnx.problems import Problem
+
 from recon.core.domain.telemetry import COLLECT, HTTP_REQUEST
 
 if TYPE_CHECKING:
@@ -62,7 +63,7 @@ EXPORT_VARIABLES = (
 
 #: The tag of this release, which the install fix names: recon is installed from the
 #: repository at its tag, never from a branch whose head may be another release.
-RELEASE_TAG = "recon-v0.22.0"
+RELEASE_TAG = "recon-v0.23.0"
 
 _INSTALL_FIX = (
     "reinstall recon, which depends on the OpenTelemetry SDK and its OTLP exporter: uv tool "
@@ -206,8 +207,8 @@ def export_from_env(env: Mapping[str, str], version: str) -> list[Problem]:
         first = asked[wanted[0]][0]
         return [
             Problem(
-                "",
-                f"{first} is set, but {exc.name or 'the OpenTelemetry SDK'} is not "
+                path="",
+                message=f"{first} is set, but {exc.name or 'the OpenTelemetry SDK'} is not "
                 "installed, so recon exports nothing; the survey's event log is still written",
                 kind="otel_unavailable",
                 fix=_INSTALL_FIX,
@@ -274,8 +275,8 @@ def _selected(signal: str, env: Mapping[str, str], warnings: list[Problem]) -> b
     if chosen not in ("otlp", "none"):
         warnings.append(
             Problem(
-                "",
-                f"{variable}={chosen}: recon exports otlp or nothing; exporting otlp",
+                path="",
+                message=f"{variable}={chosen}: recon exports otlp or nothing; exporting otlp",
                 kind="otel_unavailable",
                 fix=f"{variable}=otlp, or {variable}=none",
                 got=chosen,
@@ -297,8 +298,9 @@ def _exporter(signal: str, env: Mapping[str, str], warnings: list[Problem]) -> A
     if protocol == "grpc":
         warnings.append(
             Problem(
-                "",
-                f"{variable}=grpc: recon exports OTLP over http/protobuf only, so it exports "
+                path="",
+                message=f"{variable}=grpc: recon exports OTLP over http/protobuf only, so it "
+                f"exports "
                 "nothing that variable governs",
                 kind="otel_unavailable",
                 fix=f"{variable}=http/protobuf, with the endpoint at the collector's OTLP/HTTP "
@@ -311,8 +313,9 @@ def _exporter(signal: str, env: Mapping[str, str], warnings: list[Problem]) -> A
     if protocol != "http/protobuf":
         warnings.append(
             Problem(
-                "",
-                f"OTLP protocol {protocol} is not one recon exports over; exporting http/protobuf",
+                path="",
+                message=f"OTLP protocol {protocol} is not one recon exports over; exporting "
+                f"http/protobuf",
                 kind="otel_unavailable",
                 fix=f"{variable}=http/protobuf",
                 got=protocol,

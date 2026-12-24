@@ -27,6 +27,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Generator, Iterable, Iterator, Mapping, Sequence
     from pathlib import Path
 
+    from gnx.problems import Problem
     from pydantic import BaseModel
 
     from recon.composition import RequesterFactory
@@ -43,7 +44,6 @@ if TYPE_CHECKING:
         Run,
     )
     from recon.core.domain.documents import SurveyDocument, TableOutcome, WindowOutcome
-    from recon.core.domain.errors import Problem
     from recon.core.domain.models import SourceEntry
     from recon.core.domain.shell import ShellRunner
     from recon.core.domain.telemetry import EventSink

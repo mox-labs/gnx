@@ -40,6 +40,8 @@ from ix.domain.run import Interaction, Target
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
+    from gnx.registry import Registry
+
     from ix.domain.ports import Sensed
 
 SCRIPTED = "acme.v1.agent-runtime.scripted"
@@ -426,7 +428,7 @@ class Oneshot:
         return matrix.ModelCall(text="4", name="one-1", model="one-1")
 
 
-def _registry(provider: TracerProvider | None = None) -> matrix.Registry:
+def _registry(provider: TracerProvider | None = None) -> Registry:
     """ix's adapters, matrix's built-ins, the scripted agent runtime, a model runtime that
     is no stand-in, and an ``otel`` observer on the test's provider, with content."""
     registry = matrix.default_registry(discover=False)

@@ -12,6 +12,8 @@ from __future__ import annotations
 from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 
+from gnx.problems import Problem
+
 from recon.core import (
     READ_MAX_BYTES,
     READ_MAX_RECORDS,
@@ -22,7 +24,6 @@ from recon.core import (
     NotFoundError,
     PlanDocument,
     PlanWrites,
-    Problem,
     SourcedValue,
     Span,
     StreamDocument,
@@ -504,8 +505,8 @@ class Observation:
             except Exception as exc:  # a receiver that fails is said, never the stream's end
                 started.append(
                     Problem(
-                        "",
-                        f"telemetry stopped going to a receiver that failed: {exc!r}",
+                        path="",
+                        message=f"telemetry stopped going to a receiver that failed: {exc!r}",
                         kind="telemetry_failed",
                         fix="the collected data is unaffected; fix the on_event callback",
                     )

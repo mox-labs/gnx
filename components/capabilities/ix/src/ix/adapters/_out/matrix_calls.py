@@ -61,12 +61,14 @@ from ix.adapters._out.matrix_agents import (
 from ix.domain.errors import IxError
 from ix.domain.kind import placeholders
 from ix.domain.ports import Requirement, StoodIn
-from ix.domain.problem import Problem, problem
+from ix.domain.problem import problem
 from ix.domain.run import HarnessError, Target
 from ix.extension import MODEL_RUNTIME
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator, Mapping
+
+    from gnx.problems import Problem
 
     from ix.domain.experiment import SubjectConfig
     from ix.domain.ports import Surroundings

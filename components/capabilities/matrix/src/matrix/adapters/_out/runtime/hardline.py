@@ -41,12 +41,13 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any, Literal
 
 import hardline
+from gnx.errors import ConfigError
+from gnx.problems import Problem
 from hardline import CALL_TYPE_URL, Attempt
 from pydantic import BaseModel, ConfigDict
 
-from matrix.domain.errors import ConfigError, ModelRuntimeError
+from matrix.domain.errors import ModelRuntimeError
 from matrix.domain.model_call import ModelCall, TokenUsage, ToolCall
-from matrix.domain.problems import Problem
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -352,18 +353,10 @@ def _usage(usage: hardline.Usage) -> TokenUsage:
     )
 
 
-def _problem(found: hardline.Problem, *, given: bool) -> Problem:
-    """hardline's problem as matrix's, at ``models.<path>`` when the registry was given in the
-    runtime's config, else at its path in the tier file that holds it."""
-    return Problem(
-        path=f"models.{found.path}" if given else found.path,
-        kind=found.kind,
-        message=found.message,
-        fix=found.fix or "",
-        allowed=found.allowed,
-        got=found.got,
-        source="" if given else found.source or "",
-    )
+def _problem(found: Problem, *, given: bool) -> Problem:
+    """hardline's problem at ``models.<path>``, with no source, when the registry was given in
+    the runtime's config; else as it is, at its path in the tier file that holds it."""
+    return found.at("models").model_copy(update={"source": ""}) if given else found
 
 
 #: hardline's finish reasons in matrix's vocabulary: the same words, mapped one by one so a

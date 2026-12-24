@@ -4,7 +4,7 @@ calling and where to read about it, and the version recon reports.
 Both name the distribution that installs the ``recon`` package when the installed metadata
 names exactly one (``gnx-sdk``, from its wheel), else the one named ``recon`` (an editable
 install, which the metadata names nowhere). Reporting a version is no trust decision, so this is
-not matrix's ownership check, and recon keeps its own copy of the rule.
+not gnx's ownership check, and recon keeps its own copy of the rule.
 
 Its own module, without the HTTP client, so a plan can show the header a run would send.
 """

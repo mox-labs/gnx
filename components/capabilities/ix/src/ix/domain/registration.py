@@ -17,11 +17,11 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any, Literal
 
+from gnx.problems import Problem
 from pydantic import Field, field_validator
 
 from ix.domain import schema
 from ix.domain.errors import EXIT_CODES, ConfigError
-from ix.domain.problem import Problem
 from ix.domain.provenance import Content
 from ix.domain.schema import Record, Stored
 

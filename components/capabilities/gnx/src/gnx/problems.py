@@ -3,11 +3,11 @@ prose.
 
 The record and its kinds are agreed across the capability tools in
 ``components/capabilities/error-envelope.json``. ``path`` is the offending key, dotted from
-the document's root; ``kind`` comes from :data:`PROBLEM_KINDS` or is one of matrix's own;
+the document's root; ``kind`` comes from :data:`PROBLEM_KINDS` or is one of a component's own;
 ``allowed`` lists the legal values where the set is closed; ``got`` is what was written, when
-it is a scalar; ``source`` is the file the problem is in. Errors carry problems
-(:attr:`~matrix.domain.errors.MatrixError.problems`), and the documents the ``matrix``
-command prints carry warnings in the same shape.
+it is a scalar; ``source`` is the file the problem is in, when it is not the document the
+command was given. Errors carry problems (:attr:`~gnx.errors.GnxError.problems`), and the
+documents a command prints carry warnings in the same shape.
 
 The kinds are an open set: a consumer tolerates a kind it does not know.
 """
@@ -36,14 +36,6 @@ PROBLEM_KINDS: dict[str, str] = {
     "name_taken": "a name defined twice",
 }
 
-#: matrix's own kinds.
-MATRIX_PROBLEM_KINDS: dict[str, str] = {
-    "unprovided": "a component requires a kind that nothing provides and no input supplies",
-    "cycle": "components wait on each other in a cycle",
-    "dependency_missing": "something selected needs a dependency the install lacks",
-    "permissive": "a runtime grants an agent tools without per-call confirmation",
-}
-
 
 class Problem(BaseModel):
     """One problem, as ``error.problems[]`` and ``warnings[]`` hold it."""
@@ -57,6 +49,9 @@ class Problem(BaseModel):
     allowed: tuple[str, ...] = ()
     got: Any = None
     source: str = ""
+
+    def __str__(self) -> str:
+        return f"{self.path}: {self.message}" if self.path else self.message
 
     def document(self) -> dict[str, Any]:
         """The record as JSON data: every key always present."""

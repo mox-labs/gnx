@@ -19,11 +19,12 @@ import string
 from collections.abc import Iterable, Mapping
 from typing import Any, Literal
 
+from gnx.problems import Problem
 from pydantic import Field, ValidationError, model_validator
 
 from ix.domain import schema
 from ix.domain.kind import Overlap, settle, unreadable
-from ix.domain.problem import Problem, from_validation_error, problem
+from ix.domain.problem import from_validation_error, problem
 from ix.domain.schema import DeclarationFile, Record
 
 #: The role filled by ``control:`` in the experiment, or by the first subject.

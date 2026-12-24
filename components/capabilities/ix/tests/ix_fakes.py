@@ -22,10 +22,10 @@ from contextlib import asynccontextmanager
 from functools import cache
 from typing import TYPE_CHECKING, Any
 
-from matrix import Registry, default_registry
+from matrix import default_registry
 
+from ix.adapters._out.documents import KindFiles
 from ix.adapters._out.environments import NoEnvironment
-from ix.adapters._out.matrix_documents import KindFiles
 from ix.composition import type_url_problem
 from ix.composition.entry_point import register_run_path
 from ix.domain import schema
@@ -35,6 +35,8 @@ from ix.extension import POINTS
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator, Mapping
+
+    from gnx.registry import Registry
 
     from ix.domain.experiment import SubjectConfig
     from ix.domain.ports import Measured

@@ -1,5 +1,42 @@
 # Changelog — gnx
 
+## 0.4.0 — 2026-12-24
+
+gnx is what every component is built on, as well as the command line composed from them. What the
+components share moved here from matrix, so a component that needs a registry no longer installs an
+agent runtime.
+
+### Added
+
+- **`gnx.registry`, `gnx.extensions`, `gnx.installed`**: the registry every component's extensions
+  come through, how installed ones are found, and which distribution installs a package. A registry
+  starts with no point: each is declared by whoever it belongs to.
+- **What an entry says of itself is typed data.** `add_point(..., declares=AcmeSpec)` names a
+  pydantic model, `register(..., declares=AcmeSpec(...))` gives one, and `must_declare=True` makes a
+  point ask every entry for it. The registry holds a declaration to its type and knows nothing of
+  what it means.
+- **`Entry.validated(config)`** is a config as the entry's own type, with nothing built: a caller
+  asks that object what the entry would do under it.
+- **`Registry.close()`.** A closed registry refuses a registration, naming the module that made it.
+- **`gnx.type_urls`**, **`gnx.config`** and **`gnx.files`** (documents read as typed config; `Config`
+  is the base of a config type, frozen and refusing an unknown key), **`gnx.problems`** and
+  **`gnx.errors`** (the one `Problem` and the one error base, `GnxError`, that every component's
+  errors derive from), and **`gnx.testing`**. Importing them loads no click, rich or YAML;
+  `gnx.files` alone loads YAML.
+- `CONTRACT.md`, and [the library reference](docs/reference/library.md).
+
+### Changed
+
+- **What the command line is written over is `gnx.commandline`**, where it was `gnx` itself:
+  `gnx.components`, `gnx.commands`, `gnx.project`, `gnx.skill` and the rest are there, and `import
+  gnx` loads none of them.
+- **A gnx command's failure is a `CommandError`**, over `GnxError`. A problem's `source` is `""` in
+  `--json` where it was `null`.
+- **An extension waiting on a point is retried until nothing more loads**, where it was retried
+  once: the point's owner may itself be waiting for another's.
+- `gnx --version` and `gnx.__version__` read the distribution that installs gnx as every component
+  does, and say `0+unknown` when none does.
+
 ## 0.3.1 — 2026-12-18
 
 ### Changed

@@ -7,6 +7,7 @@ from __future__ import annotations
 from datetime import date
 from typing import TYPE_CHECKING, Any
 
+from gnx.problems import Problem
 from pydantic import BaseModel, ValidationError
 
 from recon.core import (
@@ -14,7 +15,6 @@ from recon.core import (
     ChangeSummary,
     MissionStatus,
     NotFoundError,
-    Problem,
     RangeOutcome,
     ReconError,
     StatusDocument,
@@ -97,8 +97,9 @@ class Status:
             return []
         return [
             Problem(
-                "",
-                f"mission {name}: {found.where} can be reached by users other than its owner, "
+                path="",
+                message=f"mission {name}: {found.where} can be reached by users other than its "
+                f"owner, "
                 "and what a mission collects is its owner's alone",
                 kind="mission_exposed",
                 fix=found.fix,
@@ -109,8 +110,9 @@ class Status:
     def _abandoned(self, name: str) -> list[Problem]:
         return [
             Problem(
-                "",
-                f"mission {name}: a survey or stream that died while making an archive left "
+                path="",
+                message=f"mission {name}: a survey or stream that died while making an archive "
+                f"left "
                 f"{left.where}, which no listing shows and nothing reads",
                 kind="archive_abandoned",
                 fix=f"nothing was collected into it; remove it: {left.fix}",

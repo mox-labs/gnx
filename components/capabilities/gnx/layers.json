@@ -1,13 +1,57 @@
 {
   "language": "python",
-  "about": "gnx's layers, checked by tests/test_gnx_layering.py on every test run with the shared checker (components/capabilities/_testing/layers.py). The domain decides which command names gnx answers to and what a failure is; the driven adapters read the catalog, write the projection and read the gnx.commands group; the composition root alone wires them; the command line reaches gnx only by the names gnx declares. 'why' keys are read by neither checker.",
+  "about": "gnx's layers, checked by tests/test_gnx_layering.py on every test run with the shared checker (components/capabilities/_testing/layers.py). Two halves. The kernel is what every component imports: its core (the registry, type URLs, typed config, problems, errors) reaches pydantic and the standard library's pure part; one driven adapter reads files and holds YAML, and one pair reads installed metadata; none of it reaches the other half. The command is the gnx command line: its domain decides which command names gnx answers to; its driven adapters read the catalog, write the projection and read the gnx.commands group; its composition root alone wires them; the command line reaches gnx only by the names gnx.commandline declares. 'why' keys are read by neither checker.",
   "scan": ["src/gnx/**/*.py"],
   "scan_why": "Every Python file in the package. Tests are out of scan.",
   "layers": [
     {
+      "name": "kernel",
+      "files": ["src/gnx/registry.py", "src/gnx/type_urls.py", "src/gnx/config.py", "src/gnx/problems.py",
+                "src/gnx/errors.py", "src/gnx/testing.py"],
+      "allow": ["__future__", "collections", "dataclasses", "inspect", "re", "typing", "pydantic",
+                "gnx.config", "gnx.errors", "gnx.problems", "gnx.type_urls"],
+      "forbid": ["click", "rich", "yaml", "importlib", "os", "pathlib", "open"],
+      "why": {
+        "stdlib": "pure computation; inspect reads whether a port's member is async, and which module registers in a closed registry",
+        "pydantic": "the one third-party library the kernel admits: every config, problem and declaration is a pydantic model",
+        "gnx.* by name": "listed module by module, so a new kernel module, and any reach into the command's half, is added here on purpose; the registry is reached by discovery and by its callers, never by the rest of the core",
+        "forbid": "no command line, no file format, no installed metadata, no file read: what a component gets by importing the kernel"
+      }
+    },
+    {
+      "name": "kernel_files",
+      "files": ["src/gnx/files.py"],
+      "allow": ["__future__", "collections", "importlib", "os", "pathlib", "typing", "pydantic", "yaml",
+                "gnx.config", "gnx.errors", "gnx.problems"],
+      "forbid": ["click", "rich"],
+      "why": {
+        "yaml": "the document source over files: the one kernel module that holds a file format",
+        "importlib": "importlib.resources, for a folder inside an installed package"
+      }
+    },
+    {
+      "name": "kernel_installed",
+      "files": ["src/gnx/extensions.py", "src/gnx/installed.py"],
+      "allow": ["__future__", "collections", "csv", "importlib", "inspect", "pathlib", "typing",
+                "gnx.errors", "gnx.installed", "gnx.registry"],
+      "forbid": ["click", "rich", "yaml"],
+      "why": {
+        "importlib, csv, pathlib": "the installed metadata: which distribution declares an entry point, and which installs a package, read from its record and .pth files",
+        "gnx.registry": "discovery gives the registry the extensions it finds"
+      }
+    },
+    {
+      "name": "package",
+      "files": ["src/gnx/__init__.py"],
+      "allow": ["gnx.installed"],
+      "why": {
+        "gnx.installed": "inside __getattr__, for __version__ alone: importing gnx, as importing any module of the kernel does, loads nothing else (tests/test_gnx_layering.py reads what a fresh interpreter loaded)"
+      }
+    },
+    {
       "name": "domain",
       "files": ["src/gnx/domain/**/*.py"],
-      "allow": ["__future__", "collections", "dataclasses", "pathlib", "typing", "gnx.domain"],
+      "allow": ["__future__", "collections", "dataclasses", "pathlib", "typing", "gnx.domain", "gnx.errors", "gnx.problems"],
       "forbid": ["click", "rich", "yaml", "importlib", "open"],
       "why": {
         "allow": "the catalog's model, the rule that settles a contested command name, and the error kinds: data and decisions, no I/O",
@@ -18,7 +62,7 @@
     {
       "name": "driven",
       "files": ["src/gnx/adapters/__init__.py", "src/gnx/adapters/_out/**/*.py"],
-      "allow": ["*", "gnx.domain"],
+      "allow": ["*", "gnx.domain", "gnx.problems"],
       "forbid": ["click", "rich"],
       "why": {
         "*": "the file system, YAML and importlib.metadata are what these adapters are for",
@@ -28,7 +72,7 @@
     {
       "name": "root",
       "files": ["src/gnx/composition.py"],
-      "allow": ["*", "gnx.domain", "gnx.adapters._out"],
+      "allow": ["*", "gnx.domain", "gnx.adapters._out", "gnx.installed"],
       "forbid": ["click", "rich"],
       "why": {
         "gnx.adapters._out": "the one module that wires the driven adapters, so what is present is decided in one place"
@@ -36,11 +80,11 @@
     },
     {
       "name": "facade",
-      "files": ["src/gnx/__init__.py", "src/gnx/skill.py"],
+      "files": ["src/gnx/commandline.py", "src/gnx/skill.py"],
       "allow": ["__future__", "importlib", "typing", "gnx.composition", "gnx.domain", "gnx.skill"],
       "forbid": ["click", "rich", "yaml"],
       "why": {
-        "allow": "the names gnx declares, re-exported from the root and the domain; importlib.resources reads the skill text"
+        "allow": "the names the gnx command is written over, from the root and the domain; importlib.resources reads the skill text"
       }
     },
     {
@@ -49,7 +93,7 @@
       "allow": ["*", "gnx"],
       "forbid": ["yaml", "importlib"],
       "why": {
-        "gnx": "the command line over gnx's declared names alone; tests/test_gnx_layering.py holds it to gnx.__all__, which a prefix allowance cannot say",
+        "gnx": "the command line over gnx's declared names alone; tests/test_gnx_layering.py holds it to gnx.commandline.__all__, which a prefix allowance cannot say",
         "forbid": "it reads no file format and loads no entry point: both are the driven adapters'"
       }
     }

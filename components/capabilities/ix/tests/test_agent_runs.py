@@ -33,6 +33,8 @@ from _testing.installed import (
     versions_as,
 )
 from click.testing import CliRunner
+from gnx.errors import ConfigError
+from gnx.problems import Problem
 from matrix.adapters._out.observers.otel import OtelObserver
 from matrix.testing import AgentRuntimeConformance
 from opentelemetry.sdk.trace import TracerProvider
@@ -50,6 +52,8 @@ from ix.composition.settings import IxSettings
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
+
+    from gnx.registry import Registry
 
 PACKAGE = Path(__file__).resolve().parents[1]
 EXAMPLE = PACKAGE / "examples" / "harness-integrity"
@@ -98,7 +102,7 @@ class ScriptedConfig(BaseModel):
         return matrix.AgentCapabilities(skill_tool="Skill", skills_dir="acme/skills")
 
 
-def _registry(answer: Callable[[str], matrix.AgentResponse]) -> matrix.Registry:
+def _registry(answer: Callable[[str], matrix.AgentResponse]) -> Registry:
     """ix's adapters, matrix's built-ins, and ``acme.v1.agent-runtime.scripted``: an agent
     runtime that is no stand-in, so its trials are measured, not simulated."""
     registry = matrix.default_registry(discover=False)
@@ -114,7 +118,6 @@ def _registry(answer: Callable[[str], matrix.AgentResponse]) -> matrix.Registry:
         SCRIPTED,
         build,
         config=ScriptedConfig,
-        capabilities=ScriptedConfig.capabilities,
     )
     return registry
 
@@ -408,7 +411,7 @@ class MountingConfig(BaseModel):
         return matrix.AgentCapabilities(skill_tool="Skill", skills_dir="acme/skills")
 
 
-def _mounting() -> matrix.Registry:
+def _mounting() -> Registry:
     registry = _registry(_fires())
 
     def build(config: MountingConfig) -> Scripted:
@@ -421,7 +424,6 @@ def _mounting() -> matrix.Registry:
         MOUNTING,
         build,
         config=MountingConfig,
-        capabilities=MountingConfig.capabilities,
     )
     return registry
 
@@ -612,7 +614,7 @@ class TestAVerdictIsTiedToWhatItJudged:
         # The extensions are still the workspace's, each declared by its own distribution:
         # only the versions are read from the shape.
         monkeypatch.setattr(
-            "matrix.composition.container.installers",
+            "gnx.extensions.installers",
             lambda package: frozenset({package.replace("_", "-")}),
         )
         provenance = Root(settings=_settings()).run(lab, exploratory=True).provenance
@@ -641,7 +643,6 @@ class TestAVerdictIsTiedToWhatItJudged:
             driving,
             build,
             config=ScriptedConfig,
-            capabilities=ScriptedConfig.capabilities,
             drives=("pydantic", "acme-gone"),
         )
         lab = _routing(
@@ -689,7 +690,7 @@ class Oneshot:
 
     def check(self, model: str | None, *, uses: frozenset[str] = frozenset()) -> None:
         if model not in (None, "one-1"):
-            raise matrix.ConfigError(f"oneshot has no model {model!r}", fix="model: one-1")
+            raise ConfigError(f"oneshot has no model {model!r}", fix="model: one-1")
 
     async def call(self, request: matrix.ModelRequest) -> matrix.ModelCall:
         return matrix.ModelCall(
@@ -702,7 +703,7 @@ class Oneshot:
 ONESHOT = "acme.v1.model-runtime.oneshot"
 
 
-def _third_parties() -> matrix.Registry:
+def _third_parties() -> Registry:
     """ix's adapters, matrix's built-ins, an agent runtime and a model runtime registered
     under ``acme``, as a third party registers them: neither name means anything to ix."""
     fires = _fires()
@@ -913,7 +914,7 @@ POOLED_MODEL = "acme.v1.model-runtime.pooled"
 POOLED_AGENT = "acme.v1.agent-runtime.pooled"
 
 
-def _pooled(log: list[list[tuple[str, object]]]) -> matrix.Registry:
+def _pooled(log: list[list[tuple[str, object]]]) -> Registry:
     registry = _third_parties()
 
     def model() -> PooledModel:
@@ -936,7 +937,6 @@ def _pooled(log: list[list[tuple[str, object]]]) -> matrix.Registry:
         POOLED_AGENT,
         agent,
         config=ScriptedConfig,
-        capabilities=ScriptedConfig.capabilities,
     )
     return registry
 
@@ -996,7 +996,7 @@ class SandboxConfig(BaseModel):
 SANDBOXED = "acme.v1.agent-runtime.sandboxed"
 
 
-def _sandboxed() -> matrix.Registry:
+def _sandboxed() -> Registry:
     """The third parties, and ``acme``'s sandboxed agent runtime, scripted as the rest."""
     registry = _third_parties()
 
@@ -1010,7 +1010,6 @@ def _sandboxed() -> matrix.Registry:
         SANDBOXED,
         build,
         config=SandboxConfig,
-        capabilities=SandboxConfig.capabilities,
     )
     return registry
 
@@ -1091,15 +1090,11 @@ class TestASkillToolNobodyNames:
     skill fires read every ``must_trigger`` probe as not fired, a confident ``fails`` and a
     perfect score on the decoys, and validate said nothing."""
 
-    @pytest.mark.parametrize(
-        ("config", "capabilities"),
-        [(SilentConfig, None), (ToollessConfig, ToollessConfig.capabilities)],
-    )
+    @pytest.mark.parametrize("config", [SilentConfig, ToollessConfig])
     def test_activation_is_unobservable_until_the_tool_is_named(
         self,
         tmp_path: Path,
         config: type[BaseModel],
-        capabilities: Callable[[Any], matrix.AgentCapabilities] | None,
     ) -> None:
         registry = _third_parties()
         url = "acme.v1.agent-runtime.quiet"
@@ -1108,7 +1103,6 @@ class TestASkillToolNobodyNames:
             url,
             lambda config: Scripted(),
             config=config,
-            capabilities=capabilities,
         )
         session = {"kind": "agent-session", "runtime": url}
         root = Root(registry=registry, settings=_settings())
@@ -1158,7 +1152,7 @@ class Elsewhere:
         )
 
 
-def _elsewhere() -> matrix.Registry:
+def _elsewhere() -> Registry:
     registry = _third_parties()
 
     def build(config: ElsewhereConfig, *, cwd: str | None = None) -> Elsewhere:
@@ -1169,7 +1163,6 @@ def _elsewhere() -> matrix.Registry:
         ELSEWHERE,
         build,
         config=ElsewhereConfig,
-        capabilities=ElsewhereConfig.capabilities,
         needs={"cwd"},
     )
     return registry
@@ -1475,7 +1468,7 @@ class Listening(Scripted):
         return self.answer(task)
 
 
-def _listening(heard: list[tuple[str | None, str]]) -> matrix.Registry:
+def _listening(heard: list[tuple[str | None, str]]) -> Registry:
     """``SCRIPTED`` as a :class:`Listening` runtime that appends to ``heard``."""
     registry = matrix.default_registry(discover=False)
     register(registry)
@@ -1490,7 +1483,6 @@ def _listening(heard: list[tuple[str | None, str]]) -> matrix.Registry:
         SCRIPTED,
         build,
         config=ScriptedConfig,
-        capabilities=ScriptedConfig.capabilities,
     )
     return registry
 
@@ -2011,7 +2003,13 @@ class TestFactorsDriveAgentSettings:
 
         registry = _registry(_fires())
         recorder = "acme.v1.agent-runtime.recorder"
-        registry.register("agent-runtime", recorder, build, config=_RecorderConfig, stand_in=True)
+        registry.register(
+            "agent-runtime",
+            recorder,
+            build,
+            config=_RecorderConfig,
+            declares=matrix.RuntimeSpec(stand_in=True),
+        )
         data = {
             "name": "rounds",
             "question": "How do the rounds an agent takes bend with the loop's limit?",
@@ -2266,10 +2264,10 @@ class TestTelemetry:
 
 
 def test_matrixs_problems_reach_ixs_envelope() -> None:
-    from ix.adapters._out.matrix_errors import carried_over
+    from ix.adapters._out.gnx_errors import carried_over
 
-    problem = matrix.Problem(path="matrix.observers.0", kind="name_unknown", message="no such")
-    error = matrix.ConfigError("bad config", fix="fix it")
+    problem = Problem(path="matrix.observers.0", kind="name_unknown", message="no such")
+    error = ConfigError("bad config", fix="fix it")
     error.problems = (problem,)
     carried = carried_over("the run could not be carried out", error)
     document = ix.error_document(carried)["error"]
@@ -2283,14 +2281,14 @@ def test_matrixs_own_kinds_reach_ixs_envelope_by_their_names() -> None:
     ``dependency_missing`` (the rename from ``extra_missing`` is kept). ix carries matrix's
     own kinds by name, so one matrix has and ix does not carry would arrive as
     ``invalid_value``."""
-    from matrix.domain.problems import MATRIX_PROBLEM_KINDS
+    from matrix.domain.errors import MATRIX_PROBLEM_KINDS
 
-    from ix.adapters._out.matrix_errors import carried_over
+    from ix.adapters._out.gnx_errors import carried_over
     from ix.domain.problem import CARRIED_KINDS
 
     assert set(MATRIX_PROBLEM_KINDS) == CARRIED_KINDS
-    problem = matrix.Problem(path="matrix.observers.0", kind="dependency_missing", message="m")
-    error = matrix.ConfigError("bad config", fix="fix it")
+    problem = Problem(path="matrix.observers.0", kind="dependency_missing", message="m")
+    error = ConfigError("bad config", fix="fix it")
     error.problems = (problem,)
     document = ix.error_document(carried_over("not carried out", error))["error"]
     assert [p["kind"] for p in document["problems"]] == ["dependency_missing"]
@@ -2309,9 +2307,9 @@ class Cautious(Scripted):
         logging.getLogger(matrix.RUNTIME_LOGGER).warning("cautious runtime built")
 
     @property
-    def warnings(self) -> tuple[matrix.Problem, ...]:
+    def warnings(self) -> tuple[Problem, ...]:
         return (
-            matrix.Problem(
+            Problem(
                 path="permission_mode",
                 kind="permissive",
                 message="permission_mode 'bypassPermissions': agents may use tools without "
@@ -2322,7 +2320,7 @@ class Cautious(Scripted):
         )
 
 
-def _cautious_registry(answer: Callable[[str], matrix.AgentResponse]) -> matrix.Registry:
+def _cautious_registry(answer: Callable[[str], matrix.AgentResponse]) -> Registry:
     registry = matrix.default_registry(discover=False)
     register(registry)
 
@@ -2336,7 +2334,6 @@ def _cautious_registry(answer: Callable[[str], matrix.AgentResponse]) -> matrix.
         SCRIPTED,
         build,
         config=ScriptedConfig,
-        capabilities=ScriptedConfig.capabilities,
     )
     return registry
 

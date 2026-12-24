@@ -23,10 +23,11 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
+from gnx.errors import NotFoundError
 from pydantic import BaseModel, ConfigDict
 
 from matrix.domain.component import LEDGER
-from matrix.domain.errors import ContractError, NotFoundError, StoreError
+from matrix.domain.errors import ContractError, StoreError
 from matrix.domain.session import SESSION
 
 if TYPE_CHECKING:

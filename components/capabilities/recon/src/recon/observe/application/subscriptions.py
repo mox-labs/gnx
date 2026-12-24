@@ -29,6 +29,8 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any, cast
 
+from gnx.problems import Problem
+
 from recon.core import (
     ARCHIVE_ID_FORMAT,
     READ_MAX_BYTES,
@@ -38,7 +40,6 @@ from recon.core import (
     Delivery,
     DeliveryRun,
     NotFoundError,
-    Problem,
     ReconError,
     SubscriptionDocument,
     SubscriptionFailing,
@@ -639,7 +640,9 @@ class Subscriptions:
             if busy.kind != "busy":
                 raise
             fix = busy.fix or "let the other consumer finish, then deliver again"
-            warning = Problem(at, str(busy), kind="subscription_busy", fix=fix, got=spec.name)
+            warning = Problem(
+                path=at, message=str(busy), kind="subscription_busy", fix=fix, got=spec.name
+            )
             return DeliveryRun(subscription=spec.name, output=spec.output,
                                skipped_by="busy"), [warning]  # fmt: skip
         try:
@@ -649,7 +652,7 @@ class Subscriptions:
                 "free space where the mission is, or make it writable, then: recon deliver "
                 f"{name}"
             )  # fmt: skip
-            warning = Problem(at, f"subscription {spec.name} was not delivered: {exc}",
+            warning = Problem(path=at, message=f"subscription {spec.name} was not delivered: {exc}",
                               kind="delivery_failed", fix=fix, got=spec.name)  # fmt: skip
             state = self._store.state(name, spec.name)
             return DeliveryRun(subscription=spec.name, output=spec.output, more=True,
@@ -900,8 +903,9 @@ class _Delivery:
         if not done.ok:
             self._warnings.append(
                 Problem(
-                    self._at,
-                    f"subscription {self._spec.name}'s command failed the row counting {count} "
+                    path=self._at,
+                    message=f"subscription {self._spec.name}'s command failed the row counting "
+                    f"{count} "
                     "more change(s); what it said is not kept, as it may quote what it was "
                     "given (Vector, re-check)",
                     kind="delivery_failed",
@@ -981,8 +985,8 @@ class _Delivery:
         )
         self._warnings.append(
             Problem(
-                self._at,
-                f"subscription {self._spec.name}'s command failed row {row.id} {attempts} "
+                path=self._at,
+                message=f"subscription {self._spec.name}'s command failed row {row.id} {attempts} "
                 "time(s), so it is set aside as a dead letter and the rows after it go on; "
                 "what it said is the dead letter's error, untrusted",
                 kind="delivery_dead_lettered",
@@ -997,8 +1001,9 @@ class _Delivery:
         """A row's failure, saying where what the command said is: its delivery's
         ``failing.error``, which the schema marks untrusted, never this message (Vector)."""
         return Problem(
-            self._at,
-            f"subscription {self._spec.name}'s command failed row {row} (attempt {attempts} of "
+            path=self._at,
+            message=f"subscription {self._spec.name}'s command failed row {row} (attempt "
+            f"{attempts} of "
             f"{self._deliver.attempts}); what it said is the delivery's failing.error, untrusted",
             kind="delivery_failed",
             fix=f"the row is given again at the next delivery (recon deliver {self._name}, or "
@@ -1009,8 +1014,9 @@ class _Delivery:
 
     def _gone(self, retired: WindowRange) -> Problem:
         return Problem(
-            self._at,
-            f"{retired.count} archive(s) from {retired.first} were retired by retain: before "
+            path=self._at,
+            message=f"{retired.count} archive(s) from {retired.first} were retired by retain: "
+            f"before "
             f"subscription {self._spec.name} was delivered their rows, which are gone",
             kind="changes_retired",
             fix="keep archives longer than deliveries lag: raise the collector's retain:, or "

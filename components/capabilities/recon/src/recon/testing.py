@@ -44,6 +44,8 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, ClassVar, get_args
 
+from gnx.problems import Problem
+
 from recon.composition import load_plugins, open_session
 from recon.core.application.collectors import converters_of
 from recon.core.application.items import Raw, Shaping, Unpacking, run_events
@@ -65,7 +67,6 @@ from recon.core.domain.collector import (
     Truncated,
 )
 from recon.core.domain.deadline import Deadline
-from recon.core.domain.errors import Problem
 from recon.core.domain.models import CollectorEntry, SourceEntry
 from recon.core.domain.normalize import BUILTIN_TRANSFORMS
 from recon.core.domain.optional import SupportsClose

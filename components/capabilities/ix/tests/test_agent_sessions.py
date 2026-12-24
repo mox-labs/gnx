@@ -16,6 +16,7 @@ from typing import TYPE_CHECKING, Any
 
 import matrix
 import pytest
+from gnx.errors import ConfigError
 from ix_fakes import carried
 from matrix.testing import AgentRuntimeConformance
 
@@ -43,6 +44,8 @@ HARDLINE = "matrix.v1.model-runtime.hardline"
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping, Sequence
 
+    from gnx.registry import Registry
+
 
 def _reply(text: str = "", **fields: Any) -> matrix.AgentResponse:
     return matrix.AgentResponse(content=text, num_turns=1, stop="completed", **fields)
@@ -58,7 +61,7 @@ class Scripted:
 
     def check(self, definition: matrix.AgentDefinition) -> None:
         if definition.tools and self.refuses_tools:
-            raise matrix.ConfigError("this runtime makes one call and takes no tools")
+            raise ConfigError("this runtime makes one call and takes no tools")
 
     refuses_tools = False
 
@@ -82,7 +85,7 @@ class ScriptedModel:
     def check(self, model: str | None, *, uses: frozenset[str] = frozenset()) -> None:
         self.checked.append(model)
         if model == "unknown":
-            raise matrix.ConfigError("no model 'unknown' in the registry")
+            raise ConfigError("no model 'unknown' in the registry")
 
     async def call(self, request: matrix.ModelRequest) -> matrix.ModelCall:
         self.requests.append(request)
@@ -102,7 +105,7 @@ MOCK = frozenset({"by_agent", "by_model", "default", "family", "responses"})
 
 
 @cache
-def _registry() -> matrix.Registry:
+def _registry() -> Registry:
     return matrix.default_registry(discover=False)
 
 
@@ -110,7 +113,7 @@ def _claude_sdk_does(config: Mapping[str, Any]) -> matrix.AgentCapabilities | No
     """What claude-sdk declares its sessions do under ``config``, for a double that plays it:
     asked of its registration, as the composition root asks."""
     url = matrix.agent_runtime_type_url("claude-sdk")
-    return _registry().entry("agent-runtime", url).capabilities(config)
+    return matrix.agent_capabilities(_registry().entry("agent-runtime", url), config)
 
 
 def _declares_nothing(config: Mapping[str, Any]) -> matrix.AgentCapabilities | None:

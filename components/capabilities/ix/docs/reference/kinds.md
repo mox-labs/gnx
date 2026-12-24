@@ -86,7 +86,7 @@ options as its trials will have them, with one difference: every escape is kept 
 the adapter reads is always one a trial still fills (an environment's `{db.url}`), and an
 adapter that skips its check on a placeholder still checks the rest.
 
-An adapter plugs in through matrix's registry, as every extension does. A package declares
+An adapter plugs in through gnx's registry, as every extension of a component does. A package declares
 its kind as data at the `ix.kind` entry point, and registers the adapter from its
 `gnx.extensions` entry point at ix's point for the family (`ix.extension.POINTS`:
 `ix.subject`, `ix.probe`, `ix.sensor`, `ix.environment`) under the kind's type URL; the entry

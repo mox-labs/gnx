@@ -23,6 +23,8 @@ from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol
 
+from gnx.problems import Problem
+
 from recon.core.application.captures import record_hook_payload
 from recon.core.application.collectors import declared_env
 from recon.core.application.items import Unpacking, run_events
@@ -56,7 +58,6 @@ from recon.core.domain.errors import (
     ConflictError,
     NoRecordsError,
     NotFoundError,
-    Problem,
     QueryError,
     ReconError,
     UsageError,
@@ -949,8 +950,9 @@ class Collection:
         if len(selected) > MANY_WINDOWS:
             wide.append(
                 Problem(
-                    "",
-                    f"the query read {len(selected)} windows of stream {stream}, and it costs "
+                    path="",
+                    message=f"the query read {len(selected)} windows of stream {stream}, and it "
+                    f"costs "
                     "each window it reads",
                     kind="windows_many",
                     fix=f"narrow it to the windows it needs: --since and --until (`recon status "
@@ -1119,8 +1121,8 @@ def _undelivered(channel: Channel | None) -> list[Problem]:
         return []
     problems = [
         Problem(
-            "",
-            f"telemetry stopped going to a receiver that failed: {failure}",
+            path="",
+            message=f"telemetry stopped going to a receiver that failed: {failure}",
             kind="telemetry_failed",
             fix="the collected data is unaffected; fix the on_event callback",
         )
@@ -1128,8 +1130,9 @@ def _undelivered(channel: Channel | None) -> list[Problem]:
     ]
     problems += [
         Problem(
-            "",
-            f"{receiver} had not returned from an event when the survey ended, so it was not "
+            path="",
+            message=f"{receiver} had not returned from an event when the survey ended, so it was "
+            f"not "
             "closed and the thread delivering to it is left running until it returns",
             kind="telemetry_stuck",
             fix="the collected data is unaffected; give the receiver a timeout (an "
@@ -1140,8 +1143,8 @@ def _undelivered(channel: Channel | None) -> list[Problem]:
     if channel.dropped:
         problems.append(
             Problem(
-                "",
-                f"{channel.dropped} event(s) for OpenTelemetry or on_event were dropped: a "
+                path="",
+                message=f"{channel.dropped} event(s) for OpenTelemetry or on_event were dropped: a "
                 "receiver was slower than the survey, which never waits for one",
                 kind="events_dropped",
                 fix="the archive and its event log are whole; make the on_event callback "
@@ -1155,8 +1158,8 @@ def _undelivered(channel: Channel | None) -> list[Problem]:
 def _dropped(telemetry: Telemetry) -> list[Problem]:
     return [
         Problem(
-            "",
-            f"telemetry stopped going to a sink that failed: {failure}",
+            path="",
+            message=f"telemetry stopped going to a sink that failed: {failure}",
             kind="telemetry_failed",
             fix="the collected data is unaffected; fix the sink (a full disk, an unwritable "
             "archive) for the next survey",

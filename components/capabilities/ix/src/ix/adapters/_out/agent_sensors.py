@@ -20,10 +20,12 @@ from typing import TYPE_CHECKING, Any
 from ix.adapters._out.python_checks import GraderError, code_in, run_cases, run_grader
 from ix.domain.kind import duration_of
 from ix.domain.ports import Sensed
-from ix.domain.problem import Problem, problem
+from ix.domain.problem import problem
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
+
+    from gnx.problems import Problem
 
     from ix.domain.ports import Measured, Surroundings
     from ix.domain.run import Interaction, Target

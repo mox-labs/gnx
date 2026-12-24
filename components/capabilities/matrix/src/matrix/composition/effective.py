@@ -36,10 +36,11 @@ from matrix.domain.needs import OnlyComposed, model_runtime_named
 if TYPE_CHECKING:
     from collections.abc import Collection, Iterator, Mapping
 
+    from gnx.registry import Registry
+
     from matrix.composition.container import Container
     from matrix.domain.component import Wiring
     from matrix.domain.config import Config, RuntimeConfig
-    from matrix.domain.registry import Registry
 
 #: Who set a value: a config file, an agent definition, an extension's typed config's
 #: default, or matrix's own default.

@@ -12,7 +12,8 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 import yaml
-from matrix import Executor, MemoryConstructStore, Registry, RunCancelled, wire
+from gnx.errors import ConfigError
+from matrix import Executor, MemoryConstructStore, RunCancelled, default_registry, wire
 from pydantic import BaseModel, ConfigDict
 
 from recon._matrix import (
@@ -199,13 +200,11 @@ def test_the_members_and_their_payloads_are_registered_at_matrix_s_points(
     tmp_path: Path,
 ) -> None:
     """Built through the registry, from config, as a flow builds them; a mission its config
-    cannot plan is refused when the member is built (matrix's ConfigError)."""
-    from matrix import ConfigError
-
-    registry = Registry()
+    cannot plan is refused when the member is built (a ConfigError)."""
+    registry = default_registry(discover=False)
     register(registry)
     assert {PLAN, COLLECT, CHANGES} <= {e.type_url for e in registry.entries("component")}
-    assert {SPAN, ACT, CHANGE} <= set(registry.payload_schemas())
+    assert {SPAN, ACT, CHANGE} <= {e.type_url for e in registry.entries("payload-type")}
     _mission(tmp_path, {"name": "now", "type": "cli", "run": "true"})
     built = registry.create("component", PLAN, {"mission": "m", "root": str(tmp_path)},
                             needs={"cwd": None})  # fmt: skip

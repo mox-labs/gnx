@@ -120,11 +120,10 @@ class AgentDefinition(BaseModel):
 
 class AgentCapabilities(BaseModel):
     """What sessions on an agent runtime do, as its config sets them: data the runtime
-    declares about itself, so a caller asks it instead of reading its options by name. A
-    runtime declares them when it registers, ``capabilities=`` a function of its validated
-    config, and :meth:`~matrix.domain.registry.Entry.capabilities` asks it of a config without
-    building the runtime. Each answer is None where the runtime does not say: a caller then
-    assumes nothing.
+    declares about itself, so a caller asks it instead of reading its options by name. Its
+    config type gives them (:class:`~matrix.domain.optional.SupportsCapabilities`), and
+    :func:`~matrix.domain.points.agent_capabilities` asks it of a config without building the
+    runtime. Each answer is None where the runtime does not say: a caller then assumes nothing.
 
     This is the agent-runtime point's own extension, and its skill fields are Claude Code's
     mechanics (``skill_tool``, ``skills_dir``, the settings a session reads), which an

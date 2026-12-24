@@ -1,9 +1,9 @@
-"""What an author writes, read through matrix's loader: an experiment, its probe files, and
+"""What an author writes, read through gnx's loader: an experiment, its probe files, and
 the genre and kind declarations, installed or a lab's own.
 
-matrix reads a document (YAML, or markdown with its frontmatter as keys and its text under
+gnx reads a document (YAML, or markdown with its frontmatter as keys and its text under
 ``body``) and validates it against the type ix names, reporting every problem with its key
-path and file. This module says where to look, by convention, and turns matrix's problems and
+path and file. This module says where to look, by convention, and turns gnx's problems and
 errors into ix's:
 
 * **The experiment** is a YAML file, the ``experiment.yaml`` inside a directory, or standard
@@ -14,12 +14,12 @@ errors into ix's:
   point, which ix owns and registers its own at; the entry point names a package of
   ``*.yaml`` files, one record a file, and is never called. A declaration whose name is in
   the namespace of the package's top-level package (``ix`` owns ``ix.*``) is *owned*, when the
-  distribution declaring the entry point alone installs that package (``matrix.installed``):
+  distribution declaring the entry point alone installs that package (:mod:`gnx.installed`):
   an entry point pointed into another distribution's package owns nothing. A
   lab's own are the ``genres/`` and ``kinds/`` folders beside its experiments; they own
   nothing. Each file is read alone, so one that cannot be read hides no other.
 
-Files are data: matrix reads them with ``yaml.safe_load``, which runs no code.
+Files are data: gnx reads them with ``yaml.safe_load``, which runs no code.
 """
 
 from __future__ import annotations
@@ -30,18 +30,22 @@ from importlib import metadata, resources
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-import matrix
+from gnx.errors import ConfigError
+from gnx.files import load, load_each
+from gnx.installed import distribution_of
 from pydantic import BaseModel, ConfigDict
 
-from ix.adapters._out.matrix_errors import problems_of
+from ix.adapters._out.gnx_errors import problems_of
 from ix.domain.errors import NotFoundError
 from ix.domain.experiment import PROBE_SUFFIXES, PROBES_FOLDER, Experiment, ProbeFile
-from ix.domain.problem import Problem, problem
+from ix.domain.problem import problem
 from ix.domain.schema import DeclarationFile
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
     from importlib.resources.abc import Traversable
+
+    from gnx.problems import Problem
 
 GENRE_GROUP = "ix.genre"
 KIND_GROUP = "ix.kind"
@@ -92,8 +96,8 @@ def read_experiment(path: str) -> ExperimentRead:
             )
         source, base, location = str(file), str(file.parent), file
     try:
-        experiment = matrix.load(Experiment, location)
-    except matrix.ConfigError as error:
+        experiment = load(Experiment, location)
+    except ConfigError as error:
         return ExperimentRead(source=source, base=base, problems=problems_of(error))
     return ExperimentRead(source=source, base=base, experiment=experiment)
 
@@ -115,10 +119,8 @@ def read_probes(base: str) -> ProbesRead:
     if not folder.is_dir():
         return ProbesRead(location=str(folder))
     try:
-        found = matrix.load_each(
-            ProbeFile, folder, key="id", name_from_file=True, suffixes=PROBE_SUFFIXES
-        )
-    except matrix.ConfigError as error:
+        found = load_each(ProbeFile, folder, key="id", name_from_file=True, suffixes=PROBE_SUFFIXES)
+    except ConfigError as error:
         return ProbesRead(location=str(folder), problems=problems_of(error))
     return ProbesRead(location=str(folder), probes=found)
 
@@ -150,8 +152,8 @@ def _declaration(
     """One declaration file; ``owned`` when it is installed, and then only for a name in its
     owner's namespace."""
     try:
-        data = matrix.load(_Declaration, location).model_dump()
-    except matrix.ConfigError as error:
+        data = load(_Declaration, location).model_dump()
+    except ConfigError as error:
         return DeclarationFile(origin=origin, problems=problems_of(error))
     return DeclarationFile(origin=origin, data=data, owned=owned and _owns(owner, data))
 
@@ -189,7 +191,7 @@ def _owner(point: metadata.EntryPoint) -> str:
     """The top-level package of the package ``point`` names, when the distribution declaring
     ``point`` alone installs it; else ``""``, which owns nothing."""
     package = point.value.partition(":")[0].split(".", 1)[0].strip()
-    found = matrix.distribution_of(package)
+    found = distribution_of(package)
     declaring = point.dist.name if point.dist is not None else None
     alone = found is not None and found.name == declaring
     return package if alone and package == package.lower() else ""

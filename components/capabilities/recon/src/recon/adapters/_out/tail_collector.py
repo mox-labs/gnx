@@ -31,7 +31,8 @@ import threading
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, BinaryIO, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from gnx.config import Config
+from pydantic import Field
 
 from recon.core.domain.clock import LONGEST_WAIT
 from recon.core.domain.collector import PlainKind, Record, source_needed
@@ -41,19 +42,18 @@ from recon.core.domain.stream import POSITION_FIELD, Gap
 if TYPE_CHECKING:
     from collections.abc import Iterator
 
+    from gnx.problems import Problem
+
     from recon.core.domain.clock import Clock
     from recon.core.domain.collector import Effect, Intent, Item, Position, RecordsKind, Run
-    from recon.core.domain.errors import Problem
 
 _READ = 65536
 
 
-class TailSettings(BaseModel):
+class TailSettings(Config):
     """A ``tail`` collector's own keys: ``start``, where a stream begins the file when it has
     no position to go on from (``end``, the default, or ``beginning``), and ``interval``, the
     seconds between two reads once the file has nothing new (1, as ``recon watch``'s)."""
-
-    model_config = ConfigDict(frozen=True, extra="forbid")
 
     start: Literal["end", "beginning"] = "end"
     interval: float = Field(default=1.0, gt=0, le=LONGEST_WAIT, allow_inf_nan=False)

@@ -35,16 +35,17 @@ from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 
-from matrix.domain.errors import CompilationError, invalid
-from matrix.domain.ids import versioned_problem
+from gnx.errors import invalid
+from gnx.problems import problem
+from gnx.type_urls import versioned_problem
+
+from matrix.domain.errors import CompilationError
 from matrix.domain.observer import check_event_name, check_measure
-from matrix.domain.problems import problem
 from matrix.domain.session import SESSION, Attribution, attributed
 
 if TYPE_CHECKING:
+    from gnx.problems import Problem
     from pydantic import BaseModel
-
-    from matrix.domain.problems import Problem
 
 #: A deferred release: called with no arguments; may return an awaitable.
 Release = Callable[[], Awaitable[None] | None]

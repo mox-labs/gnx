@@ -64,9 +64,10 @@ from ix.domain.run import HarnessError, Interaction, Reading, Target
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator, Mapping, Sequence
 
+    from gnx.problems import Problem
+
     from ix.domain.kind import Kinds
     from ix.domain.ports import Environment, Probe
-    from ix.domain.problem import Problem
     from ix.domain.run import Trial
 
 Write = Any

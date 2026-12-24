@@ -1,11 +1,8 @@
-"""A problem: one thing wrong with an experiment, a genre file or a kind file, in a form an
-agent can act on without parsing prose.
+"""What is wrong with an experiment, a genre file or a kind file: gnx's
+:class:`~gnx.problems.Problem`, its ``kind`` from ix's own vocabulary below.
 
-``path`` is the offending key, ``kind`` comes from the vocabulary below, ``allowed`` lists
-the legal values where there is a closed set, ``got`` is what was written, and ``fix`` says
-what to write instead (built from ``allowed`` when nothing more specific is known).
-
-:func:`error_document` is the one envelope every failing command prints.
+:func:`problem` makes one and refuses a kind ix does not have. :func:`error_document` is the
+one envelope every failing command prints.
 """
 
 from __future__ import annotations
@@ -13,7 +10,9 @@ from __future__ import annotations
 import re
 from typing import TYPE_CHECKING, Any, Literal
 
-from pydantic import Field, field_validator
+from gnx.problems import Problem
+from gnx.problems import problem as any_problem
+from pydantic import Field
 
 from ix.domain import schema
 from ix.domain.errors import EXIT_CODES, ConfigError, IxError
@@ -95,28 +94,6 @@ CARRIED_KINDS: frozenset[str] = frozenset(
 )
 
 
-class Problem(Record):
-    """One problem. ``path`` is dotted from the document root (``subjects.buffered.kind``).
-
-    ``source`` names the file when it is not the experiment itself (a genre or kind file).
-    """
-
-    path: str
-    kind: str
-    message: str
-    fix: str
-    allowed: tuple[str, ...] = ()
-    got: Any = None
-    source: str = ""
-
-    @field_validator("kind")
-    @classmethod
-    def _known(cls, kind: str) -> str:
-        if kind not in PROBLEM_KINDS | CARRIED_KINDS:
-            raise ValueError(f"{kind!r} is not a problem kind")
-        return kind
-
-
 def problem(
     path: str,
     *,
@@ -127,18 +104,12 @@ def problem(
     got: Any = None,
     source: str = "",
 ) -> Problem:
-    """A problem whose ``fix`` is built from ``allowed`` when none is given."""
-    allowed = tuple(str(item) for item in allowed)
-    if fix is None:
-        key = path.rsplit(".", 1)[-1] or "the value"
-        fix = (
-            f"{key}: one of {', '.join(allowed)}"
-            if allowed
-            else f"correct the value at {path or 'the top of the file'}"
-        )
-    return Problem(
-        path=path, kind=kind, message=message, fix=fix, allowed=allowed, got=got, source=source
-    )
+    """A problem of a kind ix has, its ``path`` dotted from the document root
+    (``subjects.buffered.kind``). Its ``fix`` is built from ``allowed`` when none is given;
+    ``source`` names the file when it is not the experiment itself (a genre or kind file)."""
+    if kind not in PROBLEM_KINDS | CARRIED_KINDS:
+        raise ValueError(f"{kind!r} is not a problem kind")
+    return any_problem(path, kind, message, fix=fix, allowed=allowed, got=got, source=source)
 
 
 class Validation(Record):

@@ -40,9 +40,10 @@ if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable, Mapping, Sequence
     from contextlib import AbstractAsyncContextManager, AbstractContextManager
 
+    from gnx.problems import Problem
+
     from ix.domain.design import SelectedSensor
     from ix.domain.experiment import EnvironmentConfig, ProbeConfig, SubjectConfig
-    from ix.domain.problem import Problem
     from ix.domain.run import Bindings, Interaction, Target
 
 #: What a sensor returns for one metric of one trial: a boolean, a number, each statistic

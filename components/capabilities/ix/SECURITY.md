@@ -67,7 +67,7 @@ evaluators send nothing: they read what the run recorded.
 ### 1. Files are data
 
 The experiment file, genre files, kind files, probe files and ix's settings are parsed with
-`yaml.safe_load`, through matrix's loader. A YAML tag that would construct a Python object
+`yaml.safe_load`, through gnx's loader. A YAML tag that would construct a Python object
 is a parse error and the file is refused. The test suite holds this for a genre file, a kind
 file and the experiment file, with a tag that creates a file under an unsafe loader (the test
 checks that it does). Probe files and the settings go through the same loader and are not

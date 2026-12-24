@@ -54,7 +54,9 @@ from dataclasses import KW_ONLY, dataclass, field
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 
-from matrix.domain.errors import ConfigError, ContractError
+from gnx.errors import ConfigError
+
+from matrix.domain.errors import ContractError
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable, Sequence

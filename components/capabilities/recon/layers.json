@@ -28,6 +28,8 @@
         "typing",
         "urllib",
         "pydantic",
+        "gnx.errors",
+        "gnx.problems",
         "recon.core.domain"
       ],
       "forbid": [
@@ -45,6 +47,7 @@
         "fnmatch": "fnmatchcase alone, a glob matched against a string (a subscription's match:, domain/subscriptions.py), as the capture collector's match: is; it reads no file",
         "threading": "TIMEOUT_MAX alone, the longest wait the platform's timers take, which the plan holds a source's timeout and rate to (domain/clock.py); the domain starts no thread (test_layering's LAYER_STDLIB). Accepted: owner ruling 2026-10-22",
         "pydantic": "every published document and config model is a pydantic model",
+        "gnx.errors, gnx.problems": "the one problem record and error base every component shares: pydantic and the standard library alone (gnx/layers.json)",
         "forbid": "the adapters' technologies, YAML, and the builtin open, which no import shows"
       }
     },
@@ -72,6 +75,7 @@
         "typing",
         "urllib",
         "pydantic",
+        "gnx.problems",
         "recon.core.domain",
         "recon.core.application"
       ],
@@ -169,6 +173,7 @@
         "typing",
         "urllib",
         "pydantic",
+        "gnx.problems",
         "recon.core",
         "recon.observe"
       ],
@@ -379,22 +384,52 @@
       }
     },
     {
-      "name": "seam",
+      "name": "registry_seam",
+      "files": [
+        "src/recon/_registry.py"
+      ],
+      "allow": [
+        "__future__",
+        "collections",
+        "functools",
+        "typing",
+        "pydantic",
+        "gnx.errors",
+        "gnx.extensions",
+        "gnx.registry",
+        "recon.core.domain",
+        "recon.composition"
+      ],
+      "why": {
+        "gnx.registry, gnx.extensions, gnx.errors": "the registry recon's points are on, the installed extensions of them, and its refusals: recon reaches the registry here alone, so one that replaces it changes this module",
+        "recon.core.domain": "the descriptors a point's entries build, and the errors a refusal is said as",
+        "recon.composition": "recon's built-ins, which only the composition root names"
+      }
+    },
+    {
+      "name": "matrix_seam",
       "files": [
         "src/recon/_matrix.py"
       ],
       "allow": [
-        "*",
+        "__future__",
+        "asyncio",
+        "collections",
+        "concurrent",
+        "pathlib",
+        "typing",
+        "matrix",
+        "gnx.config",
+        "gnx.errors",
+        "gnx.registry",
         "recon.core.domain",
         "recon.composition"
       ],
-      "forbid": [
-        "yaml"
-      ],
       "why": {
-        "*": "matrix (its registry, its component contract, its errors: single_importer below), pydantic for the members' configs, and asyncio to run the synchronous core on a worker thread (ruling R16)",
-        "recon.core.domain": "the descriptors a point's entries build, the rows the members exchange, and the errors a refusal is said as",
-        "recon.composition": "recon's built-ins, which only the composition root names, and the session a member runs over"
+        "matrix": "type-only: the inputs and the context a member is run with. recon depends on matrix nowhere; a matrix session loads this module, and no other does (tests/test_layering.py runs recon with no matrix to import)",
+        "asyncio, concurrent": "the synchronous core run on a worker thread (ruling R16)",
+        "recon.core.domain": "the rows the members exchange, and the errors a refusal is said as",
+        "recon.composition": "the session a member runs over"
       }
     },
     {
@@ -426,7 +461,7 @@
         "recon.composition",
         "recon.core.domain",
         "recon.skill_files",
-        "recon._matrix"
+        "recon._registry"
       ],
       "forbid": [
         "yaml"
@@ -434,7 +469,7 @@
       "why": {
         "recon.composition, recon.core.domain": "the library API names the root and the core's documents and errors, never an adapter or a service",
         "*": "importlib for the version and the packaged skill files",
-        "recon._matrix": "the type of an extension given to recon.open (Register), named for the type checker alone"
+        "recon._registry": "the type of an extension given to recon.open (Register), named for the type checker alone"
       }
     },
     {
@@ -534,5 +569,5 @@
       "only": "src/recon/_matrix.py"
     }
   ],
-  "single_importer_why": "one file per technology, each behind one port; the MCP client is the mcp collector's alone, and it reaches httpx2 only through the SDK's own client. YAML is two files by design, the archive store writing the archive's meta and the mission store reading the mission's config, so it is confined to the file store by 'forbid' in every other layer rather than by a single_importer rule; matrix is named by recon/_matrix.py alone, so a move of the harness contract to slick changes one module (owner ruling, REQ §2; RUBRIC H6)"
+  "single_importer_why": "one file per technology, each behind one port; the MCP client is the mcp collector's alone, and it reaches httpx2 only through the SDK's own client. YAML is two files by design, the archive store writing the archive's meta and the mission store reading the mission's config, so it is confined to the file store by 'forbid' in every other layer rather than by a single_importer rule; matrix is named by recon/_matrix.py alone, an optional seam a matrix session loads, so a move of the harness contract to slick changes one module (steward's ruling, REQ §2; RUBRIC H6)"
 }

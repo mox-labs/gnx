@@ -1,17 +1,14 @@
-"""Matrix errors. ``except MatrixError`` catches everything matrix raises on purpose.
+"""matrix's errors, over gnx's (:mod:`gnx.errors`). ``except GnxError`` catches everything
+matrix raises on purpose: its own failures are each a :class:`MatrixError`, and what is wrong
+with a config, a wiring or a name is gnx's ``ConfigError`` or ``NotFoundError``.
 
 Every error carries a **kind**, what the caller can do about it, so nobody parses messages.
 :data:`EXIT_CODES` maps each kind a command exits with to its code, :data:`EXIT_MEANINGS`
 says what each means and :data:`EXIT_NEXT` what to do about it. The codes are those agreed in
 ``components/capabilities/exit-codes.json``, and the tests hold this table to it. Two kinds
 are finer than an exit: ``contract`` and ``component`` exit as ``run_failed``
-(:data:`EXITS_AS`).
-
-Every error also carries a ``fix`` (one actionable sentence, or None), ``problems`` (each a
-:class:`~matrix.domain.problems.Problem` with its key path), ``complete`` and ``details``
-(structured fields), which :meth:`MatrixError.payload` renders as the ``matrix.v1.error``
-envelope agreed in ``components/capabilities/error-envelope.json``. A lookup miss is also a
-``KeyError`` and a config problem also a ``ValueError``, so stdlib handlers keep working.
+(:data:`EXITS_AS`). :func:`exit_code` and :func:`error_envelope` are what the command exits
+with and prints.
 """
 
 from __future__ import annotations
@@ -19,16 +16,13 @@ from __future__ import annotations
 import asyncio
 from typing import TYPE_CHECKING, Any, Literal
 
-from matrix.domain.problems import counted, summary
+from gnx.errors import ConfigError, GnxError, NotFoundError
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
-
     from matrix.domain.agent import AgentResponse
     from matrix.domain.construct import Construct
     from matrix.domain.executor import Run
     from matrix.domain.model_call import ModelCall
-    from matrix.domain.problems import Problem
 
 ErrorKind = Literal[
     "usage", "config", "not_found", "contract", "component", "run_failed", "store",
@@ -90,9 +84,17 @@ EXIT_NEXT: dict[str, str] = {
     "interrupted": "run the command again; the record says how far the run got",
 }
 
+#: matrix's own problem kinds, beside those every tool shares (:data:`gnx.problems.PROBLEM_KINDS`).
+MATRIX_PROBLEM_KINDS: dict[str, str] = {
+    "unprovided": "a component requires a kind that nothing provides and no input supplies",
+    "cycle": "components wait on each other in a cycle",
+    "dependency_missing": "something selected needs a dependency the install lacks",
+    "permissive": "a runtime grants an agent tools without per-call confirmation",
+}
+
 #: The repository tag of this release. matrix is not published to a package index: it is
 #: installed from the repository at this tag. The tests hold it to the package's version.
-RELEASE_TAG = "matrix-v0.13.0"
+RELEASE_TAG = "matrix-v0.14.0"
 
 #: Where this release is installed from, as a uv source.
 SOURCE = (
@@ -103,74 +105,41 @@ SOURCE = (
 REQUIREMENT = f"matrix @ {SOURCE}"
 
 
-class MatrixError(Exception):
-    """Base class for every error matrix raises deliberately.
-
-    ``problems`` lists each thing wrong (a :class:`~matrix.domain.problems.Problem` with its
-    path); ``complete`` is False when checking stopped before every problem was found, so
-    more may follow once these are fixed. ``details`` holds the error's own facts.
-    """
+class MatrixError(GnxError):
+    """Base class of matrix's own failures: of a command, a component, a run, its store or a
+    runtime. What is wrong with a config or a name is gnx's ``ConfigError`` or
+    ``NotFoundError``."""
 
     kind: ErrorKind = "unknown"
 
-    def __init__(
-        self,
-        message: str,
-        *,
-        fix: str | None = None,
-        problems: Sequence[Problem] = (),
-        complete: bool = True,
-        **details: Any,
-    ) -> None:
-        super().__init__(message)
-        self.fix = fix
-        self.problems: tuple[Problem, ...] = tuple(problems)
-        self.complete = complete
-        self.details = details
 
-    @property
-    def message(self) -> str:
-        return str(self.args[0]) if self.args else type(self).__name__
+#: What a component that raises one fails its run under: matrix's own failures and gnx's two
+#: keep their kind, and anything else a component raises is a :class:`ComponentError`.
+CLASSIFIED = (MatrixError, ConfigError, NotFoundError)
 
-    @property
-    def exit_kind(self) -> str:
-        """The kind whose code this error exits with."""
-        return EXITS_AS.get(self.kind, self.kind)
 
-    @property
-    def exit_code(self) -> int:
-        return EXIT_CODES.get(self.exit_kind, EXIT_CODES["unknown"])
+def _exit_kind(error: GnxError) -> str:
+    """The kind whose code ``error`` exits with."""
+    return EXITS_AS.get(error.kind, error.kind)
 
-    def payload(self) -> dict[str, Any]:
-        """The ``matrix.v1.error`` envelope, the shape ``error-envelope.json`` agrees:
-        ``{"schema", "error": {"kind", "message", "fix", "complete", "problems",
-        "details"}}``. Every key is always present; ``fix`` falls back to what to do next on
-        the error's kind."""
-        details = {k: v for k, v in self.details.items() if v is not None}
-        body = {
-            "kind": self.kind,
-            "message": self.message,
-            "fix": self.fix or EXIT_NEXT.get(self.exit_kind, EXIT_NEXT["unknown"]),
-            "complete": self.complete,
-            "problems": [p.document() for p in self.problems],
-            "details": details,
-        }
-        return {"schema": "matrix.v1.error", "error": body}
+
+def exit_code(error: GnxError) -> int:
+    """The code the ``matrix`` command exits with on ``error``: its kind's, ``unknown``'s for a
+    kind matrix does not have."""
+    return EXIT_CODES.get(_exit_kind(error), EXIT_CODES["unknown"])
+
+
+def error_envelope(error: GnxError) -> dict[str, Any]:
+    """The ``matrix.v1.error`` envelope of ``error``. ``fix`` falls back to what to do next on
+    the error's kind."""
+    next_step = EXIT_NEXT.get(_exit_kind(error), EXIT_NEXT["unknown"])
+    return error.payload("matrix.v1.error", fix=next_step)
 
 
 class UsageError(MatrixError):
     """A command was given a flag or an argument it does not take."""
 
     kind: ErrorKind = "usage"
-
-
-class ConfigError(MatrixError, ValueError):
-    """A config, agent definition, wiring, or component config is invalid.
-
-    Always names where the bad value came from (a file, a key path, a type URL).
-    """
-
-    kind: ErrorKind = "config"
 
 
 def missing_dependency(*, needed_by: str, module: str, extra: str = "") -> ConfigError:
@@ -203,38 +172,6 @@ def reinstall() -> str:
         f'reinstall matrix, which depends on it: uv add "{REQUIREMENT}" in a project, or '
         "uv tool install --reinstall <the tool's requirement> for an installed tool"
     )
-
-
-def invalid(
-    what: str,
-    problems: Sequence[Problem],
-    *,
-    complete: bool = True,
-    fix: str | None = None,
-    error: type[ConfigError] | None = None,
-    **details: Any,
-) -> ConfigError:
-    """One :class:`ConfigError` for every problem with ``what``, listed in its message. Its
-    ``fix`` is the one problem's own when there is one and no other is given."""
-    kind = error or ConfigError
-    if fix is None and len(problems) == 1 and problems[0].fix:
-        fix = problems[0].fix
-    return kind(
-        f"{what} ({counted(problems)}):\n{summary(problems)}",
-        fix=fix or "fix each problem listed: its path names the key, its fix what to write",
-        problems=problems,
-        complete=complete,
-        **details,
-    )
-
-
-class NotFoundError(MatrixError, KeyError):
-    """A name or type URL that is not registered or configured. Lists the ones that are."""
-
-    kind: ErrorKind = "not_found"
-
-    def __str__(self) -> str:  # KeyError repr-quotes its argument; keep the sentence readable
-        return self.message
 
 
 class CompilationError(ConfigError):
@@ -355,7 +292,7 @@ class RunError(MatrixError):
         *,
         run: Run,
         component: str,
-        cause_kind: ErrorKind,
+        cause_kind: str,
         fix: str | None = None,
     ) -> None:
         super().__init__(message, fix=fix, component=component, cause=cause_kind, run_id=run.run_id)
@@ -363,10 +300,10 @@ class RunError(MatrixError):
         self.component = component
         #: The kind of the error that failed the run (``contract``, ``component``, ``store``,
         #: ``transient``, ...).
-        self.cause_kind: ErrorKind = cause_kind
+        self.cause_kind: str = cause_kind
 
     @property
-    def kind(self) -> ErrorKind:  # type: ignore[override]
+    def kind(self) -> str:  # type: ignore[override]
         """``run_failed`` when a component raised or broke its contract; otherwise the
         cause's own kind, whose remedy differs (``store``, ``transient``, ``auth``,
         ``config``)."""

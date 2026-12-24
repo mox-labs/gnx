@@ -22,7 +22,7 @@ from ix.domain.experiment import PROBES_FOLDER, Experiment, ProbeConfig, ProbeSe
 from ix.domain.kind import merged, per_cell
 from ix.domain.plan import Plan, RegistrationStatus, Required, Work, plan, sensitivity
 from ix.domain.ports import Review, Surroundings
-from ix.domain.problem import InvalidExperimentError, Problem, Validation, problem
+from ix.domain.problem import InvalidExperimentError, Validation, problem
 from ix.domain.registration import (
     Deviations,
     Registered,
@@ -37,6 +37,8 @@ from ix.domain.validation import check, parse, validation
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Mapping
+
+    from gnx.problems import Problem
 
     from ix.domain.design import Design
     from ix.domain.genre import Genre, Genres

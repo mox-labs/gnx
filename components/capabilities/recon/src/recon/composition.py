@@ -2,11 +2,10 @@
 
 It names recon's built-ins (:func:`builtins`): each built-in adapter module's own
 ``register(registry)`` (collector types, source kinds, converters, the ``$markitdown``
-transform) and the pure transforms, which recon registers on matrix's registry from its
-``gnx.extensions`` entry point exactly as a third party registers its own (``recon._matrix``,
-the one module that names matrix); and it reads the installed ones back from there
-(:func:`load_plugins`). A plugin that fails to load is reported as a ``BrokenPlugin`` and left
-out; every other plugin still loads.
+transform) and the pure transforms, which recon registers from its ``gnx.extensions`` entry
+points exactly as a third party registers its own (``recon._registry``); and it reads the
+installed ones back from there (:func:`load_plugins`). A plugin that fails to load is reported
+as a ``BrokenPlugin`` and left out; every other plugin still loads.
 
 :func:`root` binds the rest: missions as files under the project root, archives as
 directories of JSONL, DuckDB for queries, the system clock, httpx2 for HTTP, a shell for
@@ -74,14 +73,15 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Mapping
     from datetime import datetime
 
-    from recon._matrix import Register
+    from gnx.problems import Problem
+
+    from recon._registry import Register
     from recon.core.application.collection import ChannelFactory
     from recon.core.domain.archives import Store
     from recon.core.domain.clock import Clock
     from recon.core.domain.collector import Plugins, Transform
     from recon.core.domain.credentials import Credentials as CredentialsPort
     from recon.core.domain.deadline import Deadline
-    from recon.core.domain.errors import Problem
     from recon.core.domain.http import Requester
     from recon.core.domain.models import ReconConfig
     from recon.core.domain.ratelimit import RateLimiter
@@ -111,7 +111,7 @@ class Recon:
 def builtins() -> tuple[tuple[Register, ...], dict[str, Transform]]:
     """recon's own built-ins: each built-in adapter module's ``register(registry)``, and the
     pure transforms by their short names: what recon registers at its points
-    (``recon._matrix.register``)."""
+    (``recon._registry.register``)."""
     from recon.adapters._out import (
         api_collector,
         capture_collector,
@@ -138,13 +138,13 @@ def builtins() -> tuple[tuple[Register, ...], dict[str, Transform]]:
 
 def load_plugins(extensions: Iterable[Register] = ()) -> Plugins:
     """Every collector type, source kind, converter and transform registered at recon's points
-    on matrix's registry, recon's own and every installed extension's, and each of
+    in the registry, recon's own and every installed extension's, and each of
     ``extensions`` registers in-process; each collector type built once with stand-in needs to
     read what it declares; with what failed to load. Raises UsageError for an extension given
     that takes a type URL registered already."""
-    from recon import _matrix
+    from recon import _registry
 
-    return _matrix.plugins(extensions, stand_ins=stand_ins(SystemClock(), default_user_agent()))
+    return _registry.plugins(extensions, stand_ins=stand_ins(SystemClock(), default_user_agent()))
 
 
 def root(

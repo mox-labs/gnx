@@ -34,9 +34,11 @@ from ix.domain.experiment import ESTIMATORS, STATISTICS, Experiment, default_est
 from ix.domain.genre import CONTROL
 from ix.domain.intervals import MEDIAN_MIN
 from ix.domain.kind import NOTE_PREFIX, binding_names, escapes, placeholders
-from ix.domain.problem import Problem, Validation, from_validation_error, problem
+from ix.domain.problem import Validation, from_validation_error, problem
 
 if TYPE_CHECKING:
+    from gnx.problems import Problem
+
     from ix.domain.design import Design, Instruments, KindUse
     from ix.domain.experiment import Guardrail, Margin, MetricRef, ProbeSet, Threshold
     from ix.domain.genre import Genre, Genres

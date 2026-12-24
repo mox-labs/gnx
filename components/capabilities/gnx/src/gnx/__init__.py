@@ -1,41 +1,25 @@
-"""gnx — one command line composed from the components installed beside it, and the catalog CLI
-that lists the components and projects them into Claude Code plugins.
+"""gnx: what every component is built on, and the one command line composed from them.
 
-The names below are what the command line, and any other caller, uses.
+What components share, each module importing pydantic and the standard library alone:
+
+* :mod:`gnx.registry`: extension points, and the implementations registered at each;
+* :mod:`gnx.extensions`: the extensions installed distributions declare, and
+  :mod:`gnx.installed`, which distribution installs a package;
+* :mod:`gnx.type_urls`: the names everything is registered and typed under;
+* :mod:`gnx.config`: typed configuration, and :mod:`gnx.files`, which reads it from YAML and
+  markdown files (the one that imports a file format);
+* :mod:`gnx.problems` and :mod:`gnx.errors`: what is wrong, in a form an agent can act on;
+* :mod:`gnx.testing`: what every implementation of a port here must do, as tests.
+
+Importing any of them imports nothing of the ``gnx`` command, which is written over
+:mod:`gnx.commandline`.
 """
-
-from gnx.composition import commands, components, project, run_command, version
-from gnx.domain.catalog import Component, check_layout
-from gnx.domain.commands import Commands, Declaration, refusal
-from gnx.domain.errors import EXIT_CODES, EXIT_MEANINGS, EXIT_NEXT, GnxError, Problem
-from gnx.domain.routes import PURPOSE
-from gnx.skill import skill
 
 
 def __getattr__(name: str) -> str:
     """``__version__``: that of the distribution that installs gnx, read on first use."""
     if name == "__version__":
-        return version().rsplit(" ", 1)[1]
+        from gnx.installed import distribution_of
+
+        return getattr(distribution_of("gnx"), "version", "0+unknown")
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
-
-
-__all__ = [
-    "EXIT_CODES",
-    "EXIT_MEANINGS",
-    "EXIT_NEXT",
-    "PURPOSE",
-    "Commands",
-    "Component",
-    "Declaration",
-    "GnxError",
-    "Problem",
-    "__version__",
-    "check_layout",
-    "commands",
-    "components",
-    "project",
-    "refusal",
-    "run_command",
-    "skill",
-    "version",
-]

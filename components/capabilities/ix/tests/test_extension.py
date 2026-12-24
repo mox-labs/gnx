@@ -39,6 +39,8 @@ from ix.extension import (
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator, Mapping
 
+    from gnx.registry import Registry
+
 SRC = Path(ix.__file__).parent
 
 #: What the root supplies an adapter, by need, and the Protocol of each.
@@ -101,7 +103,7 @@ class NeedsEverything:
         return Sensed(values={})
 
 
-def _registry() -> matrix.Registry:
+def _registry() -> Registry:
     registry = matrix.default_registry(discover=False)
     register(registry)
     registry.register(

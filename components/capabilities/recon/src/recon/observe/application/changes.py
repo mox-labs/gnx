@@ -50,11 +50,12 @@ from dataclasses import dataclass, field
 from functools import cached_property, partial
 from typing import TYPE_CHECKING, Any
 
+from gnx.problems import Problem
+
 from recon.core import (
     CHANGE_COLUMNS,
     CHANGES_TYPE_URL,
     ChangeSummary,
-    Problem,
     ReconError,
     TableError,
     TableOutcome,
@@ -740,8 +741,8 @@ def join_unclosed(at: str, output: str, exc: Exception) -> Problem:
     sealed: its rows were told and stand; what the join left (a DuckDB connection's files)
     is removed when the next join starts."""
     return Problem(
-        f"{at}.changes",
-        f"{output}'s changes were told, and its join could not be closed: "
+        path=f"{at}.changes",
+        message=f"{output}'s changes were told, and its join could not be closed: "
         f"{type(exc).__name__}: {exc}",
         kind="join_unclosed",
         fix="nothing to do for the table; what the join left is removed by the next large "
@@ -759,8 +760,8 @@ def changes_failed(at: str, output: str, exc: Exception) -> Problem:
         "changes; if this repeats, report it as a bug in recon, with this message"
     )  # fmt: skip
     return Problem(
-        f"{at}.changes",
-        f"{output}'s changes could not be told, so it tells none this time: "
+        path=f"{at}.changes",
+        message=f"{output}'s changes could not be told, so it tells none this time: "
         f"{type(exc).__name__}: {exc}",
         kind="changes_failed",
         fix=fix,
@@ -962,8 +963,8 @@ def _withheld(index: int, entry: CollectorEntry, output: str, why: DeletesWithhe
     """The warning for a table whose deletes were asked for and withheld."""
     reason, fix = _WITHHELD[why]
     return Problem(
-        f"collectors.{index}.changes.deletes",
-        f"{output}'s deletes were not told: {reason}",
+        path=f"collectors.{index}.changes.deletes",
+        message=f"{output}'s deletes were not told: {reason}",
         kind="deletes_withheld",
         fix=f"{fix} on collector {entry.name!r}",
         got=why,

@@ -72,6 +72,8 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
 import matrix
+from gnx.errors import GnxError
+from gnx.files import load
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
 from ix.adapters._out.processes import startable
@@ -79,12 +81,14 @@ from ix.adapters._out.python_checks import code_in, run_cases
 from ix.domain.errors import IxError
 from ix.domain.kind import duration_of, fill, placeholders, seconds
 from ix.domain.ports import Requirement, StoodIn
-from ix.domain.problem import Problem, problem
+from ix.domain.problem import problem
 from ix.domain.run import HarnessError, SubjectError, Target
 from ix.extension import AGENT_RUNTIME
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator, Callable, Iterator, Mapping, Sequence
+
+    from gnx.problems import Problem
 
     from ix.domain.experiment import SubjectConfig
     from ix.domain.ports import Surroundings
@@ -200,7 +204,7 @@ def _definition(name: str, options: SessionOptions, base: str) -> matrix.AgentDe
     in place of what the file says."""
     fields: dict[str, Any] = {}
     if options.definition is not None:
-        loaded = matrix.load(matrix.AgentDefinition, _within(base, options.definition))
+        loaded = load(matrix.AgentDefinition, _within(base, options.definition))
         fields = loaded.model_dump(exclude={"name", "metadata"}, exclude_none=True)
     for key in ("model", "system_prompt", "tools", "max_turns"):
         value = getattr(options, key)
@@ -401,8 +405,8 @@ def runtime_requirement(need: str, attempt: Callable[[], object]) -> Requirement
     will be given) raises nothing it would raise for a config that does not work here."""
     try:
         attempt()
-    except (matrix.MatrixError, IxError, ValidationError, ValueError) as error:
-        fix = error.fix if isinstance(error, matrix.MatrixError | IxError) else None
+    except (GnxError, ValidationError, ValueError) as error:
+        fix = error.fix if isinstance(error, GnxError) else None
         return Requirement(need=need, holds=False, why=str(error), fix=fix or "")
     return Requirement(need=need, holds=True)
 
@@ -555,8 +559,8 @@ def _tools(options: SessionOptions, base: str) -> tuple[tuple[str, ...] | None, 
     if options.tools is not None or options.definition is None:
         return options.tools, "tools"
     try:
-        loaded = matrix.load(matrix.AgentDefinition, _within(base, options.definition))
-    except (matrix.MatrixError, ValidationError, OSError):
+        loaded = load(matrix.AgentDefinition, _within(base, options.definition))
+    except (GnxError, ValidationError, OSError):
         return None, "tools"
     return (None if loaded.tools is None else tuple(loaded.tools)), "definition"
 
@@ -762,7 +766,7 @@ class AgentSessionSubject:
         try:
             options = _options(subject)
             definition = _definition(name, options, base)
-        except (matrix.MatrixError, ValidationError) as error:
+        except (GnxError, ValidationError) as error:
             raise HarnessError("misconfigured", f"{name}: {error}") from error
         try:
             stand_in = self._runtimes.stand_in(AGENT_RUNTIME, options.runtime)
@@ -899,7 +903,7 @@ def built() -> Iterator[None]:
         yield
     except (matrix.AgentRuntimeError, matrix.ModelRuntimeError):
         raise
-    except (matrix.MatrixError, IxError, ValueError) as error:
+    except (GnxError, ValueError) as error:
         raise HarnessError("runtime", f"the runtime could not be built: {error}") from error
 
 

@@ -11,10 +11,10 @@ from __future__ import annotations
 
 from typing import Annotated, Any, Generic, TypeVar
 
+from gnx.config import Accumulate, BesideFile
 from pydantic import BaseModel, ConfigDict, Field
 
 from matrix.domain.executor import Limits
-from matrix.domain.loading import Accumulate, BesideFile
 
 C = TypeVar("C", bound=BaseModel)
 

@@ -54,11 +54,13 @@ from ix.adapters._out.matrix_agents import (
 )
 from ix.domain.kind import placeholders
 from ix.domain.ports import Requirement, Sensed, StoodIn
-from ix.domain.problem import Problem, problem
+from ix.domain.problem import problem
 from ix.extension import AGENT_RUNTIME, MODEL_RUNTIME
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
+
+    from gnx.problems import Problem
 
     from ix.domain.ports import Surroundings
     from ix.domain.run import Interaction, Target

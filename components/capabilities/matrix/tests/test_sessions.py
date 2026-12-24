@@ -65,7 +65,10 @@ DATA_MODEL = Path(__file__).parents[1] / "docs" / "explanation" / "data-model.md
 RATING = "acme.v1.rating"
 
 
-def _box(**more: Any) -> Any:
+def _box(*, schema: type[BaseModel] | None = None, **more: Any) -> Any:
+    registry = default_registry(discover=False)
+    if schema is not None:
+        registry.register("payload-type", RATING, schema)
     return compose(
         MatrixConfig.model_validate(
             {
@@ -75,7 +78,7 @@ def _box(**more: Any) -> Any:
                 **more,
             }
         ),
-        registry=default_registry(discover=False),
+        registry=registry,
     )
 
 
@@ -824,9 +827,10 @@ async def test_a_failed_or_cancelled_model_call_keeps_the_prompt_as_sent() -> No
     assert run.rows(MODEL_CALL)[0].prompt == "rate"
 
 
-def _recorded(root: Path, **step: Any) -> Any:
+def _recorded(root: Path, *, schema: type[BaseModel] | None = None, **step: Any) -> Any:
     """A box that runs one model step and records it in a JSONL store under ``root``."""
     return _box(
+        schema=schema,
         store={"type": "jsonl", "root": str(root)},
         components=_model_step(**step),
         inputs=[PROMPT],
@@ -885,8 +889,7 @@ async def test_the_documented_duckdb_join_reads_a_reply_s_sessions_without_matri
     class Rating(BaseModel):
         score: int
 
-    box = _recorded(tmp_path, output=RATING)
-    box.registry.register_payload(RATING, Rating)
+    box = _recorded(tmp_path, schema=Rating, output=RATING)
     await box.run({PROMPT: "rate it"}, run_id="r1")
     sql = _documented_sql().replace("RUN", str(tmp_path / "r1")).replace("KIND", RATING)
     rows = duckdb.sql(sql).fetchall()

@@ -1,7 +1,7 @@
 """What an extension of recon implements, and what it is handed: the whole extension contract.
 
-A package adds to recon by registering at recon's points on matrix's registry, from its own
-``gnx.extensions`` entry point (or in-process, ``recon.open(extensions=[register])``)::
+A package adds to recon by registering at recon's points, from its own ``gnx.extensions``
+entry point (or in-process, ``recon.open(extensions=[register])``)::
 
     from recon.extension import POINTS
 
@@ -30,6 +30,9 @@ A collector type gives :data:`Item` s (:class:`Body`, :class:`Record`, :class:`P
 shapes the records, for every type, so a type never applies ``normalize:`` or writes a capture
 itself. What else a type can do is an optional protocol of its own, found with ``isinstance``:
 :class:`Paged` (recon drives its crawl) and :class:`Preflight` (a checked dry run asks it).
+
+What a ``check`` finds is a list of :class:`gnx.problems.Problem`, the record every component
+shares.
 
 ``recon.testing.CollectorConformance`` checks a type against this contract by its behaviour.
 
@@ -66,7 +69,7 @@ from recon.core.domain.collector import (
 )
 from recon.core.domain.credentials import Credentials
 from recon.core.domain.deadline import Deadline
-from recon.core.domain.errors import CollectionError, NoRecordsError, Problem
+from recon.core.domain.errors import CollectionError, NoRecordsError
 from recon.core.domain.http import REDACTED, HttpResponse, LiveBody, Requester, reported_url
 from recon.core.domain.models import CollectorEntry, SourceEntry
 from recon.core.domain.paginate import PaginateSpec
@@ -75,7 +78,7 @@ from recon.core.domain.shell import ShellRunner
 from recon.core.domain.stream import Gap
 from recon.core.domain.telemetry import Telemetry
 
-#: recon's extension points on matrix's registry, by what an entry there is.
+#: recon's extension points, by what an entry there is.
 POINTS = {
     "collector": "recon.collector",
     "source": "recon.source",
@@ -112,7 +115,6 @@ __all__ = [
     "PlainKind",
     "Position",
     "Preflight",
-    "Problem",
     "RateLimiter",
     "Record",
     "RecordsKind",

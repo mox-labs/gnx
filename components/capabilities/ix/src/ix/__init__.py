@@ -55,7 +55,6 @@ from ix.domain.plan import Plan
 from ix.domain.problem import (
     PROBLEM_KINDS,
     InvalidExperimentError,
-    Problem,
     Validation,
     error_document,
 )
@@ -106,7 +105,6 @@ __all__ = [
     "Kinds",
     "NotFoundError",
     "Plan",
-    "Problem",
     "Registered",
     "RegistrationConflictError",
     "Report",

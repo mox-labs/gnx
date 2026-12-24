@@ -18,7 +18,7 @@ from _testing.installed import Dist, installed_as
 from pydantic import ValidationError
 
 import ix
-from ix.adapters._out.matrix_documents import KIND_GROUP, KindFiles
+from ix.adapters._out.documents import KIND_GROUP, KindFiles
 from ix.composition import type_url_problem
 from ix.domain import schema
 from ix.domain.design import select_sensors

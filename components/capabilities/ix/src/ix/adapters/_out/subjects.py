@@ -17,11 +17,13 @@ from urllib.parse import urlsplit
 from ix.adapters._out.processes import is_up, startable, wait_ready
 from ix.domain.kind import duration_of, placeholders
 from ix.domain.ports import Requirement
-from ix.domain.problem import Problem, problem
+from ix.domain.problem import problem
 from ix.domain.run import HarnessError, SubjectError, Target
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator, Mapping
+
+    from gnx.problems import Problem
 
     from ix.domain.experiment import SubjectConfig
     from ix.domain.ports import Surroundings

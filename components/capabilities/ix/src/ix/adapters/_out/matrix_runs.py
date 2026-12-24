@@ -22,19 +22,19 @@ from contextlib import nullcontext
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from gnx.errors import ConfigError as GnxConfigError
+from gnx.errors import GnxError
+from gnx.errors import NotFoundError as GnxNotFoundError
 from matrix import (
     ComponentLimits,
     Limits,
-    MatrixError,
     RunError,
     compose,
 )
-from matrix import ConfigError as MatrixConfigError
-from matrix import NotFoundError as MatrixNotFoundError
 from pydantic import ValidationError
 
 from ix.adapters._out.compose import DOWN_TIMEOUT_S
-from ix.adapters._out.matrix_errors import carried_over
+from ix.adapters._out.gnx_errors import carried_over
 from ix.domain import schema
 from ix.domain.errors import ConfigError, IxError, NotFoundError, UsageError
 from ix.domain.report import RunSummary
@@ -43,7 +43,8 @@ from ix.domain.run import Interaction, Reading, RunManifest, RunRecord, RunStatu
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator, Mapping, Sequence
 
-    from matrix import ConstructStore, Event, MatrixConfig, Registry
+    from gnx.registry import Registry
+    from matrix import ConstructStore, Event, MatrixConfig
 
     from ix.domain.ports import Traced
 
@@ -137,7 +138,7 @@ async def execute(
             )
         except RunError:
             return  # a component failed: the record holds what happened and what was kept
-        except MatrixError as error:
+        except GnxError as error:
             raise carried_over("the run could not be carried out", error) from error
 
 
@@ -174,9 +175,9 @@ class Runs:
         runs = cls(str(directory.parent), store(str(directory.parent)))
         try:
             runs.store.describe(directory.name)
-        except MatrixNotFoundError:
+        except GnxNotFoundError:
             return None
-        except MatrixError as error:
+        except GnxError as error:
             raise carried_over(f"{path} cannot be read", error) from error
         return runs, directory.name
 
@@ -185,15 +186,15 @@ class Runs:
         :class:`UsageError` when ``run`` is no id the store can keep a run under."""
         try:
             self.store.describe(run)
-        except MatrixNotFoundError:
+        except GnxNotFoundError:
             return Path(self.root, run).exists()
-        except MatrixConfigError as error:
+        except GnxConfigError as error:
             raise UsageError(
                 f"{run!r} cannot be a run's id: {error.message}",
                 fix="give --run-id letters, digits, '.', '_' and '-' only",
                 details={"value": run},
             ) from error
-        except MatrixError:
+        except GnxError:
             return True  # a record there, damaged: the id is taken all the same
         return True
 
@@ -201,9 +202,9 @@ class Runs:
         """Whether the record of ``run`` has been opened here."""
         try:
             self.store.describe(run)
-        except MatrixNotFoundError:
+        except GnxNotFoundError:
             return False
-        except MatrixError as error:
+        except GnxError as error:
             raise carried_over(f"run {run!r} in {self.root} cannot be read", error) from error
         return True
 
@@ -294,20 +295,20 @@ class Runs:
     def _described(self, run: str) -> dict[str, Any]:
         try:
             return self.store.describe(run)
-        except MatrixNotFoundError as error:
+        except GnxNotFoundError as error:
             raise NotFoundError(
                 f"no run {run!r} in {self.root}",
                 fix="`ix runs <experiment>` lists the runs",
                 details={"path": self.root, "value": run},
             ) from error
-        except MatrixError as error:
+        except GnxError as error:
             raise carried_over(f"run {run!r} in {self.root} cannot be read", error) from error
 
     def ids(self) -> list[str]:
         """Run ids, oldest first."""
         try:
             return self.store.runs()
-        except MatrixError as error:
+        except GnxError as error:
             raise carried_over(f"the runs in {self.root} cannot be listed", error) from error
 
     def record(self, run: str) -> RunRecord:
@@ -316,13 +317,13 @@ class Runs:
         try:
             described = self.store.describe(run)
             construct = self.store.load(run)
-        except MatrixNotFoundError as error:
+        except GnxNotFoundError as error:
             raise NotFoundError(
                 f"no run {run!r} in {self.root}",
                 fix="`ix runs <experiment>` lists the runs",
                 details={"path": self.root, "value": run},
             ) from error
-        except MatrixError as error:
+        except GnxError as error:
             raise carried_over(
                 f"run {run!r} in {self.root} cannot be read",
                 error,

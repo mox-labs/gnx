@@ -17,10 +17,12 @@ import yaml
 
 import ix
 from ix.application.experiments import Vocabulary, examine, reviewed, validate
-from ix.domain.problem import PROBLEM_KINDS, Problem, problem
+from ix.domain.problem import PROBLEM_KINDS, problem
 
 if TYPE_CHECKING:
     from pathlib import Path
+
+    from gnx.problems import Problem
 
 Write = Any  # the write_experiment fixture: (data, directory="lab") -> Path
 Pairs = set[tuple[str, str]]

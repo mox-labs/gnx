@@ -16,19 +16,21 @@ from __future__ import annotations
 
 import json
 
+from gnx.problems import PROBLEM_KINDS
+from gnx.type_urls import KIND_SEGMENTS
+
 from matrix.domain.agent_step import AGENT_RESPONSE
 from matrix.domain.errors import (
     EXIT_CODES,
     EXIT_MEANINGS,
     EXIT_NEXT,
+    MATRIX_PROBLEM_KINDS,
     UsageError,
 )
 from matrix.domain.executor import Retry
-from matrix.domain.ids import KIND_SEGMENTS
 from matrix.domain.model_step import MODEL_CALL
 from matrix.domain.needs import NEEDS
-from matrix.domain.problems import MATRIX_PROBLEM_KINDS, PROBLEM_KINDS
-from matrix.domain.registry import MATRIX_POINTS
+from matrix.domain.points import MATRIX_POINTS
 
 NAME = "matrix"
 
@@ -122,14 +124,12 @@ assert run.rows(COUNT) == (10,)
 """
 
 EXTENSION_EXAMPLE = """\
-from pydantic import BaseModel, ConfigDict
+from gnx.config import Config
 
 DIFF, SCORE = "acme.v1.diff", "acme.v1.score"
 
 
-class ScorerConfig(BaseModel):
-    model_config = ConfigDict(extra="forbid")  # an unknown key is refused, by its path
-
+class ScorerConfig(Config):  # an unknown key is refused, by its path
     weight: float = 1.0
 
 
@@ -874,32 +874,35 @@ def _reference_loading() -> str:
     return """\
 # Loading documents as your own types
 
-One loader reads every document matrix reads, and any document a caller names a pydantic
-type for. A source reads plain data; the loader validates it once and reports every problem
-as a `matrix.Problem` (`path`, `kind`, `message`, `fix`, `allowed`, `got`, `source`) in one
-`ConfigError` (exit 3); nothing at the location is a `NotFoundError` (exit 4).
+One loader, gnx's, reads every document matrix reads, and any document a caller names a
+pydantic type for. A source reads plain data; the loader validates it once and reports every
+problem as a `gnx.problems.Problem` (`path`, `kind`, `message`, `fix`, `allowed`, `got`,
+`source`) in one `gnx.errors.ConfigError` (exit 3); nothing at the location is a
+`NotFoundError` (exit 4). `gnx` comes with matrix.
 
 ```python
 from typing import Annotated
 
-from pydantic import BaseModel, Field
+from gnx.config import BesideFile, Config
+from gnx.files import load, load_each
+from pydantic import Field
 
 import matrix
 
 
-class Probe(BaseModel):
+class Probe(Config):                            # an unknown key is refused, by its path
     id: str
     kind: str = "prompt"
     prompt: str = Field("", alias="body")      # a markdown file's text arrives as `body`
 
 
-class Experiment(BaseModel):
+class Experiment(Config):
     name: str
-    probes: Annotated[str, matrix.BesideFile()]   # a relative path is read from beside the file
+    probes: Annotated[str, BesideFile()]        # a relative path is read from beside the file
 
 
-experiment = matrix.load(Experiment, "lab/experiment.yaml")   # one file, or a stream
-probes = matrix.load_each(Probe, experiment.probes, key="id", name_from_file=True)
+experiment = load(Experiment, "lab/experiment.yaml")   # one file, or a stream
+probes = load_each(Probe, experiment.probes, key="id", name_from_file=True)
 settings = matrix.load_config(MySettings, client_key="acme")  # the tiers, section `acme:`
 ```
 
@@ -908,15 +911,15 @@ settings = matrix.load_config(MySettings, client_key="acme")  # the tiers, secti
 - `load_each(model, *locations, key="name", name_from_file=False, suffixes=...)`: every
   document in each folder (a file is a folder of one), in name order; a `key` value defined
   twice is a `name_taken` problem naming both files; one unreadable file hides nothing.
-- `load_config(client_type, client_key, sources=None, loader=None)`: the tiers, merged, the
-  `matrix:` section and the tool's validated together.
+- `matrix.load_config(client_type, client_key, sources=None, loader=None)`: matrix's tiers,
+  merged, the `matrix:` section and the tool's validated together.
 - A location is a path, a folder inside an installed package
   (`importlib.resources.files("acme") / "kinds"`), or a stream.
 - Markers on top-level fields: `BesideFile()` resolves relative paths against the folder of
   the file that wrote them (a default no file wrote stays as it is); `Accumulate()` keeps a
   list from every tier when merging.
-- `Loader(source)` takes any `DocumentSource` (`document`, `documents`, `beside`): files are
-  one source, not the only one.
+- `gnx.config.Loader(source)` takes any `DocumentSource` (`document`, `documents`, `beside`):
+  files are one source, not the only one.
 """
 
 
@@ -975,11 +978,14 @@ package's own namespace (`acme` owns `acme.*`):
 - A runtime registers at `agent-runtime` or `model-runtime` and is held to that point's port
   (`check` and async `run`; `check` and async `call`) when it is registered and when it is
   built: one that lacks a member is a `config` error naming it. A mock declares
-  `stand_in=True`; a runtime over a package declares it as `drives=("<distribution>",)`, so a
-  tool can record that package's version (`matrix catalog --json` shows it). What only some
-  implementations do is a protocol of its own (`matrix.SupportsWarnings`,
-  `matrix.SupportsAclose`, ...), checked with `isinstance`; an agent runtime declares what
-  its sessions do (skills, file writes) as `capabilities=` when it registers.
+  `declares=matrix.RuntimeSpec(stand_in=True)`; a runtime over a package declares it as
+  `drives=("<distribution>",)`, so a tool can record that package's version (`matrix catalog
+  --json` shows both). What only some implementations do is a protocol of its own
+  (`matrix.SupportsWarnings`, `matrix.SupportsAclose`, ...), checked with `isinstance`; an
+  agent runtime's config type says what its sessions do under it (skills, file writes) in a
+  `capabilities()` method (`matrix.SupportsCapabilities`).
+- The schema a kind's rows validate against is a pydantic model registered at `payload-type`:
+  `registry.register("payload-type", "acme.v1.review", Review)`.
 - `matrix.testing` holds a conformance suite per port (`AgentRuntimeConformance`,
   `ConstructStoreConformance`, `ComponentConformance`, ...): subclass it in a test, say how
   to build yours, and pytest runs what the port promises against it.

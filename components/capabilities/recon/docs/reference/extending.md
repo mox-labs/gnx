@@ -1,8 +1,8 @@
 # Adding a collector type, a source kind, a converter or a transform
 
-Each is an extension, registered at one of recon's points on matrix's registry. recon's own built-ins register the same way, from recon's `gnx.extensions` entry point (`recon._matrix:register`), so a package you install alongside recon is wired exactly as `api` or `$html2text` are, without editing recon; and code using recon registers its own in-process, at the same points, with `recon.open(extensions=[register])`.
+Each is an extension, registered at one of recon's points on gnx's registry. recon's own built-ins register the same way, from recon's `gnx.extensions` entry point (`recon._registry:register`), so a package you install alongside recon is wired exactly as `api` or `$html2text` are, without editing recon; and code using recon registers its own in-process, at the same points, with `recon.open(extensions=[register])`.
 
-Everything an extension names is in `recon.extension`, the published contract; import nothing else of recon.
+Everything an extension names of recon is in `recon.extension`, the published contract; import nothing else of recon. What every component shares is gnx's: a type's config derives from `gnx.config.Config`, and what `check` finds is a list of `gnx.problems.Problem`.
 
 | Point (`POINTS[...]`) | A config names it | An entry is |
 |---|---|---|
@@ -11,7 +11,7 @@ Everything an extension names is in `recon.extension`, the published contract; i
 | `recon.converter` (`"converter"`) | a body's `converter=` (`json`, `xml`, `lines`, `document`), or its media type | `build()` giving a `Converter` |
 | `recon.transform` (`"transform"`) | `path\|$name`: a built-in by its short name (`$html2text`), any other by its type URL (`$acme.v1.transform.domain`) | `build()` giving a callable: value in, value out |
 
-matrix's rules hold: a type URL is `<namespace>.v<N>.<name>`, kebab-case segments; one registered twice is refused, naming both; an extension that fails to load is quarantined whole, every entry it registered with it, and the others load. `recon types --json` lists what is registered, whose each is, each type's and kind's config schema, and each converter's media types; `recon status --json` lists anything that failed to load.
+The registry's rules hold: a type URL is `<namespace>.v<N>.<name>`, kebab-case segments; one registered twice is refused, naming both; an extension that fails to load is quarantined whole, every entry it registered with it, and the others load. `recon types --json` lists what is registered, whose each is, each type's and kind's config schema, and each converter's media types; `recon status --json` lists anything that failed to load.
 
 ## A collector type
 
@@ -21,15 +21,13 @@ A type talks to its source, and gives recon what it got as **items**. recon does
 # my_package/recon_sqlite.py
 import sqlite3
 
-from pydantic import BaseModel, ConfigDict
+from gnx.config import Config
 
 from recon.extension import POINTS, PlainKind, Record, source_needed
 
 
-class SqliteSettings(BaseModel):
+class SqliteSettings(Config):
     """The keys a sqlite collector takes beyond recon's own."""
-
-    model_config = ConfigDict(frozen=True, extra="forbid")
 
     sql: str
     timeout_s: float = 5.0
@@ -198,4 +196,4 @@ A transform that reads files the records name says so by taking a keyword-only `
 
 ## When a plugin is broken
 
-A plugin that raises on import, registers the wrong kind of object, names a need recon does not supply, has a `config` that lets unknown keys through, reuses a name another package registered, or whose build raises, is reported (in `recon status`, in `survey --dry-run` warnings, and on stderr) and left out. Every other extension still loads. A config that uses the broken type gets a plan problem that says it is installed but failed to load, with the error. When two packages register the same type URL, its namespace's owner keeps it (matrix's rule); recon's own converters keep their media types.
+A plugin that raises on import, registers the wrong kind of object, names a need recon does not supply, has a `config` that lets unknown keys through, reuses a name another package registered, or whose build raises, is reported (in `recon status`, in `survey --dry-run` warnings, and on stderr) and left out. Every other extension still loads. A config that uses the broken type gets a plan problem that says it is installed but failed to load, with the error. When two packages register the same type URL, its namespace's owner keeps it (the registry's rule); recon's own converters keep their media types.

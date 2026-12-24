@@ -1,40 +1,102 @@
-"""Loading: documents read by a source, validated against the type the caller names.
+"""Typed configuration: documents read by a source, validated against the type the caller names.
 
-A :class:`~matrix.domain.ports._out.document_source.DocumentSource` reads plain data and
-knows nothing of types; a :class:`Loader` takes the pydantic model from its caller and does
-one of three things with what the source read:
+A :class:`DocumentSource` reads plain data and knows nothing of types; a :class:`Loader` takes
+the pydantic model from its caller and does one of three things with what the source read:
 
 * :meth:`Loader.one`: one document is one model (an experiment file, a run's config);
 * :meth:`Loader.each`: every document in one or more folders is one model each (agent
   definitions, probes, declarations), a name defined twice refused;
 * :meth:`Loader.merge`: documents layered as tiers, later tiers winning, are one model per
-  section (settings: what :func:`matrix.load_config` reads).
+  section (settings).
 
-Each validates once, and reports **every** problem as a
-:class:`~matrix.domain.problems.Problem` with its key path and the file it is in, in one
-:class:`~matrix.domain.errors.ConfigError`. What a key means, the ``body`` of a markdown file
-included, is the model's business: a field takes it by name or alias.
+Each validates once, and reports **every** problem as a :class:`~gnx.problems.Problem` with
+its key path and the file it is in, in one :class:`~gnx.errors.ConfigError`. What a key means,
+the ``body`` of a markdown file included, is the model's business: a field takes it by name or
+alias. :mod:`gnx.files` is the source over files, and loads through it.
 
-Two markers on a model's top-level fields change how a value is placed, never what it means:
-:class:`BesideFile` resolves a relative path against the folder of the file that wrote it,
-and :class:`Accumulate` keeps a list from every tier rather than the last one's.
+A config type derives from :class:`Config`. Two markers on a model's top-level fields change
+how a value is placed, never what it means: :class:`BesideFile` resolves a relative path
+against the folder of the file that wrote it, and :class:`Accumulate` keeps a list from every
+tier rather than the last one's.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, TypeVar
+from typing import TYPE_CHECKING, Any, Protocol, TypeVar, runtime_checkable
 
-from pydantic import BaseModel, ValidationError
+from pydantic import BaseModel, ConfigDict, ValidationError
 
-from matrix.domain.errors import NotFoundError, invalid
-from matrix.domain.problems import from_validation_error, problem
+from gnx.errors import NotFoundError, invalid
+from gnx.problems import from_validation_error, problem
 
 if TYPE_CHECKING:
     from collections.abc import Collection, Mapping, Sequence
 
-    from matrix.domain.ports._out.document_source import Document, DocumentSource
-    from matrix.domain.problems import Problem
+    from gnx.problems import Problem
+
+
+class Config(BaseModel):
+    """The base of a config type: a key it does not have is refused, by its path, and never
+    ignored, so a misspelt option fails where it is written; and a config does not change once
+    it is read."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+
+#: The key a markdown file's text arrives under.
+BODY = "body"
+
+
+@dataclass(frozen=True)
+class Document:
+    """One document as read."""
+
+    #: Where it came from, as messages show it (a path, ``<stdin>``).
+    source: str
+    #: The file's name without its suffix: what a type may take as a default name.
+    stem: str
+    #: The document's top-level mapping; None when it could not be read (see ``problem``).
+    data: dict[str, Any] | None
+    problem: Problem | None = None
+    #: The folder the file is in, which relative paths in it are read against; None for a
+    #: document with no place (a stream).
+    folder: str | None = None
+
+
+@runtime_checkable
+class DocumentSource(Protocol):
+    """Reads what is at a location into plain data, knowing nothing of types.
+
+    **Assumes** a location the source can read (for the file source: a path, a folder in an
+    installed package, or an open text stream). **Guarantees**, for each document, plain data
+    and where it came from, or a problem saying why it could not be read; never a typed object,
+    never a partial mapping.
+
+    * ``document(location)`` is the one document at a location, or None when nothing is there. A
+      YAML file is its mapping as it stands; a markdown file is its frontmatter mapping with the
+      text after the frontmatter under the key ``body``.
+    * ``documents(location, suffixes)`` is every document in a folder, one per file whose suffix
+      is in ``suffixes``, in file-name order; a file is a folder of one. None when nothing is
+      there.
+    * ``beside(document, path)`` is ``path`` resolved against the folder of the document's file;
+      as written when it is absolute, or when the document has no folder (a stream).
+
+    A file that is not valid YAML or frontmatter, or whose top level is not a mapping, is a
+    :class:`Document` with ``data`` None and a ``problem`` (``yaml_syntax`` or ``wrong_shape``):
+    one unreadable file in a folder does not hide the others. A location the source cannot read
+    at all raises :class:`~gnx.errors.ConfigError`. What a key means, ``body`` included, is the
+    business of the type the caller validates against.
+    """
+
+    def document(self, location: Any) -> Document | None: ...
+
+    def documents(
+        self, location: Any, suffixes: Collection[str]
+    ) -> tuple[Document, ...] | None: ...
+
+    def beside(self, document: Document, path: str) -> str: ...
+
 
 M = TypeVar("M", bound=BaseModel)
 
@@ -167,15 +229,21 @@ class Loader:
             raise invalid(f"the documents are not valid {model.__name__}s", problems)
         return tuple(loaded)
 
-    def merge(self, sections: Mapping[str, type[BaseModel]], locations: Sequence[Any]) -> Merged:
+    def merge(
+        self,
+        sections: Mapping[str, type[BaseModel]],
+        locations: Sequence[Any],
+        *,
+        fix: str | None = None,
+    ) -> Merged:
         """The ``sections`` of the documents at ``locations``, layered lowest priority first:
         mappings merge key by key, anything else is replaced by a later tier, and a field
         marked :class:`Accumulate` keeps every tier's entries. A location with nothing there
         is an empty tier.
 
         Raises ConfigError listing every problem, each with the file that set the value it
-        is about; ``complete`` is False when a file could not be read, since what it would
-        have set was never checked.
+        is about, and ``fix`` when the caller has a command of its own to name; ``complete``
+        is False when a file could not be read, since what it would have set was never checked.
         """
         merged: dict[str, Any] = {}
         origins: dict[tuple[str, ...], str] = {}
@@ -233,13 +301,7 @@ class Loader:
             except ValidationError as e:
                 problems += from_validation_error(e, prefix=section, sources=source_of)
         if problems:
-            raise invalid(
-                "invalid config",
-                problems,
-                fix="fix each problem listed; `matrix config --sources` shows which file set "
-                "a value",
-                sources=consulted,
-            )
+            raise invalid("invalid config", problems, fix=fix, sources=consulted)
         return Merged(
             sections=validated,
             sources=tuple(consulted),

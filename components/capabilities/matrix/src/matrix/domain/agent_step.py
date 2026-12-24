@@ -28,10 +28,11 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
-from pydantic import BaseModel, ConfigDict
+from gnx.config import Config
+from gnx.errors import ConfigError, NotFoundError
+from gnx.type_urls import check_type_url
 
-from matrix.domain.errors import ConfigError, ContractError, NotFoundError
-from matrix.domain.ids import check_type_url
+from matrix.domain.errors import ContractError
 from matrix.domain.template import check_template, json_document, render
 
 if TYPE_CHECKING:
@@ -46,15 +47,13 @@ AGENT_RESPONSE = "matrix.v1.agent-response"
 TASK = "matrix.v1.task"
 
 
-class AgentStepConfig(BaseModel):
+class AgentStepConfig(Config):
     """An agent step: `agent` (a configured agent) run on `task`, a template whose
     {placeholders} `inputs` fill with the rows of the kinds they name. `response` is the kind
     its reply is provided as; a kind has one provider, so each agent step in a run names its
     own (the default, matrix.v1.agent-response, serves one). `output`, when set, is a kind for
     the reply parsed as JSON: the reply must then be one JSON document, so say so in the
     agent's prompt or the task."""
-
-    model_config = ConfigDict(frozen=True, extra="forbid")
 
     agent: str
     #: placeholder name -> the kind whose rows fill it

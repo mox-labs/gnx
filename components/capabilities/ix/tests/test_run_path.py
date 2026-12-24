@@ -25,13 +25,13 @@ from typing import TYPE_CHECKING, Any, ClassVar
 
 import pytest
 import yaml
+from gnx.errors import ConfigError as GnxConfigError
+from gnx.registry import Extension
 from ix_fakes import LOG, FakeLoad, FakeSubject, FakeTiming, experiment, fake_registry
 from matrix import (
     Config,
-    Extension,
     JsonlConstructStore,
     MatrixConfig,
-    MatrixError,
     default_registry,
     load_config,
 )
@@ -46,7 +46,7 @@ from ix.adapters._in.matrix_components import (
     SENSE,
     TRIALS,
 )
-from ix.adapters._out import matrix_errors, matrix_runs
+from ix.adapters._out import gnx_errors, matrix_runs
 from ix.adapters._out.environments import NoEnvironment
 from ix.adapters._out.matrix_process import MatrixLauncher
 from ix.adapters._out.matrix_runs import Runs as RunRecords
@@ -65,11 +65,11 @@ from ix.extension import POINTS
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator, Mapping
 
+    from gnx.problems import Problem
     from matrix import ConstructStore, Observer
 
     from ix.domain.experiment import Shape
     from ix.domain.ports import Requirement, Surroundings
-    from ix.domain.problem import Problem
 
 Write = Any
 
@@ -1023,7 +1023,7 @@ class TestABrokenExtension:
     def test_an_adapter_whose_constructor_raises_is_unbuildable_and_breaks_nothing_else(
         self, write_experiment: Write
     ) -> None:
-        """Regression: only a ``MatrixError`` from building an adapter was read as
+        """Regression: only a matrix error from building an adapter was read as
         "unbuildable"; any other exception from a third party's constructor escaped, and
         since listing what is runnable builds every registered adapter, ``validate``,
         ``plan`` and ``kinds`` raised it for every experiment, whether it used the kind or
@@ -1119,7 +1119,7 @@ class TestABrokenExtension:
         class NotASubject:
             pass
 
-        with pytest.raises(MatrixError) as refused:
+        with pytest.raises(GnxConfigError) as refused:
             fake_registry(subject=NotASubject)
         assert "reach" in str(refused.value)
 
@@ -1127,7 +1127,7 @@ class TestABrokenExtension:
             registry.register(POINTS["subject"], "acme.v1.subject.odd", NotASubject)
 
         loaded = fake_registry().load([Extension(name="acme", origin="acme", register=register)])
-        assert "reach" in loaded.failures[0].error
+        assert "reach" in loaded.failures()[0].error
         assert "acme.v1.subject.odd" not in {entry.type_url for entry in loaded.entries()}
 
     def test_a_kind_without_an_adapter_names_a_quarantined_extension(
@@ -1364,7 +1364,7 @@ class TestTheComponents:
         register_run_path(registry)
         for point, url in [("component", ENVIRONMENT), ("component", TRIALS), ("component", SENSE)]:
             assert (point, url) in registry
-        assert set(registry.payload_schemas()) >= {
+        assert {entry.type_url for entry in registry.entries("payload-type")} >= {
             schema.RUN, schema.TRIAL, schema.BINDINGS, schema.INTERACTION, schema.READING,
         }  # fmt: skip
         config = MatrixConfig.model_validate(
@@ -1389,7 +1389,7 @@ class TestTheComponents:
         from matrix import default_registry
 
         registry = default_registry()
-        assert registry.failures == []
+        assert registry.failures() == ()
         assert registry.entry("component", TRIALS).origin == "ix"
         for family, name in [("subject", "process"), ("probe", "http-load"),
                              ("sensor", "memory"), ("subject", "agent-session"),
@@ -1647,10 +1647,8 @@ def test_an_extension_adds_an_adapter_for_its_own_kind_without_an_edit_to_ix(
 
 
 def test_a_matrix_error_carried_over_keeps_its_details() -> None:
-    from matrix import ConfigError as MatrixConfigError
-
-    carried = matrix_errors.carried_over(
-        "the run could not be carried out", MatrixConfigError("bad", fix="f", path="a.b")
+    carried = gnx_errors.carried_over(
+        "the run could not be carried out", GnxConfigError("bad", fix="f", path="a.b")
     )
     assert isinstance(carried, ix.ConfigError) and carried.details == {"path": "a.b"}
     assert ix.error_document(carried)["error"]["details"] == {"path": "a.b"}

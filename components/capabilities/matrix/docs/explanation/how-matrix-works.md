@@ -223,19 +223,22 @@ fact about sessions is a field of the session row, not a change to every reply.
 
 ## One registry for every extension
 
-The `Registry` holds **extension points** (`agent-runtime`, `model-runtime`, `component`,
-`payload-type`, `observer`, `store`; other packages add their own, named under their own root, as ix adds
-`ix.sensor`) and the **entries** registered at each, keyed by type URL. An entry carries
-what a caller, human or agent, needs to decide whether to use it:
+The registry is gnx's, and every component's extensions come through it. It holds **extension
+points**, each declared by the package it belongs to (matrix declares `agent-runtime`,
+`model-runtime`, `component`, `payload-type`, `observer` and `store`; ix declares `ix.sensor`), and
+the **entries** registered at each, keyed by type URL. An entry carries what a caller, human or
+agent, needs to decide whether to use it:
 
 - `config`: the pydantic model its settings validate against;
 - `needs`: shared things composition hands it, named from matrix's typed table (`NEEDS`:
   `agents`, `model_runtimes`, `schemas`, `cwd`, and for a component its own `name`, among
   others) or the host's own, declared rather than guessed from field names;
-- `stand_in`: whether it stands in for the real thing, as the mock runtimes do;
-- for an agent runtime, `capabilities`: what its sessions do under a config, asked of the
-  entry without building it;
+- what it `declares`, of the type its point names: a runtime says whether it stands in for the
+  real thing, as the mock runtimes do;
 - `summary`, `stability` and `origin` (the package that registered it).
+
+What depends on the config is the config's own to say: what an agent runtime's sessions do is
+asked of its validated config, before anything is built.
 
 A point with a port holds what is registered there to the port's required members. What only
 some implementations do is a protocol of its own (`SupportsWarnings`, `SupportsLocation`,
@@ -246,7 +249,8 @@ Every extension, matrix's built-ins included, is found the same way: an entry po
 `gnx.extensions` group. An extension that fails to import or register is quarantined: none
 of its entries stay, the failure is recorded, `matrix catalog` reports it, and the others load.
 An extension that registers at a point not declared yet is retried after the others have
-loaded.
+loaded. Composition closes the registry before it builds anything from it, so what a config builds
+does not depend on when it was built.
 
 Namespaces have owners: a package owns the type URLs whose first segment is its own name
 (`matrix` owns `matrix.*`, `ix` owns `ix.*`). When two extensions register one type URL at
