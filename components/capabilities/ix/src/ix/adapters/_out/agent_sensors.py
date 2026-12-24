@@ -18,6 +18,7 @@ import shlex
 from typing import TYPE_CHECKING, Any
 
 from ix.adapters._out.python_checks import GraderError, code_in, run_cases, run_grader
+from ix.domain.facets import Response, Usage
 from ix.domain.kind import duration_of
 from ix.domain.ports import Sensed
 from ix.domain.problem import problem
@@ -39,10 +40,6 @@ EXPECTATIONS = (MUST_TRIGGER, SHOULD_NOT_TRIGGER, ACCEPTABLE)
 
 #: The label a confusion table uses for nothing expected, or nothing observed.
 NONE = "none"
-
-
-def _response(interaction: Interaction) -> Mapping[str, Any]:
-    return interaction.observations["response"]
 
 
 def _expectation(truth: Mapping[str, Any]) -> str:
@@ -80,14 +77,14 @@ class ActivationSensor(_Reads):
     async def sense(
         self, interaction: Interaction, *, truth: Mapping[str, Any], options: Mapping[str, Any]
     ) -> Sensed:
-        response = _response(interaction)
-        tool = options.get("tool") or response.get("skill_tool")
+        response = Response.of(interaction)
+        tool = options.get("tool") or response.skill_tool
         expectation = _expectation(truth)
         expected = truth.get("expected_skill")
         expected = str(expected) if expected else None
         skills = [
             str((call.get("input") or {}).get("skill", ""))
-            for call in response.get("tool_calls", [])
+            for call in response.tool_calls
             if tool is not None and call.get("name") == tool
         ]
         qualified = expected is not None and ":" in expected
@@ -178,7 +175,7 @@ class ToolUsageSensor(_Reads):
         expectation = _expectation(truth)
         expected = str(truth.get("expected_command") or "")
         wanted_args = str(truth.get("expected_args") or "")
-        uses = _uses(_response(interaction).get("tool_calls", []), tool)
+        uses = _uses(Response.of(interaction).tool_calls, tool)
         detail: dict[str, Any] = {"expectation": expectation, "uses": uses}
         if expectation == ACCEPTABLE:
             score = 1.0
@@ -238,18 +235,18 @@ class FunctionTestSensor(_Reads):
         if not function_name or not isinstance(cases, list) or not cases:
             raise ValueError("function-test needs function_name and test_cases in the truth")
         weights = _weights(cases, truth.get("tiers"))
-        response = _response(interaction)
+        response = Response.of(interaction)
         file = options.get("file")
-        if file and str(file) in (response.get("files_too_large") or ()):
+        if file and str(file) in response.files_too_large:
             raise ValueError(
                 f"{file} is larger than the probe's collect_limit, so it was not kept: no "
                 "reading, rather than a failing one"
             )
         if file:
-            code = (response.get("files") or {}).get(str(file))
+            code = response.files.get(str(file))
             source = f"the file {file}"
         else:
-            code = code_in(str(response.get("text", "")))
+            code = code_in(response.text)
             source = "the response"
         if not code:
             failures = [f"{source} holds no code" if not file else f"{file} was not written"]
@@ -297,15 +294,15 @@ class OutcomeSensor(_Reads):
     async def sense(
         self, interaction: Interaction, *, truth: Mapping[str, Any], options: Mapping[str, Any]
     ) -> Sensed:
-        response = _response(interaction)
-        text = str(response.get("text", ""))
+        response = Response.of(interaction)
+        text = response.text
         name = str(truth.get("grader") or interaction.probe)
         trial = {
             "probe": interaction.probe,
             "truth": dict(truth),
-            "files": dict(response.get("files") or {}),
-            "files_too_large": list(response.get("files_too_large") or ()),
-            "tool_calls": list(response.get("tool_calls") or []),
+            "files": response.files,
+            "files_too_large": list(response.files_too_large),
+            "tool_calls": list(response.tool_calls),
         }
         try:
             score = await run_grader(
@@ -435,7 +432,7 @@ class TextMatchSensor(_Reads):
                 f"text-match has no check for probe {interaction.probe}: give one of "
                 f"{', '.join(TEXT_CHECKS)} in its truth or the sensor's options"
             )
-        text = str(_response(interaction).get("text", ""))
+        text = Response.of(interaction).text
         if options["strip"]:
             text = text.strip()
         folded = options["ignore_case"]
@@ -480,17 +477,20 @@ class UsageSensor(_Reads):
     async def sense(
         self, interaction: Interaction, *, truth: Mapping[str, Any], options: Mapping[str, Any]
     ) -> Mapping[str, Measured]:
-        usage = interaction.observations["usage"]
-        found: dict[str, Measured] = {
-            "tokens_total": float(usage["tokens_total"]),
-            "tokens_input": float(usage["tokens_input"]),
-            "tokens_output": float(usage["tokens_output"]),
-            "duration": float(usage["duration_ms"]),
+        usage = Usage.of(interaction)
+        reported = {
+            "tokens_total": usage.tokens_total,
+            "tokens_input": usage.tokens_input,
+            "tokens_output": usage.tokens_output,
+            "duration": usage.duration_ms,
+            "turns": usage.turns,
+            "tool_calls": usage.tool_calls,
+            "rounds": usage.rounds,
+            "cost": usage.cost_usd,
         }
-        for metric, key in [("turns", "turns"), ("tool_calls", "tool_calls"),
-                            ("rounds", "rounds"), ("cost", "cost_usd")]:  # fmt: skip
-            if usage.get(key) is not None:
-                found[metric] = float(usage[key])
-        if "stop" in usage:
-            found["hit_limit"] = usage["stop"] not in (None, "completed")
+        found: dict[str, Measured] = {
+            metric: float(number) for metric, number in reported.items() if number is not None
+        }
+        if usage.turns is not None:  # a session: a call has no limit to end at
+            found["hit_limit"] = usage.stop not in (None, "completed")
         return found

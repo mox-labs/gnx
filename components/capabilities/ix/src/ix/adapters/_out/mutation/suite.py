@@ -50,7 +50,9 @@ import tempfile
 import time
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, ClassVar, Literal
+
+from pydantic import Field
 
 from ix.adapters._out.mutation.population import PROBE_KIND, digest, span_text, splice
 from ix.adapters._out.mutation.runner import OverranError, Ran, Suite, copy_tree, run, suite_of
@@ -63,7 +65,7 @@ from ix.adapters._out.mutation.selection import (
     select,
     statement_lines,
 )
-from ix.extension import HarnessError, Requirement, Sensed, Target, duration_of, problem
+from ix.extension import Facet, HarnessError, Requirement, Sensed, Target, duration_of, problem
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator, Mapping, Sequence
@@ -104,6 +106,34 @@ SOURCE_INSTALL = (
     f'`uv tool install <ix\'s git URL> --with "{COSMIC_RAY_SOURCE}"`, or in a project '
     f'`uv add "ix-cosmic-ray @ {COSMIC_RAY_SOURCE}"`; it is on no package index'
 )
+
+
+class Outcome(Facet):
+    """How one mutant's trial ended: the facet ``outcome`` (see the module's docstring)."""
+
+    facet: ClassVar[str] = "outcome"
+    schema_: Literal["ix.v1.mutant-outcome"] = Field(default="ix.v1.mutant-outcome", alias="schema")
+
+    status: Literal["killed", "survived", "uncovered"]
+    #: The stage that said so.
+    stage: Literal["selected", "confirmed", "none"]
+    #: Whether a test ran the statement the mutant lies in, and that statement's lines.
+    covered: bool
+    lines: tuple[int, int]
+    #: How many tests that selected (or ``all``), and how many ran.
+    selected: int | Literal["all"]
+    ran: int
+    killers: tuple[str, ...]
+    unattributed: tuple[str, ...]
+    unreproduced: tuple[str, ...]
+    covered_by: tuple[str, ...]
+    #: Where each scope module was imported from: ``copy`` or ``absent``.
+    imported_from: dict[str, str]
+    #: Whether the mutated file changed since the mutant was made of it.
+    drifted: bool
+    #: Each run's limit, and the whole trial's time.
+    timeout_s: tuple[float, ...]
+    duration_s: float
 
 
 def _workspace(suite: Suite, copy: Path) -> dict[str, Any]:
@@ -579,5 +609,5 @@ class MutantKill:
     async def sense(
         self, interaction: Interaction, *, truth: Mapping[str, Any], options: Mapping[str, Any]
     ) -> Sensed:
-        outcome = dict(interaction.observations["outcome"])
-        return Sensed(values={"killed": outcome["status"] == "killed"}, detail=outcome)
+        outcome = Outcome.of(interaction)
+        return Sensed(values={"killed": outcome.status == "killed"}, detail=outcome.document())

@@ -126,7 +126,7 @@ class CounterexampleSensor:
     async def sense(
         self, interaction: Interaction, *, truth: Mapping[str, Any], options: Mapping[str, Any]
     ) -> Sensed:
-        found = Campaign.model_validate(interaction.observations["campaign"])
+        found = Campaign.of(interaction)
         values: dict[str, bool | float] = {"distinct_failures": float(found.distinct_failures)}
         if found.inputs_tried is not None:
             values["inputs_tried"] = float(found.inputs_tried)

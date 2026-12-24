@@ -792,7 +792,7 @@ class TestThirdPartyRuntimes:
         assert {(row["request_id"], row["tokens_total"], row["family"]) for row in usage} == {
             ("r-1", 15, "acme")
         }
-        assert not any("turns" in row for row in usage)
+        assert all(row["turns"] is None for row in usage)
         # The model is resolved before anything starts: an unknown one cannot start.
         unknown = _either(tmp_path / "unknown", {"kind": "model-call", "runtime": ONESHOT,
                                                  "model": "two-2"})  # fmt: skip

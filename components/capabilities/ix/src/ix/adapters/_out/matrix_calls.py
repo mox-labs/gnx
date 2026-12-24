@@ -22,11 +22,10 @@ which the runtime's own spans nest, and a row of the run's session table
 
 **What is kept.** ``response`` holds the prompt, the reply's text, the validated ``value``
 when there is one, and the model's ``refusal``. ``usage`` holds what the runtime reported of
-the call (:class:`matrix.ModelCall`): the runtime, the model that answered and its family,
-provider and backend, tokens with the cache's, the request id, attempts, retries, the model
-a fallback answered for, the finish reason and the latency as ``duration_ms``. A fact the
-runtime did not report is None; nothing stands in for one, so a call has no ``turns``, no
-``tool_calls`` and no ``rounds``.
+the call (:class:`matrix.ModelCall`): the runtime, the model that answered and its family and
+provider, tokens with the cache's, the request id, the finish reason and the latency as
+``duration_ms``. A fact the runtime did not report is None; nothing stands in for one, so a call
+has no ``turns``, no ``tool_calls`` and no ``rounds``.
 
 **What applies.** The ``prompt`` probe applies, without ``collect`` (a call writes no files).
 Sensors that read tool calls (``activation``, ``tool-usage``) never can, nor does
@@ -59,6 +58,7 @@ from ix.adapters._out.matrix_agents import (
     runtime_requirement,
 )
 from ix.domain.errors import IxError
+from ix.domain.facets import Response, Usage
 from ix.domain.placeholders import placeholders
 from ix.domain.ports import Requirement, StoodIn
 from ix.domain.problem import problem
@@ -75,11 +75,6 @@ if TYPE_CHECKING:
     from ix.extension import Runtimes, Sessions
 
 FUNCTION_TEST = "ix.v1.sensor.function-test"
-
-#: What a call carries that no sensor reads: the runtime's own record of how it was made
-#: (``provenance``), the tools a call that offers none asked for, and its session row. The
-#: usage facet keeps the facts sensors measure and report.
-_RECORD = frozenset({"native_finish_reason", "provenance", "tool_calls", "session"})
 
 #: The sensors a model call leaves nothing to read for, and what each would read.
 NO_TOOLS = {ACTIVATION: "whether a skill fires", TOOL_USAGE: "whether a tool is called"}
@@ -132,23 +127,26 @@ class Call:
             )
         finally:
             await released(runtime)
-        response: dict[str, Any] = {"prompt": prompt, "text": call.text, "refusal": call.refusal}
-        if call.value is not None:
-            response["value"] = call.value
         # A runtime that reports no usage or latency counts as none, as ix has read it.
         tokens = call.usage or matrix.TokenUsage()
-        usage = {
-            "runtime": url,
-            **call.model_dump(mode="json", exclude={"text", "value", "prompt", "usage", *_RECORD}),
-            "tokens_input": tokens.input_tokens,
-            "tokens_output": tokens.output_tokens,
-            "tokens_total": tokens.input_tokens + tokens.output_tokens,
-            "cache_read_tokens": tokens.cache_read_tokens,
-            "cache_write_tokens": tokens.cache_write_tokens,
-            "duration_ms": call.latency_ms or 0,
-            "simulated": self.simulated,
-        }
-        return {"response": response, "usage": usage}
+        response = Response(prompt=prompt, text=call.text, refusal=call.refusal, value=call.value)
+        usage = Usage(
+            runtime=url,
+            name=call.name,
+            model=call.model,
+            family=call.family,
+            provider=call.provider,
+            tokens_input=tokens.input_tokens,
+            tokens_output=tokens.output_tokens,
+            tokens_total=tokens.input_tokens + tokens.output_tokens,
+            cache_read_tokens=tokens.cache_read_tokens,
+            cache_write_tokens=tokens.cache_write_tokens,
+            duration_ms=call.latency_ms or 0,
+            finish_reason=call.finish_reason,
+            request_id=call.request_id,
+            simulated=self.simulated,
+        )
+        return {"response": response.document(), "usage": usage.document()}
 
 
 def _options(subject: SubjectConfig) -> CallOptions:

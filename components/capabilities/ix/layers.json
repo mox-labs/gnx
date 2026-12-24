@@ -16,6 +16,7 @@
         "src/ix/domain/design.py",
         "src/ix/domain/errors.py",
         "src/ix/domain/experiment.py",
+        "src/ix/domain/facets.py",
         "src/ix/domain/genre.py",
         "src/ix/domain/intervals.py",
         "src/ix/domain/kind.py",
@@ -237,6 +238,7 @@
         "tempfile",
         "time",
         "typing",
+        "pydantic",
         "gnx.problems",
         "ix.extension",
         "ix.adapters._out.mutation"
@@ -249,7 +251,7 @@
         "cosmic_ray"
       ],
       "why": {
-        "stdlib, gnx.problems, ix.extension": "the mutation kit stays liftable (ruling R8): it imports the published extension contract, the problem a review returns, the standard library and itself, nothing else of ix, so it could be a package of its own with no edit but the package's name",
+        "stdlib, pydantic, gnx.problems, ix.extension": "the mutation kit stays liftable (ruling R8): it imports the published extension contract, pydantic for its records, the problem a review returns, the standard library and itself, nothing else of ix, so it could be a package of its own with no edit but the package's name",
         "subprocess, shutil, tempfile": "the copy of the tree each trial runs in, and the quick check that the suite's Python has coverage.py",
         "random": "the seeded sample of the population",
         "forbid coverage, cosmic_ray": "coverage.py runs in the suite's interpreter (scripts/read_coverage.py), never in ix's; a mutant source is a package of its own at the ix.mutant-source point"

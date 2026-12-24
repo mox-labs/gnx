@@ -23,7 +23,7 @@ import os
 from typing import TYPE_CHECKING, Any
 
 from ix.adapters._out.processes import run_to_end, startable
-from ix.extension import HarnessError, Sensed, duration_of
+from ix.extension import HarnessError, Output, Sensed, duration_of
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -94,11 +94,10 @@ class ExitStatusSensor:
     async def sense(
         self, interaction: Interaction, *, truth: Mapping[str, Any], options: Mapping[str, Any]
     ) -> Sensed:
-        output = interaction.observations["output"]
-        code = int(output["exit_code"])
+        output = Output.of(interaction)
         return Sensed(
-            values={"exited_ok": code == int(options["code"])},
-            detail={"exit_code": code, "stderr": str(output.get("stderr", ""))[-400:]},
+            values={"exited_ok": output.exit_code == int(options["code"])},
+            detail={"exit_code": output.exit_code, "stderr": output.stderr[-400:]},
         )
 
 
@@ -111,4 +110,4 @@ class WallTimeSensor:
     async def sense(
         self, interaction: Interaction, *, truth: Mapping[str, Any], options: Mapping[str, Any]
     ) -> dict[str, float]:
-        return {"wall_time": float(interaction.observations["output"]["duration_s"]) * 1000}
+        return {"wall_time": Output.of(interaction).duration_s * 1000}

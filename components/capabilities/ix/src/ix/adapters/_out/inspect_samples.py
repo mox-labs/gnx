@@ -689,7 +689,7 @@ class InspectScoreSensor:
         self, interaction: Interaction, *, truth: Mapping[str, Any], options: Mapping[str, Any]
     ) -> Sensed:
         config = InspectScoreConfig.model_validate(options)
-        found = InspectScores.model_validate(interaction.observations["inspect_scores"])
+        found = InspectScores.of(interaction)
         name = config.scorer or (next(iter(found.scorers)) if len(found.scorers) == 1 else None)
         score = found.scorers.get(name) if name is not None else None
         if score is None:

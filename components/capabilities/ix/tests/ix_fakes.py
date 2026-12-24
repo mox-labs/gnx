@@ -160,7 +160,10 @@ class FakeLoad:
         }
         return {
             "load": {
-                "tool": "fake",
+                # What the fake sensor reads as one it cannot.
+                "tool": "broken" if _fails(env, "sensor", seq) else "fake",
+                "load_model": "closed",
+                "duration_s": 1.0,
                 "requests": 100,
                 "throughput": 1000.0 / latency,
                 "sent": 100,
@@ -168,7 +171,6 @@ class FakeLoad:
                 "error_rate": 0.0,
                 "latency_ms": spread,
                 "ttfb_ms": spread,
-                "sensor_fails": _fails(env, "sensor", seq),
             }
         }
 
@@ -181,7 +183,7 @@ class FakeTiming:
         self, interaction: Interaction, *, truth: Mapping[str, Any], options: Mapping[str, Any]
     ) -> Mapping[str, Measured]:
         load = interaction.observations["load"]
-        if load["sensor_fails"]:
+        if load["tool"] == "broken":
             raise RuntimeError("the fake sensor could not read this")
         return {
             "latency": dict(load["latency_ms"]),

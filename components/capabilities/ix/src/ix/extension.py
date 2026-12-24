@@ -84,13 +84,14 @@ has one probe and is provisional too; ``campaign`` has three.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, Final, Literal, Protocol, runtime_checkable
+from typing import TYPE_CHECKING, Any, ClassVar, Final, Literal, Protocol, runtime_checkable
 
 from pydantic import Field
 
 from ix.domain.campaign import Campaign, Counterexample
 from ix.domain.design import SelectedSensor
 from ix.domain.experiment import EnvironmentConfig, ProbeConfig, SubjectConfig
+from ix.domain.facets import Distribution, Facet, Load, Output, Response, Usage
 from ix.domain.kind import arrivals, duration_of, seconds
 from ix.domain.placeholders import placeholders
 from ix.domain.ports import (
@@ -340,9 +341,10 @@ class InspectScore(Record):
     self_graded: bool = False
 
 
-class InspectScores(Record):
+class InspectScores(Facet):
     """What Inspect's scorers said of one sample: the facet ``inspect_scores``."""
 
+    facet: ClassVar[str] = "inspect_scores"
     schema_: Literal["ix.v1.inspect-scores"] = Field(default="ix.v1.inspect-scores", alias="schema")
     #: The digest of what the sample asked: ``sample_digest`` pins it.
     sample_digest: str
@@ -353,8 +355,10 @@ class InspectScores(Record):
     aggregates: tuple[str, ...] = ()
 
 
-#: The facets whose shape is published, each with the record it is held to.
-FACETS: Final[dict[str, type[Record]]] = {"campaign": Campaign, "inspect_scores": InspectScores}
+#: The facets ix publishes, each with the record it is held to.
+FACETS: Final[dict[str, type[Facet]]] = {
+    facet.facet: facet for facet in (Load, Output, Response, Usage, Campaign, InspectScores)
+}
 
 
 __all__ = [
@@ -373,8 +377,10 @@ __all__ = [
     "Bindings",
     "Campaign",
     "Counterexample",
+    "Distribution",
     "Environment",
     "EnvironmentConfig",
+    "Facet",
     "Flag",
     "HarnessError",
     "InspectScore",
@@ -383,12 +389,14 @@ __all__ = [
     "JudgeModels",
     "Launcher",
     "Liveness",
+    "Load",
     "Measured",
     "ModelCalls",
     "MutantSource",
     "MutantSources",
     "Mutation",
     "Mutations",
+    "Output",
     "Point",
     "Preflight",
     "Probe",
@@ -396,6 +404,7 @@ __all__ = [
     "Recorded",
     "Requirement",
     "Respondent",
+    "Response",
     "Review",
     "Runtimes",
     "Scope",
@@ -415,6 +424,7 @@ __all__ = [
     "Traced",
     "TrialError",
     "Unmade",
+    "Usage",
     "arrivals",
     "duration_of",
     "placeholders",

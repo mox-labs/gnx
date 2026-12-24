@@ -34,6 +34,7 @@ from ix.adapters._out.matrix_judge import STAND_IN_REPLY, JudgeSensor
 from ix.adapters._out.matrix_process import MatrixLauncher
 from ix.domain.design import SelectedSensor
 from ix.domain.experiment import ProbeConfig, SubjectConfig
+from ix.domain.facets import Response, Usage
 from ix.domain.ports import Requirement, Sensed, Surroundings
 from ix.domain.run import HarnessError, Interaction, SubjectError
 
@@ -1299,18 +1300,19 @@ class TestAModelCall:
             "Be terse.",
         )
         assert model.checked == ["fast"]
-        assert seen["response"] == {"prompt": "Merge them.", "text": "Merged.", "refusal": None}
+        assert Response.model_validate(seen["response"]) == Response(
+            prompt="Merge them.", text="Merged."
+        )
         # Changed requirement (I-4): the facet held hardline's own facts (``backend``,
         # ``attempts``, ``retries``, ``fallback_from``) as the call's; they are the runtime's
         # record now (``provenance``), which no sensor reads, so the facet keeps the neutral
         # reply's.
-        assert seen["usage"] == {
-            "runtime": HARDLINE, "name": "fast", "model": "qwen-3-8b",
-            "family": "qwen", "provider": "openai", "request_id": "req-1",
-            "latency_ms": 120, "finish_reason": "stop", "refusal": None, "tokens_input": 40,
-            "tokens_output": 8, "tokens_total": 48, "cache_read_tokens": 30,
-            "cache_write_tokens": 0, "duration_ms": 120, "simulated": False,
-        }  # fmt: skip
+        assert Usage.model_validate(seen["usage"]) == Usage(
+            runtime=HARDLINE, name="fast", model="qwen-3-8b",
+            family="qwen", provider="openai", request_id="req-1", finish_reason="stop",
+            tokens_input=40, tokens_output=8, tokens_total=48, cache_read_tokens=30,
+            cache_write_tokens=0, duration_ms=120,
+        )  # fmt: skip
         assert simulated is False
         # The usage sensor reads what a call reports, and leaves out what it has none of.
         found = await _sense(UsageSensor(), _interaction(usage=seen["usage"]), {})

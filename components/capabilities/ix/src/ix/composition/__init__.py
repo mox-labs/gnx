@@ -62,6 +62,7 @@ from ix.adapters._out.matrix_agents import SessionTable
 from ix.adapters._out.matrix_process import MatrixLauncher
 from ix.adapters._out.matrix_runs import EVENT_LOG, execute
 from ix.adapters._out.matrix_runs import Runs as RunRecords
+from ix.adapters._out.mutation import Outcome
 from ix.adapters._out.mutation import reading as mutant_reading
 from ix.adapters._out.mutation import sample as mutant_sample
 from ix.adapters._out.mutation.runner import suite_of
@@ -563,7 +564,7 @@ class Root:
             environments=built("environment"),
             clock_ns=time.time_ns,
             kinds={name: kind for name, kind in declared.kinds.items() if name in kinds},
-            facets=FACETS,
+            facets={**FACETS, Outcome.facet: Outcome},
             tracer=self._tracer,
         )
 

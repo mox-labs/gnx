@@ -15,6 +15,6 @@ side, ix's pytest plugin (``plugin/``) and the coverage reader (``scripts/``), r
 suite's interpreter and imports nothing of ix.
 """
 
-from ix.adapters._out.mutation.suite import Mutant, MutantKill, TestSuite
+from ix.adapters._out.mutation.suite import Mutant, MutantKill, Outcome, TestSuite
 
-__all__ = ["Mutant", "MutantKill", "TestSuite"]
+__all__ = ["Mutant", "MutantKill", "Outcome", "TestSuite"]

@@ -7,6 +7,7 @@ import asyncio
 from contextlib import asynccontextmanager, suppress
 from typing import TYPE_CHECKING, Any
 
+from ix.domain.facets import Load
 from ix.domain.kind import duration_of
 
 if TYPE_CHECKING:
@@ -33,14 +34,14 @@ class TimingSensor:
     async def sense(
         self, interaction: Interaction, *, truth: Mapping[str, Any], options: Mapping[str, Any]
     ) -> Mapping[str, Measured]:
-        load = interaction.observations["load"]
+        load = Load.of(interaction)
         return {
-            "latency": dict(load["latency_ms"]),
-            "ttfb": dict(load["ttfb_ms"]),
-            "throughput": float(load["throughput"]),
+            "latency": load.latency_ms.model_dump(),
+            "ttfb": load.ttfb_ms.model_dump(),
+            "throughput": load.throughput,
             "error_rate": {
-                "events": int(load["failed"]) + int(load.get("dropped", 0)),
-                "units": int(load["sent"]) + int(load.get("dropped", 0)),
+                "events": load.failed + load.dropped,
+                "units": load.sent + load.dropped,
             },
         }
 

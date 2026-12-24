@@ -52,6 +52,7 @@ from ix.adapters._out.matrix_agents import (
     released,
     runtime_requirement,
 )
+from ix.domain.facets import Response, Usage
 from ix.domain.placeholders import placeholders
 from ix.domain.ports import Requirement, Sensed, StoodIn
 from ix.domain.problem import problem
@@ -280,11 +281,11 @@ class JudgeSensor:
     async def sense(
         self, interaction: Interaction, *, truth: Mapping[str, Any], options: Mapping[str, Any]
     ) -> Sensed:
-        response = interaction.observations["response"]
+        response = Response.of(interaction)
         task = TASK.format(
             rubric=self._rubric(options).strip(),
-            prompt=str(response.get("prompt", "")).strip(),
-            answer=str(response.get("text", "")).strip(),
+            prompt=response.prompt.strip(),
+            answer=response.text.strip(),
         )
         point, name = _port(options)
         config = dict(options.get("runtime_options") or {})
@@ -304,7 +305,7 @@ class JudgeSensor:
             "judge_inconsistent": 0 < passes < len(scores),
         }
         mine = replies[0].family
-        theirs = interaction.observations.get("usage", {}).get("family")
+        theirs = Usage.of(interaction).family if "usage" in interaction.observations else None
         if mine and theirs:
             values["judge_in_family"] = str(mine).lower() == str(theirs).lower()
         costs = [reply.cost_usd for reply in replies if reply.cost_usd is not None]

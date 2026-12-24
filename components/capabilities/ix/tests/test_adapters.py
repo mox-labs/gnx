@@ -417,6 +417,7 @@ class TestSensors:
         spread = {"min": 1.0, "mean": 2.0, "p50": 2.0, "p90": 3.0, "p95": 3.5, "p99": 4.0,
                   "p999": 4.5, "max": 5.0}  # fmt: skip
         load = {
+            "tool": "t", "load_model": "open", "duration_s": 1.0, "requests": 80,
             "latency_ms": spread, "ttfb_ms": spread, "throughput": 80.0, "error_rate": 0.01,
             "sent": 200, "failed": 2,
         }  # fmt: skip
@@ -434,7 +435,8 @@ class TestSensors:
         """Regression: arrivals an open model dropped, because every client was waiting on
         the subject, were left out of the error rate."""
         spread = dict.fromkeys(("min", "mean", "p50", "p90", "p95", "p99", "p999", "max"), 1.0)
-        load = {"latency_ms": spread, "ttfb_ms": spread, "throughput": 4.8,
+        load = {"tool": "t", "load_model": "open", "duration_s": 5.0, "requests": 24,
+                "latency_ms": spread, "ttfb_ms": spread, "throughput": 4.8, "error_rate": 0.9,
                 "sent": 32, "failed": 8, "dropped": 219}  # fmt: skip
         measured = await TimingSensor().sense(
             self._interaction(observations={"load": load}), truth={}, options={}

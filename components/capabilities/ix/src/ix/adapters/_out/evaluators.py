@@ -63,6 +63,7 @@ from functools import cache
 from typing import TYPE_CHECKING, Any
 
 from ix.adapters._out.matrix_agents import STAND_IN, released, runtime_requirement
+from ix.domain.facets import Response
 from ix.domain.placeholders import placeholders
 from ix.domain.ports import Requirement, Sensed, StoodIn
 from ix.domain.problem import problem
@@ -536,15 +537,15 @@ class EvaluatorSensor:
         *,
         judged: bool,
     ) -> Sensed:
-        response = interaction.observations["response"]
+        response = Response.of(interaction)
         seen = interaction.watched.get(KIND, {})
         spans = _tree(seen)
         context = _context_class()(
             name=interaction.probe,
-            inputs=str(response.get("prompt", "")),
+            inputs=response.prompt,
             metadata=truth.get("metadata"),
             expected_output=truth.get("expected_output"),
-            output=str(response.get("text", "")),
+            output=response.text,
             duration=float(seen.get("duration_s", interaction.duration_ns / 1_000_000_000)),
             _span_tree=spans,
             attributes={},
