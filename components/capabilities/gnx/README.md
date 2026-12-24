@@ -40,7 +40,7 @@ uv --project components/capabilities run gnx build           # write plugins/ an
 To install the command on its own:
 
 ```bash
-uv tool install "git+https://github.com/mox-labs/gnx@gnx-v0.3.0#subdirectory=components/capabilities/gnx"
+uv tool install "git+https://github.com/mox-labs/gnx@gnx-v0.3.1#subdirectory=components/capabilities/gnx"
 ```
 
 Installed on its own, gnx has only `list` and `build`: a component's command appears when the

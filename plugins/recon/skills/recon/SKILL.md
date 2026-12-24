@@ -120,7 +120,7 @@ collectors:
     normalize: {file: line, body: "line|$markitdown"}
 ```
 
-`recon query <name> "SELECT file, length(body) AS chars FROM notes" --json` then reads them. A text or markdown file comes back as its own text, unchanged; a PDF, DOCX, PPTX or XLSX file as markdown. Name the files you want (`-name '*.md'`): a file `$markitdown` cannot convert fails the table.
+`recon query <name> "SELECT file, length(body) AS chars FROM notes" --json` then reads them. A text or markdown file comes back as its own text, unchanged; a PDF, DOCX, PPTX or XLSX file as markdown. Name the files you want (`-name '*.md'`): a file `$markitdown` cannot convert fails the table. `$markitdown` and `response_format: document` need `gnx-sdk[documents]`.
 
 ## Errors and exit codes
 

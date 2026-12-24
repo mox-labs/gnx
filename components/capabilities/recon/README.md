@@ -12,7 +12,7 @@ Why it exists, and what it gives an agent: [docs/explanation/overview.md](docs/e
 recon is installed from the gnx repository at its release tag; it is not on a package index:
 
 ```bash
-uv tool install "git+https://github.com/mox-labs/gnx@recon-v0.21.0#subdirectory=components/capabilities/recon"
+uv tool install "git+https://github.com/mox-labs/gnx@recon-v0.22.0#subdirectory=components/capabilities/recon"
 recon --version
 ```
 

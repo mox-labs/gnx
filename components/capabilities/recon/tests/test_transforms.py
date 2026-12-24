@@ -329,7 +329,25 @@ class TestMarkitdown:
         declared, _outside = dirs
         with pytest.raises(CollectionError) as excinfo:
             markitdown_path(str(declared / "data.csv"), roots=[declared])
-        assert excinfo.value.kind == "config" and "[all]" in (excinfo.value.fix or "")
+        assert excinfo.value.kind == "config" and "[documents]" in (excinfo.value.fix or "")
+
+    def test_without_the_documents_extra_a_conversion_is_a_config_error_naming_it(
+        self, dirs: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Changed requirement (ruling 2026-12-18): markitdown comes with the `documents`
+        extra. Without it a conversion says which extra to install, and never names a bare
+        `recon`, which on PyPI is another project."""
+        import sys
+
+        from recon.adapters._out.markitdown_converter import markitdown_path
+        from recon.core.domain.errors import CollectionError
+
+        monkeypatch.setitem(sys.modules, "markitdown", None)
+        declared, _outside = dirs
+        with pytest.raises(CollectionError) as excinfo:
+            markitdown_path(str(declared / "data.csv"), roots=[declared])
+        fix = excinfo.value.fix or ""
+        assert excinfo.value.kind == "config" and "recon[documents] @ " in fix
 
     def test_a_defect_inside_markitdown_is_not_classified(
         self, dirs: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch

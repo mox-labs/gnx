@@ -83,7 +83,7 @@ def build_collectors(
 
 def test_builtins_register_at_recon_s_points_through_matrix_s_entry_point() -> None:
     """The installed package registers its own types and transforms as any extension would,
-    at recon's points on matrix's registry, from its ``matrix.extensions`` entry point:
+    at recon's points on matrix's registry, from its ``gnx.extensions`` entry point:
     ``mcp`` among them, the type added after the others with no edit to the plan or survey."""
     registry = load_plugins()
     assert set(registry.collector_types) >= BUILTINS

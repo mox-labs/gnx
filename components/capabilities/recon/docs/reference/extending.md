@@ -1,6 +1,6 @@
 # Adding a collector type, a source kind, a converter or a transform
 
-Each is an extension, registered at one of recon's points on matrix's registry. recon's own built-ins register the same way, from recon's `matrix.extensions` entry point (`recon._matrix:register`), so a package you install alongside recon is wired exactly as `api` or `$html2text` are, without editing recon; and code using recon registers its own in-process, at the same points, with `recon.open(extensions=[register])`.
+Each is an extension, registered at one of recon's points on matrix's registry. recon's own built-ins register the same way, from recon's `gnx.extensions` entry point (`recon._matrix:register`), so a package you install alongside recon is wired exactly as `api` or `$html2text` are, without editing recon; and code using recon registers its own in-process, at the same points, with `recon.open(extensions=[register])`.
 
 Everything an extension names is in `recon.extension`, the published contract; import nothing else of recon.
 
@@ -89,7 +89,7 @@ def register(registry):
 ```toml
 # my_package's pyproject.toml: one line per point it registers at, named <package>.<point>,
 # so only a session that reads one of them imports it
-[project.entry-points."matrix.extensions"]
+[project.entry-points."gnx.extensions"]
 "my_package.recon.collector" = "my_package.recon_sqlite:register"
 "my_package.recon.source" = "my_package.recon_sqlite:register"
 ```

@@ -32,7 +32,7 @@ provides and does its work; matrix decides when, keeps what it hands over, and s
 | kinds | `<namespace>.v<N>.<name>`, checked by `check_type_url`; each kind has exactly one provider, or is a run input |
 | `Registry.register` | `(point, type_url, build, *, config=None, needs=(), summary="", stability="beta", stand_in=False, drives=(), capabilities=None)`; `capabilities` only for an agent runtime with a config |
 | `Registry.register_payload` | `(type_url, model, summary="")`: the schema rows of a kind validate against |
-| `matrix.extensions` | the entry-point group: an entry point's name is its extension's top-level package, a dot, and a point it registers at or declares (`acme.component`, `acme.ix.sensor`), and its value the extension's `register(registry) -> None`; one line per point, all naming one `register`. A session loads only the extensions that declare a point it reads. An extension's origin is that package (normalized: `ix-cosmic-ray`), accepted only when the distribution declaring the entry point alone installs it: its installed record lists the file Python imports as the package, or, editable, its `.pth` lists the directory holding it; any other is refused unimported and listed among the failures under the origin `distribution:<name>` |
+| `gnx.extensions` | the entry-point group: an entry point's name is its extension's top-level package, a dot, and a point it registers at or declares (`acme.component`, `acme.ix.sensor`), and its value the extension's `register(registry) -> None`; one line per point, all naming one `register`. A session loads only the extensions that declare a point it reads. An extension's origin is that package (normalized: `ix-cosmic-ray`), accepted only when the distribution declaring the entry point alone installs it: its installed record lists the file Python imports as the package, or, editable, its `.pth` lists the directory holding it; any other is refused unimported and listed among the failures under the origin `distribution:<name>` |
 | `NEEDS` | the shared needs, each a `Need` with its type, all stable: `agents`, `model_runtimes`, `schemas`, `cwd`, `name`. `model_runtimes` is a `ModelRuntimes`, a read-only mapping of each model runtime by name with `type_url(name)` and `drives(name)`, what each was built as, which a session row made on it names; a host that hands it itself hands one. An agent runtime that declares `model_runtimes` makes its sessions' model calls on them |
 | the stop protocol | `ctx.stopping` is set; the component has `grace_s` to return; then it is cancelled. Every `ctx.defer` release is called once at the end of the run, last first |
 | `ContractError` | what breaking the contract raises (kind `contract`) |
@@ -197,7 +197,7 @@ what it is, as hardline returns it.
 
 **Provenance. Stability: versioned.** Both schemas are registered at the `payload-type` point,
 each by the package whose namespace it is in (`hardline.v1.call` by hardline, from its own
-`matrix.extensions` entry point), so each document is validated when a session row is recorded. A key the reader does not know
+`gnx.extensions` entry point), so each document is validated when a session row is recorded. A key the reader does not know
 is ignored in both (`extra="ignore"`). A failed call that sent nothing (a refused name, a key
 that does not resolve) carries no document.
 

@@ -174,7 +174,9 @@ class TestTheSkillIsASkill:
                 for line in text.splitlines()
                 if "subdirectory=components/capabilities/ix" in line
             ]
-            assert lines and all(source in line for line in lines), (name, lines)
+            # SECURITY.md has none since 2026-12-20: an extension depends on gnx-sdk.
+            assert lines or name.endswith("SECURITY.md"), name
+            assert all(source in line for line in lines), (name, lines)
             assert "pip install" not in text, name
         # Every other page of ix's docs that installs ix pins the same tag (the mutation
         # how-to installs ix-cosmic-ray beside it, on the same line).
@@ -194,13 +196,14 @@ class TestTheSkillIsASkill:
         names = {re.split(r"[ <>=!~;\[]", line, maxsplit=1)[0] for line in requires("ix") or ()}
         assert "httpx2" in names and "httpx" not in names
 
-    def test_there_are_no_extras_to_name(self) -> None:
-        """Owner ruling 2026-10-22 (no extras): ix and matrix bring every runtime and the
-        OpenTelemetry SDK, so the package declares no extra and the skill names none to install."""
+    def test_the_claude_extra_is_named_where_it_is_needed(self) -> None:
+        """Changed requirement (ruling 2026-12-18, replacing "no extras" of 2026-10-22): the
+        `claude-sdk` runtime's SDK is gnx-sdk's `claude` extra. ix declares no extra of its
+        own, and the skill names gnx-sdk's, never PyPI's unrelated `ix`."""
         from importlib.metadata import metadata
 
         assert not metadata("ix").get_all("Provides-Extra")
-        assert "ix[" not in _skill() and "there are no extras" in _skill()
+        assert 'uv tool install "gnx-sdk[claude]"' in _skill() and "ix[" not in _skill()
 
     def test_what_an_agent_needs_to_act_is_within_the_first_5000_tokens(self) -> None:
         """Changed requirement (first-time agents, 2026-12-14): the first result comes before

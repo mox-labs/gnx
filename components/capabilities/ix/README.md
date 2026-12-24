@@ -13,22 +13,22 @@ no slower than the old one; do my tests fail when the code is wrong.
 
 ```bash
 # the ix command
-uv tool install "git+https://github.com/mox-labs/gnx@ix-v0.11.0#subdirectory=components/capabilities/ix"
+uv tool install "git+https://github.com/mox-labs/gnx@ix-v0.12.0#subdirectory=components/capabilities/ix"
 # the library, in a project
-uv add "ix @ git+https://github.com/mox-labs/gnx@ix-v0.11.0#subdirectory=components/capabilities/ix"
+uv add "ix @ git+https://github.com/mox-labs/gnx@ix-v0.12.0#subdirectory=components/capabilities/ix"
 ```
 
 ix is installed from this repository at its release's tag. It is on no package index, and
 the project named `ix` on PyPI is another one. uv takes matrix, which ix runs on, from the
-same repository, and every runtime comes with it: `claude-sdk` and `pydantic-ai` agent
-sessions, hardline's model calls through matrix's `hardline` model runtime, and the
-OpenTelemetry SDK. There are no extras.
+same repository, with `pydantic-ai` agent sessions, hardline's model calls through matrix's
+`hardline` model runtime, and the OpenTelemetry SDK. An agent session on `claude-sdk` needs
+matrix's `claude` extra (`gnx-sdk[claude]` from PyPI).
 
 From a clone, run it in the capabilities workspace, with nothing installed globally:
 
 ```bash
 git clone https://github.com/mox-labs/gnx && cd gnx
-uv --project components/capabilities run ix --version     # ix, version 0.11.0
+uv --project components/capabilities run ix --version     # ix, version 0.12.0
 ```
 
 The first `uv --project` builds the workspace's environment in

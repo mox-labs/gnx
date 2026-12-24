@@ -440,7 +440,7 @@ STOP_WAIT_S = 30.0
 
 class Root:
     """The wired experiment model. Build one over another registry to bind other adapters;
-    :func:`root` is the default, over every installed ``matrix.extensions`` extension that
+    :func:`root` is the default, over every installed ``gnx.extensions`` extension that
     declares one of matrix's points or ix's.
     ``settings`` replaces what matrix's config tiers hold. ``run_store`` is the type URL of
     the store runs are kept in, built at matrix's ``store`` point: one whose config takes

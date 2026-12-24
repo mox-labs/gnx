@@ -6,8 +6,8 @@ HTML, PDF, DOCX, PPTX, XLSX, XLS, EPub, CSV, RSS, notebooks, Outlook messages, Z
 its runs of blank lines folded and its content cut at 100,000 characters, marked. A body names
 it (an ``api`` collector's ``response_format: document``), or its media type picks it. The
 ``$markitdown`` transform converts a local file a record names through the same conversion.
-Installed via `markitdown[all]`, which pulls the format-specific libraries (pdfminer,
-python-docx, python-pptx, openpyxl, ...).
+markitdown and its format libraries (pdfminer, python-docx, python-pptx, openpyxl, ...) come
+with recon's ``documents`` extra; without it a conversion is a config error naming the extra.
 
 Lazy-imports markitdown so plain `import recon` stays fast, and builds it once per converter.
 A document is converted by the content type its server gave, not by a guess from its bytes,
@@ -94,7 +94,16 @@ class MarkitdownConverter:
     ) -> tuple[str, str]:
         """The title and the markdown of a document's bytes, by its media type (or its file's
         extension), from its bytes alone."""
-        from markitdown import MarkItDownException, StreamInfo
+        try:
+            from markitdown import MarkItDownException, StreamInfo
+        except ImportError as exc:
+            raise CollectionError(
+                f"converting {origin} requires 'markitdown', which comes with an extra that "
+                "is not installed",
+                kind="config",
+                fix=f'install it: uv tool install "{_extra()}" for an installed tool, uvx '
+                f'--from "{_extra()}" <command> for one run, or uv add "{_extra()}" in a project',
+            ) from exc
 
         info = StreamInfo(mimetype=mimetype or None, extension=extension or None,
                           url=origin if "://" in origin else None)  # fmt: skip
@@ -222,6 +231,18 @@ def _markitdown() -> Any:
     return markitdown_path
 
 
+def _extra() -> str:
+    """The requirement that brings markitdown: the ``documents`` extra of the distribution
+    recon was installed from (``gnx-sdk[documents]``)."""
+    from importlib.metadata import packages_distributions
+
+    named = set(packages_distributions().get("recon", ()))
+    name = named.pop() if len(named) == 1 else "recon"
+    # PyPI's `recon` is another project: recon installed alone never names a bare requirement.
+    source = "" if name != "recon" else " @ <the source recon was installed from>"
+    return f"{name}[documents]{source}"
+
+
 def _conversion_error(what: str, exc: Exception) -> CollectionError:
     from markitdown import MissingDependencyException
 
@@ -229,8 +250,7 @@ def _conversion_error(what: str, exc: Exception) -> CollectionError:
         return CollectionError(
             f"markitdown cannot convert {what}: a converter's dependency is not installed",
             kind="config",
-            fix="install recon with markitdown's [all] extra (it is a recon dependency); "
-            "reinstall recon if it was installed without it",
+            fix=f'reinstall "{_extra()}", which brings each converter\'s dependency',
         )
     return CollectionError(
         f"markitdown could not convert {what}: {exc}",

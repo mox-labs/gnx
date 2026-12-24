@@ -92,7 +92,7 @@ def test_registration_is_as_promised() -> None:
     assert str(inspect.signature(Registry.register_payload)) == (
         "(self, type_url: 'str', model: 'type[BaseModel]', summary: 'str' = '') -> 'Registry'"
     )
-    assert ENTRY_POINT_GROUP == "matrix.extensions"
+    assert ENTRY_POINT_GROUP == "gnx.extensions"
 
 
 def test_the_stable_needs_are_as_promised() -> None:

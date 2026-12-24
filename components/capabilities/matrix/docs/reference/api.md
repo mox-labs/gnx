@@ -1059,7 +1059,7 @@ type URLs. Any other point belongs to the origin that declared it first. Another
 declares an owned point again, with or without a port, is refused and quarantined whole; the
 owner, and code composing the registry directly, may.
 
-`load_extensions(registry, group="matrix.extensions") -> Registry` loads into `registry` the
+`load_extensions(registry, group="gnx.extensions") -> Registry` loads into `registry` the
 extensions installed in the group that declare a point of its `scope` (every one, when it has
 none); one that declares none of them is not imported. An entry point's **name is its
 extension's top-level package, a dot, and a point** it registers at or declares
@@ -1101,7 +1101,7 @@ process: the distribution the running code came from, whose version `__version__
   both. Code calling `register` directly is treated as the owner.
 
 `default_registry(*, discover=True, points=None) -> Registry` returns a registry scoped to
-`points` (`None`: every point) with the `matrix.extensions` extensions loaded that declare one
+`points` (`None`: every point) with the `gnx.extensions` extensions loaded that declare one
 of them. `MATRIX_POINTS` are matrix's six; `compose` and the documents built on it ask for
 those, `catalog` and `describe_extension` for every point. `discover=False` loads only
 matrix's built-ins, under the origin `matrix`.

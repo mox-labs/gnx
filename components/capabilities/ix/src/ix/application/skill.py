@@ -781,9 +781,11 @@ def _install(version: str, kinds: Kinds) -> str:
             "```",
             "",
             f"ix arrives as part of `{DISTRIBUTION}`, and `ix --version` prints that "
-            "distribution's version. Every agent and model runtime comes with it (`claude-sdk`, "
-            "`pydantic-ai`, `hardline`), and the OpenTelemetry SDK that exports spans over OTLP: "
-            "there are no extras.",
+            "distribution's version. The `pydantic-ai`, `hardline` and `mock` runtimes come "
+            "with it, and the OpenTelemetry SDK that exports spans over OTLP. An agent session "
+            f'on `claude-sdk` needs one extra: `uv tool install "{DISTRIBUTION}[claude]"`, or '
+            f'`uvx --from "{DISTRIBUTION}[claude]" ix ...`. Without it `ix plan` lists the '
+            "session under `Runnable: no`, with that line as the fix.",
             "",
             "What the runnable kinds need on the host; `ix plan` says under `Requires` which "
             "of these hold here:",
@@ -1439,7 +1441,7 @@ model and does not say how many named under
 
 A kind of your own is two parts, and needs no edit to ix: its declaration, a YAML file like these
 (in a lab's `kinds/` folder, or a package's at the `ix.kind` entry point), and its adapter,
-registered from the package's `matrix.extensions` entry point named for its top-level package
+registered from the package's `gnx.extensions` entry point named for its top-level package
 and `ix.extension.POINTS[family]` (`"acme.ix.sensor" = "acme.ix_ext:register"`) under the kind's
 type URL, with the needs it is built with (`launcher`, `runtimes`, `sessions`, `judge_models`).
 Everything an adapter is written against is in `ix.extension`: the ports, each need's Protocol,
