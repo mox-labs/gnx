@@ -4,7 +4,9 @@
 **A campaign shares nothing with another**, or the limit a clean run gives is false. Each has a
 seed of its own, drawn from the trial's, and a scratch directory of its own, which is its
 temporary directory and goes when it ends (:func:`scratch`); whatever a tool would remember
-from one search to the next (an example database, a corpus it grew) is kept in there.
+from one search to the next (an example database, a corpus it grew) is kept in there. An input
+that broke a program is run again from another, so that a failure that needs what the search left
+behind is not taken for one the input makes.
 
 **Whose failure.** A tool that is missing, breaks or runs out of time, and a search that tried
 nothing, are the harness's: nothing was searched, so there is neither a counterexample nor a

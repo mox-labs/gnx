@@ -178,6 +178,7 @@ class TestTheVerdict:
         assert found.outcome == "inconclusive"
         reason = found.findings[0].searches[0].reason
         assert "did not fail again" in reason and "xs=[9]" in reason and "seed 7" in reason
+        assert "what earlier inputs left behind" in reason
 
     def test_a_false_reading_with_no_counterexample_does_not_falsify(
         self, vocabulary: Vocabulary
@@ -252,6 +253,10 @@ class TestTheCampaign:
         for none in (0, None):
             with pytest.raises(ValidationError, match="tried no input"):
                 self._campaign(inputs_tried=none)
+
+    def test_one_whose_tool_counted_a_failure_did_not_show_that_the_property_held(self) -> None:
+        with pytest.raises(ValidationError, match="distinct_failures 1"):
+            self._campaign(distinct_failures=1)
 
     def test_whether_the_property_held_is_what_its_counterexamples_say(self) -> None:
         once, twice = _broke("a", repeated=False), _broke("bb")

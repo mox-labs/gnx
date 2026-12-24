@@ -105,8 +105,8 @@ sanitizer names or the exception raised, and with neither, the input's hash.
 
 **Failure behaviour.** The run holds what a probe returns to the facets its registration offers, each
 by name. One that is missing, was never offered or does not fit is the harness's failure (`facet`),
-and no sensor reads it. A campaign that says the property held and
-tried no input does not fit.
+and no sensor reads it. A campaign that says the property held does not fit when it tried no input,
+or when its `distinct_failures` is not 0.
 
 ## Fuzzing: `fuzz`, its types and its verdict
 
@@ -133,10 +133,15 @@ clean campaign: `tool_failed`, `timeout`, `no_inputs`, `campaign_failed`, `not_o
 
 **Stability: public, provisional.** Inspect has no published way to load a task by its name, so
 `inspect_side/read_inspect_task.py` calls the function `inspect eval` calls
-(`inspect_ai._eval.loader.load_tasks`), and a release of Inspect may move it: the plan then says the
-task cannot be loaded. Written against Inspect 0.3.298. Pinned by `tests/test_inspect.py`.
+(`inspect_ai._eval.loader.load_tasks`) and writes a sample as Inspect writes its log
+(`inspect_ai._util.json.to_json_str_safe`), and a release of Inspect may move either: the plan then
+says the task cannot be loaded. Written against Inspect 0.3.298. Pinned by `tests/test_inspect.py`.
 
 **The decision it hides.** How one sample is run once, and what its log says.
+
+**`sample_digest`** is over the sample as the task holds it: the input with its roles and the content of
+its images, the target, choices, setup and metadata, and the names of its files. What the files hold
+is not in it, since no log says it, and an image given as a URL is there by its address.
 
 **Failure behaviour.** The subject's: `solver_failed`, and `limit` for a sample stopped unscored. The
 harness's: `tool_missing`, `tool_failed`, `timeout`, `task_unread`, `no_sample`, `not_one_sample`,
@@ -377,8 +382,8 @@ is a `ValidationError` where it is built. What else is wrong is listed under `un
 ## The registered design and the plan digest
 
 **Stability: stable** (`ix.v2.registered-design`, version 2). Pinned by
-`tests/test_plan_digest.py`, which holds the digest of every checked-in example and of each
-built-in genre's `--skill` example.
+`tests/test_plan_digest.py`, which holds the digest of each checked-in example but
+`fuzz-api` and of each built-in genre's `--skill` example.
 
 **The decision it hides.** How ix's own records are named. A registration persists for the
 life of an experiment and its `plan_digest` gates every run of it, so both read a form built

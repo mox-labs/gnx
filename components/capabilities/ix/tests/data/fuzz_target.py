@@ -2,9 +2,11 @@
 flags, its corpus, its artifact file, its closing statistics and its exit codes. No real fuzzer
 is run by the tests that use it.
 
-The first argument says how it behaves: ``crash`` breaks on an input that starts with ``!``,
-``clean`` never breaks, ``once`` breaks while searching and not when given the input again,
-``dies`` exits with an error and no input, ``silent`` says nothing of what it tried.
+The first argument says how it behaves: ``crash`` breaks on an input that starts with ``!``, and
+``talks`` too, after it wrote a great deal; ``clean`` never breaks; ``once`` breaks while searching
+and not when given the input again; ``leftovers`` breaks only where a search was run before;
+``starts-once`` finds an input and then starts no more; ``dies`` exits with an error and no input;
+``silent`` says nothing of what it tried.
 """
 
 import hashlib
@@ -16,6 +18,7 @@ from pathlib import Path
 how, *rest = sys.argv[1:]
 flags = dict(a.lstrip("-").split("=", 1) for a in rest if a.startswith("-") and "=" in a)
 paths = [Path(a) for a in rest if not a.startswith("-")]
+LEFT = [Path("left"), Path(os.environ.get("TMPDIR", "."), "left")]
 
 
 def broken() -> None:
@@ -26,9 +29,18 @@ def broken() -> None:
 
 for path in paths:
     if path.is_file():  # one input, run once
+        if how == "starts-once":
+            print("cannot open shared object", file=sys.stderr)
+            sys.exit(1)
+        print(f"Running: {path}", file=sys.stderr)
         data = path.read_bytes()
-        if how == "crash" and data.startswith(b"!"):
+        if how == "talks":
+            print("parsing\n" * 20_000, file=sys.stderr)
+        if how in ("crash", "talks") and data.startswith(b"!"):
             broken()
+        if how == "leftovers" and any(left.exists() for left in LEFT):
+            broken()
+        print(f"Executed {path} in 0 ms", file=sys.stderr)
         sys.exit(0)
 
 corpus = paths[0]
@@ -44,7 +56,10 @@ if how == "dies":
 if how == "silent":
     sys.exit(0)
 print(f"INFO: Seed: {flags['seed']}\nstat::number_of_executed_units: {runs}", file=sys.stderr)
-if how in ("crash", "once"):
+if how == "leftovers":
+    for left in LEFT:
+        left.write_text("")
+if how in ("crash", "once", "leftovers", "starts-once", "talks"):
     data = b"!\x00\xff"
     name = f"crash-{hashlib.sha1(data).hexdigest()}"
     Path(flags["artifact_prefix"] + name).write_bytes(data)

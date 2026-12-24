@@ -68,15 +68,17 @@ the list as an `@example`, so that it is tried every time from then on.
 
 Each repeat is one **campaign**: a whole search, from a seed of its own.
 
-- **`falsified`** (exit 17). One campaign found an input that broke the property, and broke it again
-  when it was run alone in a new process. One is enough. The report gives the shortest.
+- **`falsified`** (exit 17). One campaign found an input that broke the property, and broke it each
+  of the 5 times it was run alone, in a new process and a fresh copy of the project. One is enough.
+  The report gives the shortest.
 - **`not falsified`** (exit 0). Every campaign ran, and none found anything. This does not say the
   property holds. It says how often a search like this one, at this effort, could still be finding
   something: if one campaign had a 26% chance or more, ten clean ones in a row would happen less
   than one time in twenty. Inputs this generator never makes are not covered at all.
 - **`inconclusive`** (exit 11). A campaign could not be carried out, or found an input that did not
-  break the property a second time. The reason says which. An input that failed once is worth a
-  look: something in the code depends on more than its input.
+  break the property every time it was run alone. The reason says which. An input that failed once is
+  worth a look: something in the code depends on more than its input, such as chance, or a file that
+  an earlier input left behind.
 
 The limit is for one probe alone. Two properties searched ten times each have a limit each, and
 nothing is said about the two together.
@@ -126,6 +128,9 @@ What `examples/fuzz-api`, a service that divides `a` by `b`, reports:
   it. When it dies in two campaigns or more, each on a service started afresh, the verdict is
   `falsified`, and the finding says how it ended and what it wrote. Once is `inconclusive`.
 
+A failure is sent again to the same service, as the search left it. If the `curl` line passes on a
+service just started, the failure needs something that earlier requests did.
+
 Search a service started for each campaign, as above. One that is already running (`http`), or an
 `environment` brought up once, carries what one campaign did into the next. The campaigns are then
 not independent, and ix gives no limit and says so.
@@ -152,18 +157,19 @@ of `corpus`. An input that breaks the target is bytes, so it is kept as a file u
 - **Atheris**: `command: [.venv/bin/python, fuzz_parse.py]`.
 
 This probe is tested against a small program that keeps libFuzzer's protocol: its flags, its
-artifact file, its closing statistics, its exit codes. **It has not been run against a target built
-with libFuzzer, Atheris or cargo-fuzz.** Try one campaign with `--exploratory --repeats 1` first, and
-look at `inputs_tried` in the readings.
+artifact file, the line it writes before it runs a file, its closing statistics, its exit codes. **It
+has not been run against a target built with libFuzzer, Atheris or cargo-fuzz.** Try one campaign with
+`--exploratory --repeats 1` first, and look at `inputs_tried` in the readings.
 
 ## What a campaign shares, and what it does not
 
 ix runs campaigns one at a time and gives each a seed drawn from the trial's, a temporary directory,
 and a fresh copy of the project (`property`) or a scratch directory (the other two). Example
-databases are off. For `property`, the test's own `max_examples`, `derandomize` and `@seed` are
-replaced, since a fixed seed would make every campaign the same search; Hypothesis turns
-`derandomize` on by itself where the variable `CI` is set. The test's strategies, `@example`s and
-the `deadline` it sets are kept.
+databases are off. For `property`, the `max_examples`, `derandomize`, `phases` and `@seed` of the test
+or its profile are replaced, since a fixed seed would make every campaign the same search, and a test
+told to try its `@example`s alone would search nothing; Hypothesis turns `derandomize` on by itself
+where the variable `CI` is set. The test's strategies, `@example`s and the `deadline` it sets are
+kept. An `@example` that fails is a counterexample, and none counts in `inputs_tried`.
 
 ix cannot see state your code keeps elsewhere: a database, a file outside the project, a service it
 calls. Where there is some, the limit is not to be relied on.

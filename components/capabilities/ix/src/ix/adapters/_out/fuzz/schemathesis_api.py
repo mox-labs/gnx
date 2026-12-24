@@ -3,7 +3,8 @@
 Schemathesis reads the API's own specification (OpenAPI or GraphQL), sends requests made from
 it, and holds each answer to ``checks``. ix reads its JSON report and the crash file it writes
 for each different failure, never its terminal text. Each crash is then sent again by
-``schemathesis replay``, in a new process, and counts when the check fails again.
+``schemathesis replay``, in a new process, and counts when the check fails again. It is sent to
+the same service, as the search left it: only the subject could start it afresh.
 
 **Requests go to the subject and nowhere else.** Left to itself Schemathesis sends them where
 the specification is served, and for one in a file asks where; ``--origin`` gives the subject's
@@ -16,8 +17,8 @@ keeps, its crash files included, is in the campaign's scratch directory.
 configuration file as the names of variables, which it reads from its own environment, and each
 is among the names it hides in what it writes.
 
-Whose failure: a run that ends in an error (no specification, no answer), that stopped early, or
-that tested no operation is the harness's.
+Whose failure: a run that ends in an error (no specification, no answer), that stopped early,
+that tested no operation, or that counts a failure and writes no crash file is the harness's.
 """
 
 from __future__ import annotations
@@ -186,12 +187,19 @@ class ApiFuzzProbe:
                     return again.code == FAILED
 
                 found.append(_counterexample(held, hidden, repeated=await fails_again(replay)))
+        failures = int(seen["test_cases"]["unique_failures"])
+        if not found and (failures or ended.code):
+            raise HarnessError(
+                "tool_failed",
+                f"schemathesis exited {ended.code} (unique failures: {failures}) and kept no "
+                f"request that failed, so none could be sent again: {said}",
+            )
         return record(
             tool="schemathesis",
             version=str(seen.get("schemathesis_version", "")),
             seed=seed,
             inputs_tried=int(seen["test_cases"]["generated"]),
-            distinct_failures=int(seen["test_cases"]["unique_failures"]),
+            distinct_failures=failures,
             counterexamples=found,
             notes=[
                 f"schemathesis warned {name} of {', '.join(map(str, about))}"

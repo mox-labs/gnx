@@ -1219,16 +1219,17 @@ def _observations(data: _Data, base: Analysis, primary: _Measure) -> Analysis:
     )
 
 
+#: What is said of an input that broke the property while searching, and not when run again.
+_ONCE: Final = "a counterexample did not fail again when run alone"
+
+
 def _unread(reading: Reading) -> str:
     """Why a campaign's reading decides nothing: what it found did not fail again (its detail's
     ``unrepeated``), or it could not be read."""
     once, failure = reading.detail.get("unrepeated"), reading.failure
     if once is not None:
         found = Counterexample.model_validate(once)
-        return (
-            f"a counterexample did not fail again when run again ({found.failure} on "
-            f"{found.input}; seed {reading.detail.get('seed')})"
-        )
+        return f"{_ONCE} ({found.failure} on {found.input}; seed {reading.detail.get('seed')})"
     why = "no reading" if failure is None else failure.message or failure.reason
     return f"{reading.metric} could not be read ({why})"
 
@@ -1291,6 +1292,8 @@ def _searched(data: _Data, who: _SubjectInCell, metric: str, probe: str) -> Sear
         )
     if unread:
         why = "; ".join(dict.fromkeys(unread))
+        if _ONCE in why:
+            why += ". It may fail only sometimes, or need what earlier inputs left behind"
         return seen.model_copy(
             update={"reason": f"{len(unread)} of {_campaigns(planned)} showed nothing: {why}"}
         )
