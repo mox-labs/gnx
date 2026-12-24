@@ -270,20 +270,20 @@ def model_in(field: FieldInfo) -> tuple[type[BaseModel] | None, bool]:
     return (one, keyed) if isinstance(one, type) and issubclass(one, BaseModel) else (None, False)
 
 
-def inside(field: FieldInfo, value: Any) -> dict[str, tuple[type[BaseModel], Mapping[str, Any]]]:
-    """Each mapping in ``value`` that ``field`` reads as a model, by its key; by ``""`` for the
+def inside(field: FieldInfo, value: Any) -> dict[Any, tuple[type[BaseModel], Mapping[str, Any]]]:
+    """Each mapping in ``value`` that ``field`` reads as a model, by its key; by None for the
     value itself. None where any of it is something else: the option is then one value."""
     model, keyed = model_in(field)
     if model is None or not isinstance(value, Mapping):
         return {}
-    held = value if keyed else {"": value}
+    held = value if keyed else {None: value}
     whole = all(isinstance(one, Mapping) for one in held.values())
-    return {str(key): (model, one) for key, one in held.items()} if whole else {}
+    return {key: (model, one) for key, one in held.items()} if whole else {}
 
 
-def together(field: FieldInfo, parts: Mapping[str, Any]) -> Any:
+def together(field: FieldInfo, parts: Mapping[Any, Any]) -> Any:
     """What :func:`inside` took apart, put together again."""
-    return parts if model_in(field)[1] else parts[""]
+    return parts if model_in(field)[1] else parts[None]
 
 
 class Option(NamedTuple):
@@ -306,7 +306,7 @@ def walk(model: type[BaseModel], written: Mapping[str, Any], at: str = "") -> It
     for name, field in model.model_fields.items():
         models = inside(field, written.get(name))
         for key, (inner, held) in models.items():
-            yield from walk(inner, held, f"{at}{name}.{key}{'.' if key else ''}")
+            yield from walk(inner, held, f"{at}{name}." + ("" if key is None else f"{key}."))
         if not models:
             yield Option(f"{at}{name}", name, field, written)
 
@@ -337,7 +337,7 @@ def defaults(model: type[BaseModel], written: Mapping[str, Any]) -> Filled:
         else:
             held = inside(field, written[name]).items()
             left = {key: more for key, (of, one) in held if (more := defaults(of, one))}
-            value = left if model_in(field)[1] else left.get("")
+            value = left if model_in(field)[1] else left.get(None)
         if value not in (None, {}):
             found[name] = value
     return found
@@ -546,9 +546,11 @@ def read(
         by = marked(field, DefaultBy)
         if name not in given and by and (value := _followed(model, by, given)) is not None:
             given[name] = value
-        reads: dict[str, Read] = {}
+        reads: dict[Any, Read] = {}
         for key, (of, one) in inside(field, given.get(name)).items():
-            at, holder = (f"{name}.{key}", f"{name} {key!r}") if key else (name, f"option {name!r}")
+            at, holder = f"{name}.{key}", f"{name} {key!r}"
+            if key is None:
+                at, holder = name, f"option {name!r}"
             reads[key] = read(of, one, f"{path}.{at}", holder, whole=whole)
             problems += reads[key].problems
         if reads:
@@ -637,7 +639,8 @@ def _problems(
         if item["type"] == "extra_forbidden":
             kind, got = "option_unknown", key
             allowed = tuple(model.model_fields) if len(keys) == 1 else ()
-            said = f"takes no option {key!r}; it takes {', '.join(allowed) or 'none'}"
+            said = f"takes no option {key!r}"
+            said += f"; it takes {', '.join(allowed) or 'none'}" if len(keys) == 1 else ""
             fix = f"remove {key!r} or correct its spelling"
             fix += f" (options: {', '.join(allowed)})" if allowed else ""
             fix += f"; prefix a note with {NOTE_PREFIX!r}"

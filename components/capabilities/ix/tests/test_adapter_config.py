@@ -218,6 +218,10 @@ class TestWhatIsWritten:
         ).problems
         assert unknown.allowed == ("command", "cwd", "up_in")
         assert unknown.message.startswith("services 'db' takes no option 'cdw'")
+        beside = {"services": {"db": {"command": ["x"], "cdw": "."}, "up": 3}}
+        found = {p.path: p.message for p in _read(StackConfig, beside).problems}
+        assert set(found) == {"probes.0.services.db.cdw", "probes.0.services.up"}
+        assert "takes none" not in found["probes.0.services.db.cdw"]
 
     def test_a_branch_of_a_union_is_no_key_of_what_was_written(self) -> None:
         class Either(Config):
@@ -359,6 +363,10 @@ class TestDefaults:
         assert looped["loop"] == {"prompt": "{failed}"}
         assert defaults(StackConfig, {"services": {"db": {"cwd": "x"}, "up": {}}}) == {
             "services": {"db": {"up_in": "30s"}, "up": {"cwd": ".", "up_in": "30s"}}
+        }
+        numbered = {"services": {0: {"command": ["x"]}}}
+        assert merged(defaults(StackConfig, numbered), numbered) == {
+            "services": {0: {"command": ["x"], "cwd": ".", "up_in": "30s"}}
         }
 
     def test_what_is_written_wins_key_by_key(self) -> None:
