@@ -33,6 +33,7 @@ from recon.core.domain.changes import CHANGES_SUFFIX, changes_output
 from recon.core.domain.collector import Run
 from recon.core.domain.credentials import env_name
 from recon.core.domain.documents import SourcedValue
+from recon.core.domain.errors import ReconError
 from recon.core.domain.models import (
     DEFAULT_BURST,
     DEFAULT_RPS,
@@ -324,7 +325,9 @@ def build_plan(
         raw.get("subscriptions"), "subscriptions", SubscriptionSpec, problems
     )
     problems[:] = [_named_by_type(problem, plugins) for problem in problems]
-    found, values, uses = _subscription_problems(subscriptions, changing, dict(entries), plugins)
+    found, values, uses = _subscription_problems(
+        subscriptions, changing, dict(entries), plugins, warnings
+    )
     problems += found
     provenance += values
 
@@ -1803,13 +1806,15 @@ def _subscription_problems(
     changing: Mapping[str, int],
     entries: Mapping[int, CollectorEntry],
     plugins: Plugins,
+    warnings: list[Problem],
 ) -> tuple[list[Problem], list[SourcedValue], dict[str, Uses]]:
     """What is wrong in ``subscriptions:``; each one's settings, with where they came from; and
     what each ``deliver:`` uses of this host, by its path. Wrong are a name given twice, a
     ``deliver:`` its deliverer does not take, an output no entry with ``changes:`` makes, and a
     ``match:`` field no change row has (ruling R2: checked against the change row's schema here,
     at plan time): ``op``, ``key.<field>`` of the entry's ``changes.key``, or
-    ``record.<field>``, one of its ``normalize:`` columns when it has some."""
+    ``record.<field>``, one of its ``normalize:`` columns when it has some. A deliverer that
+    cannot say what it uses is one of ``warnings``: its own rows wait, and nothing else."""
     problems: list[Problem] = []
     values: list[SourcedValue] = []
     uses: dict[str, Uses] = {}
@@ -1852,7 +1857,13 @@ def _subscription_problems(
             if settings is not None:
                 installed = plugins.deliverers[deliver.type]
                 values += _delivered(f"{at}.deliver", deliver, installed, settings)
-                uses[f"{at}.deliver"] = installed.declared.uses(settings)
+                try:
+                    uses[f"{at}.deliver"] = installed.uses(settings)
+                except ReconError as exc:
+                    warnings.append(
+                        Problem(path=f"{at}.deliver.type", message=exc.message,
+                                kind="plugin_broken", fix=exc.fix or "", got=deliver.type)
+                    )  # fmt: skip
         if subscription.output not in changing:
             problems.append(
                 Problem(

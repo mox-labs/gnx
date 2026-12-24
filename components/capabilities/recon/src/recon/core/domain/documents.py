@@ -434,8 +434,9 @@ class SubscriptionFailing(Document):
 class SubscriptionStatus(Document):
     """A subscription of a mission: the ``output`` it reads, whether the config declares it
     (one it no longer does is listed while something is kept of it, which ``recon unsubscribe``
-    removes), the cursor it acked last (null: nothing yet, so it reads from the first archive)
-    and when, the row that failed last, and how many dead letters it keeps."""
+    removes), the cursor it acked last (null: nothing yet, so it reads from the first archive, or
+    a ``subscription_unreadable`` warning says what is kept cannot be read) and when, the row that
+    failed last, and how many dead letters it keeps."""
 
     name: str
     output: str | None

@@ -28,6 +28,12 @@
 - A plan whose `subscriptions:` holds an entry that does not parse says `complete: false`.
 - A config type may give a refusal's `fix` in its `PydanticCustomError`'s context, and the plan's
   problem carries it.
+- **`type_url:` is any versioned type URL of gnx's grammar**: a namespace with a hyphen
+  (`acme-tools.v1.records`), a version such as `v1beta1` and a resource of several segments are taken.
+  Refused, where they were not: version `v0`, and a segment that is a component kind's name
+  (`capability`, `skill`, `flow`, `agent`).
+- An extension that registers a `config` which lets unknown keys through is refused whole, by the
+  registry, where that one entry was left out.
 
 ### Fixed
 
@@ -37,6 +43,16 @@
   4.5 s, 3 s of it the waits between the sends. The bound is now on the whole send, looking the
   host up and every redirect included, for every collector that asks over HTTP, and for an `sse`
   stream until its headers have come.
+- **What is kept of a subscription that cannot be read is an error**, naming the file and the way out.
+  A state file cut short was read as nothing acked, so every row kept was given again and the failing
+  row's attempts began again. `recon status` warns of one (`subscription_unreadable`), and a delivery
+  goes on to the next subscription.
+- **Nothing is given once `deliver.deadline` has passed.** A row found after it was given with a
+  millisecond to take it, which cost a healthy row an attempt, and so was the summary of a count the
+  deadline had ended. Counting the rest now takes at most half the time left, so what it counted can
+  be given.
+- **`deliver.timeout` and `deliver.deadline` are bounded as a source's `timeout` is**: `1e12` planned,
+  and then failed every delivery with an `OverflowError`.
 
 ## 0.23.0 — 2026-12-24
 

@@ -49,11 +49,11 @@ class Deliverers:
 
     def giving(self, mission: str, spec: DeliverSpec) -> Give:
         """What gives a delivery as ``spec`` says, its settings the ones the plan accepted.
-        Raises ReconError when its deliverer cannot be built."""
+        Raises ReconError when its deliverer cannot be built, or say what it uses."""
         installed = self.installed[spec.type]
         settings = installed.settings.model_validate(spec.settings)
         readable = ScopedEnv(
-            self.env, installed.declared.uses(settings).env, f"deliverer {spec.type!r}",
+            self.env, installed.uses(settings).env, f"deliverer {spec.type!r}",
             "report it to the package that registers it: its uses() must name {}",
         )  # fmt: skip
         program_env = {name: self.env[name] for name in PROGRAM_ENV if name in self.env}

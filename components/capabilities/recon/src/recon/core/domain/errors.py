@@ -213,6 +213,8 @@ PROBLEM_KINDS: tuple[str, ...] = (
     "changes_retired",
     # a subscription whose unacked change rows hold back archives retain: would remove
     "subscription_behind",
+    # a subscription of which what is kept (its acked cursor) cannot be read
+    "subscription_unreadable",
     # a range's backlog past one run, nothing new past settle, a fixed range collected to its
     # end, a --range over source time already committed
     "range_behind",

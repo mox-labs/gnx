@@ -142,8 +142,8 @@ One delivery of one subscription:
 
 1. holds the subscription (`busy`: skipped this time, a `subscription_busy` warning);
 2. gives the rows its `match:` keeps, one at a time, each acked once it is delivered (a command exits 0, a URL answers 2xx), at most `max_per_tick` of them;
-3. counts the rest it can before `deadline`, and gives them as one row, `kind: summary`, with their exact `count`: 500 new messages are 10 rows and one summary of 490, eleven runs or requests, never 500;
-4. stops when the deadline comes; what is left is the next delivery's (`more`).
+3. counts the rest it can in half the time left before `deadline`, and gives them in the other half as one row, `kind: summary`, with their exact `count`: 500 new messages are 10 rows and one summary of 490, eleven runs or requests, never 500;
+4. stops when the deadline comes; what is left is the next delivery's (`more`), and a row the deadline kept from being given has lost no attempt.
 
 A row that is not delivered (a command that exits other than 0 or cannot start, a URL that answers other than 2xx or not at all, anything past `timeout`) is not acked: it holds the rows after it until the next delivery, which gives it again, a `delivery_failed` warning each time, the reason in the run's `failing.error`. After `attempts` it is set aside as a **dead letter** and the rows after it go on, a `delivery_dead_lettered` warning: a poison row never holds a subscription for good. A summary that fails is counted again next time. The delivery itself never fails: each run's outcome is in its document and its warnings, and `recon deliver` exits 0.
 
@@ -240,12 +240,15 @@ The dead letters keep 1 MiB, and the 1 MiB before them in `<name>.dead.jsonl.1`.
 | a `type:` no package registers | plan problem `name_unknown` at `subscriptions.<i>.deliver.type`, `allowed` the deliverers installed | name one, or install the package that registers it |
 | a `command:` that is not an absolute path (`notify-send`, `./bin/notify`) | plan problem `invalid_value` at `subscriptions.<i>.deliver.command` | its absolute path (`command -v <name>` finds it) |
 | `command:` written as a list | plan problem `wrong_shape` at `subscriptions.<i>.deliver.command` | the program as `command:`, its arguments as `args:` |
-| a `url:` that is neither `https` nor `http` to this machine, or that holds a user name or password | plan problem `invalid_value` at `subscriptions.<i>.deliver.url` | an `https` URL |
+| a `url:` that is neither `https` nor `http` to this machine, or that holds a user name, a password, a space or a line break | plan problem `invalid_value` at `subscriptions.<i>.deliver.url` | an `https` URL |
+| a `timeout` or `deadline` longer than this platform's timers take (`1e12`) | plan problem `invalid_value` at the key | the seconds it may take |
 | a `secret:` that is not a reference | plan problem `invalid_value` at `subscriptions.<i>.deliver.secret`, which never quotes it | `env:NAME` or `file:PATH` |
 | a variable `deliver:` names that is not set, or, in a scheduled mission, that a tick will not have | `env_unset` and `env_unscheduled` warnings in the plan, at the key | set it; for a schedule, `file:PATH` |
+| a deliverer whose `uses` raises | `plugin_broken` warning at `subscriptions.<i>.deliver.type`; its rows wait (`delivery_failed`), and every other subscription goes on | fix or reinstall its package |
 | a `deliver.fields` entry `normalize:` does not make | plan problem `name_unknown` at `subscriptions.<i>.deliver.fields.<j>` | name a column of `normalize:` |
 | a subscription the config does not declare | `not_found` (4), `allowed` those it does | name one of them |
 | an ack before the one acked, or of a foreign cursor | `usage` (2) | ack the cursor of a later read of this subscription |
+| what is kept of it (`<name>.json`) that cannot be read | `usage` (2) from `subscribe` and `ack`, a `delivery_failed` warning from a delivery, a `subscription_unreadable` one from `status`, each naming the file | put back what it held; or `recon unsubscribe` removes it, and its rows are given again |
 | another consumer holds it | `busy` (11), `details.pid` | let it finish, then run the command again |
 | `--subscription` naming one with no `deliver:` | `usage` (2) | `recon subscribe` it, or give it `deliver:` |
 | a row that was not delivered | `delivery_failed` warning, at `subscriptions.<i>.deliver`, `got` the row's id | read `failing.error` (untrusted), mend what `deliver:` names; it is given again next time |

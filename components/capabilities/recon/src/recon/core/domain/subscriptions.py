@@ -20,6 +20,7 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from recon.core.domain.clock import LONGEST_WAIT
 from recon.core.domain.missions import MISSION_NAME
 
 #: A field of a change row that ``match:`` may name as it is; the others are named in it.
@@ -63,9 +64,9 @@ class DeliverSpec(BaseModel):
     gives one at a time, the rest given as one row counting them; ``attempts``, how many times
     a row that fails is given, one a delivery, before it is set aside as a dead letter, so it
     never holds the rows after it; ``deadline``, the seconds one delivery may take; ``timeout``,
-    the seconds giving one row may take; and ``max_chars``, the most characters each string of a
-    row keeps. Every key beside these is the deliverer's own, kept in :attr:`settings` and
-    validated by its config type at plan time."""
+    the seconds giving one row may take, neither longer than the platform's timers take; and
+    ``max_chars``, the most characters each string of a row keeps. Every key beside these is the
+    deliverer's own, kept in :attr:`settings` and validated by its config type at plan time."""
 
     model_config = ConfigDict(frozen=True, extra="allow")
 
@@ -73,8 +74,8 @@ class DeliverSpec(BaseModel):
     fields: list[str] = []
     max_per_tick: int = Field(default=MAX_PER_TICK, ge=1)
     attempts: int = Field(default=ATTEMPTS, ge=1)
-    deadline: float = Field(default=DELIVER_DEADLINE_S, gt=0, allow_inf_nan=False)
-    timeout: float = Field(default=DELIVER_TIMEOUT_S, gt=0, allow_inf_nan=False)
+    deadline: float = Field(default=DELIVER_DEADLINE_S, gt=0, le=LONGEST_WAIT, allow_inf_nan=False)
+    timeout: float = Field(default=DELIVER_TIMEOUT_S, gt=0, le=LONGEST_WAIT, allow_inf_nan=False)
     max_chars: int = Field(default=MAX_CHARS, ge=1)
 
     @property

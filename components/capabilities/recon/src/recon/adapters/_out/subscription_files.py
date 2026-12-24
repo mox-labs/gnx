@@ -77,9 +77,18 @@ class SubscriptionFiles:
 
     def state(self, mission: str, name: str) -> SubscriptionState | None:
         path = self._home(mission, name) / f"{name}.json"
-        with contextlib.suppress(FileNotFoundError, ValueError):
+        try:
             return SubscriptionState.model_validate_json(path.read_bytes())
-        return None
+        except FileNotFoundError:
+            return None
+        except (OSError, ValueError) as exc:
+            why = exc.strerror if isinstance(exc, OSError) else "it holds no subscription's state"
+            raise UsageError(
+                f"{path} cannot be read ({why}), so what subscription {name} acked is not known",
+                fix=f"make it readable, or put back what it held; or `recon unsubscribe {mission} "
+                f"{name}` removes it, and its rows are given again from the first archive",
+                details={"subscription": name, "path": str(path)},
+            ) from exc
 
     def keep(self, mission: str, name: str, state: SubscriptionState) -> None:
         home = self._home(mission, name)

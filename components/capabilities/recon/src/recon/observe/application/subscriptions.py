@@ -537,7 +537,7 @@ class Subscriptions:
         holds it."""
         self._store.hold(name, subscription)
         try:
-            state = self._store.state(name, subscription)
+            state = self._readable(name, subscription)
             removed = self._store.remove(name, subscription)
         finally:
             self._store.release(name, subscription)
@@ -552,7 +552,7 @@ class Subscriptions:
         declared = {s.name: s for s in plan.config.subscriptions} if plan and plan.config else {}
         listed = []
         for each in sorted(set(declared) | set(self._store.names(name))):
-            state = self._store.state(name, each)
+            state = self._readable(name, each)
             spec = declared.get(each)
             listed.append(
                 SubscriptionStatus(
@@ -566,6 +566,27 @@ class Subscriptions:
                 )
             )
         return listed
+
+    def _readable(self, name: str, subscription: str) -> SubscriptionState | None:
+        """What is kept of the subscription, None too when it cannot be read: for what removes
+        it, or says elsewhere that it cannot."""
+        try:
+            return self._store.state(name, subscription)
+        except UsageError:
+            return None
+
+    def unreadable(self, name: str) -> list[Problem]:
+        """A ``subscription_unreadable`` warning for each of which what is kept cannot be read."""
+        warnings = []
+        for each in self._store.names(name):
+            try:
+                self._store.state(name, each)
+            except UsageError as exc:
+                warnings.append(
+                    Problem(path="", message=exc.message, kind="subscription_unreadable",
+                            fix=exc.fix or "", got=each)
+                )  # fmt: skip
+        return warnings
 
     def held(
         self, name: str, prepared: Prepared, stream: str | None
@@ -655,7 +676,7 @@ class Subscriptions:
             )  # fmt: skip
             warning = Problem(path=at, message=f"subscription {spec.name} was not delivered: {exc}",
                               kind="delivery_failed", fix=fix, got=spec.name)  # fmt: skip
-            state = self._store.state(name, spec.name)
+            state = self._readable(name, spec.name)
             return DeliveryRun(subscription=spec.name, output=spec.output, more=True,
                                cursor=state.cursor if state else None), [warning]  # fmt: skip
         finally:
@@ -809,6 +830,9 @@ class _Delivery:
                 break
             row, before, after = found.row, found.before, found.after
             done = self._give(self._change(row))
+            if done is None:
+                position, more = before, True
+                break
             if done.ok:
                 delivered += 1
                 position, failing = after, None
@@ -877,16 +901,17 @@ class _Delivery:
                 return _Next(None, at, at, self._retired)
 
     def _coalesce(self, position: Position | None) -> tuple[Position | None, int, bool]:
-        """The rows past ``max_per_tick``, counted as far as the deadline lets, given as one
-        row counting them; the position after them once it is, how many, and whether rows are
-        left for the next delivery."""
+        """The rows past ``max_per_tick``, counted for up to half the time left to the deadline
+        and given in the rest as one row counting them; the position after them once it is, how
+        many, and whether rows are left for the next delivery."""
         at = position
         count = 0
         first: ChangeRow | None = None
         last: ChangeRow | None = None
         cut = False
+        kept_to_give = self._left() / 2
         while True:
-            if self._left() <= 0:
+            if self._left() <= kept_to_give:
                 cut = True
                 break
             read = self._read(at, _COUNT_ROWS)
@@ -902,6 +927,8 @@ class _Delivery:
             return at, 0, cut
         summary = self._summary(first, last, count)
         done = self._give(summary)
+        if done is None:
+            return position, 0, True
         if not done.ok:
             self._warnings.append(
                 Problem(
@@ -919,10 +946,14 @@ class _Delivery:
         self._keep(at, None)
         return at, count, cut
 
-    def _give(self, delivery: Delivery) -> Delivered:
-        """How giving ``delivery`` ended. Whatever a deliverer raises is the row's failed
-        attempt, never the delivery's (or a tick's) end."""
-        timeout = max(0.001, min(self._deliver.timeout, self._left()))
+    def _give(self, delivery: Delivery) -> Delivered | None:
+        """How giving ``delivery`` ended; None when the deadline has passed, so it was not
+        given and has lost no attempt. Whatever a deliverer raises is the row's failed attempt,
+        never the delivery's (or a tick's) end."""
+        left = self._left()
+        if left <= 0:
+            return None
+        timeout = min(self._deliver.timeout, left)
         try:
             done = self._give_to(delivery, timeout)
             if not isinstance(done, Delivered):
