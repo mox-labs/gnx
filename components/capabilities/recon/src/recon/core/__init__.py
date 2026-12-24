@@ -17,6 +17,9 @@ from recon.core.application.collection import (
     ended_of,
     once_each,
 )
+from recon.core.application.collectors import (
+    ScopedEnv,
+)
 from recon.core.application.plan import (
     Plan,
     PlannedStream,
@@ -47,6 +50,14 @@ from recon.core.domain.changes import (
 )
 from recon.core.domain.clock import (
     Clock,
+)
+from recon.core.domain.credentials import (
+    Credentials,
+)
+from recon.core.domain.deliverer import (
+    Delivered,
+    Deliverer,
+    InstalledDeliverer,
 )
 from recon.core.domain.documents import (
     Act,
@@ -88,6 +99,9 @@ from recon.core.domain.documents import (
     survey_failure,
 )
 from recon.core.domain.errors import EXIT_CODES, ConfigError, NotFoundError, ReconError, UsageError
+from recon.core.domain.http import (
+    Post,
+)
 from recon.core.domain.missions import (
     MISSION_NAME,
     ConfigFile,
@@ -131,6 +145,7 @@ from recon.core.domain.stream import (
     window_opened,
 )
 from recon.core.domain.subscriptions import (
+    DeliverSpec,
     SubscriptionSpec,
     match_field,
 )
@@ -162,15 +177,20 @@ __all__ = [
     "Committed",
     "ConfigError",
     "ConfigFile",
+    "Credentials",
     "DAY_S",
     "EVERY_ALLOWED",
     "DeletesWithheld",
     "DeliverDocument",
+    "DeliverSpec",
+    "Delivered",
+    "Deliverer",
     "Delivery",
     "DeliveryRun",
     "EXIT_CODES",
     "EventCallback",
     "Hold",
+    "InstalledDeliverer",
     "Interval",
     "Landed",
     "MISSED_GRACE_S",
@@ -185,6 +205,7 @@ __all__ = [
     "PlanWrites",
     "PlannedStream",
     "Platform",
+    "Post",
     "Prepared",
     "READ_MAX_BYTES",
     "READ_MAX_RECORDS",
@@ -202,6 +223,7 @@ __all__ = [
     "ScheduleSpec",
     "ScheduleStatus",
     "SchedulesDocument",
+    "ScopedEnv",
     "Skipped",
     "Snapshot",
     "SourceEntry",

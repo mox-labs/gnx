@@ -27,7 +27,7 @@ A lighter install: 90 packages and about 146 MB, where 0.0.2 installed 117 and a
   Model)`, which is `registry.register("payload-type", kind, Model)`.
 - **Upgrading from 0.0.2:** install `gnx-sdk[all]` to keep what you had.
 
-Holds gnx 0.4.0, matrix 0.14.0, hardline 0.5.0, ix 0.13.0, ix-cosmic-ray 0.2.3, recon 0.23.0,
+Holds gnx 0.4.0, matrix 0.14.0, hardline 0.5.0, ix 0.13.0, ix-cosmic-ray 0.2.3, recon 0.24.0,
 dao 0.2.0.
 
 ## 0.0.2 — 2026-12-14

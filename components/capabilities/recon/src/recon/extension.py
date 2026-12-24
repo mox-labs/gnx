@@ -23,6 +23,10 @@ entry point (or in-process, ``recon.open(extensions=[register])``)::
 ``converter``          a :class:`Converter`, as ``build()``: how a body's media type
                        becomes values recon finds records in
 ``transform``          a callable, as ``build()``: a normalize spec's ``$name``
+``deliverer``          a :class:`Deliverer`, as ``build(**needs)`` with the needs it
+                       names (:data:`DELIVERER_NEEDS`); its ``config`` is the schema of
+                       its own keys in a subscription's ``deliver:``, handed to both
+                       members
 =====================  =============================================================
 
 A collector type gives :data:`Item` s (:class:`Body`, :class:`Record`, :class:`PageMark`,
@@ -30,6 +34,9 @@ A collector type gives :data:`Item` s (:class:`Body`, :class:`Record`, :class:`P
 shapes the records, for every type, so a type never applies ``normalize:`` or writes a capture
 itself. What else a type can do is an optional protocol of its own, found with ``isinstance``:
 :class:`Paged` (recon drives its crawl) and :class:`Preflight` (a checked dry run asks it).
+
+A deliverer is given a :class:`Delivery` and says how giving it ended (:class:`Delivered`);
+which rows, how often and what then is recon's, for every deliverer.
 
 What a ``check`` finds is a list of :class:`gnx.problems.Problem`, the record every component
 shares.
@@ -69,8 +76,19 @@ from recon.core.domain.collector import (
 )
 from recon.core.domain.credentials import Credentials
 from recon.core.domain.deadline import Deadline
+from recon.core.domain.deliverer import DELIVERER_NEEDS, Delivered, Deliverer, Uses
+from recon.core.domain.documents import Delivery
 from recon.core.domain.errors import CollectionError, NoRecordsError
-from recon.core.domain.http import REDACTED, HttpResponse, LiveBody, Requester, reported_url
+from recon.core.domain.http import (
+    REDACTED,
+    HttpResponse,
+    LiveBody,
+    Post,
+    Reply,
+    Requester,
+    post_refusal,
+    reported_url,
+)
 from recon.core.domain.models import CollectorEntry, SourceEntry
 from recon.core.domain.paginate import PaginateSpec
 from recon.core.domain.ratelimit import RateLimiter
@@ -84,9 +102,11 @@ POINTS = {
     "source": "recon.source",
     "converter": "recon.converter",
     "transform": "recon.transform",
+    "deliverer": "recon.deliverer",
 }
 
 __all__ = [
+    "DELIVERER_NEEDS",
     "NEEDS",
     "POINTS",
     "REDACTED",
@@ -100,6 +120,9 @@ __all__ = [
     "Converter",
     "Credentials",
     "Deadline",
+    "Delivered",
+    "Deliverer",
+    "Delivery",
     "Dropped",
     "Effect",
     "Gap",
@@ -114,10 +137,12 @@ __all__ = [
     "Paged",
     "PlainKind",
     "Position",
+    "Post",
     "Preflight",
     "RateLimiter",
     "Record",
     "RecordsKind",
+    "Reply",
     "Requester",
     "Requirement",
     "Run",
@@ -127,6 +152,8 @@ __all__ = [
     "Telemetry",
     "Transform",
     "Truncated",
+    "Uses",
+    "post_refusal",
     "reported_url",
     "source_needed",
 ]

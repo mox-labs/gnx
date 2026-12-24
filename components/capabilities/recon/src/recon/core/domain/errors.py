@@ -204,7 +204,7 @@ PROBLEM_KINDS: tuple[str, ...] = (
     "env_unscheduled",
     # a scheduled mission's npx or uvx package with no exact version: fetched anew every tick
     "package_unpinned",
-    # a subscription's delivery: a row its command failed, given again at the next; a row set
+    # a subscription's delivery: a row that failed, given again at the next; a row set
     # aside after its last attempt, so the rows after it go on; the subscription held by
     # another consumer; archives retain: removed before their rows were delivered
     "delivery_failed",

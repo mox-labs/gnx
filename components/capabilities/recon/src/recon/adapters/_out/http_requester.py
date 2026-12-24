@@ -1,4 +1,4 @@
-"""HttpRequester — the only adapter that imports httpx2.
+"""HttpRequester — the only adapter that imports httpx2 — and :func:`post`, the Post port over it.
 
 Rate limiting lives here, not in collectors. Every send, a retry included, acquires a token
 for its source before it goes, so no caller can forget the limit and a failing source is
@@ -64,20 +64,23 @@ from __future__ import annotations
 import contextlib
 import itertools
 import math
+import queue
 import socket
+import threading
 from datetime import UTC
 from email.utils import parsedate_to_datetime
 from typing import TYPE_CHECKING, Any
+from urllib.parse import urlsplit
 
 import httpx2
 from tenacity import Retrying, retry_if_exception, stop_after_attempt, wait_exponential
 
 from recon.core.domain.errors import CollectionError, ErrorKind
-from recon.core.domain.http import LONG_LINE, HttpResponse, reported_url
+from recon.core.domain.http import LONG_LINE, HttpResponse, Reply, post_refusal, reported_url
 from recon.core.domain.telemetry import HTTP_REQUEST, Telemetry
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterator
+    from collections.abc import Callable, Iterator, Mapping
     from datetime import datetime
 
     from recon.core.domain.clock import Clock
@@ -692,3 +695,55 @@ class HttpRequester:
             yield _LiveBody(resp, source, shown, max_line)
         finally:
             resp.close()
+
+
+def post(url: str, body: bytes, headers: Mapping[str, str], *, timeout_s: float) -> Reply:
+    """:class:`~recon.core.domain.http.Post` over a client of its own.
+
+    httpx2 times each read, so a reply sent a byte at a time would hold its caller for as long
+    as the receiver liked (measured: 9 s for a timeout of 0.5 s). The exchange therefore runs on
+    a thread, and what bounds it is the wait for that thread; closing the client then ends it."""
+    if (refused := post_refusal(url)) is not None:
+        raise CollectionError(
+            f"the URL to POST to is refused: {refused}",
+            kind="config",
+            fix="name an https URL, or an http one of this machine",
+        )
+    parts = urlsplit(url)
+    origin = f"{parts.scheme}://{parts.netloc}"
+    ended: queue.SimpleQueue[Reply | Exception] = queue.SimpleQueue()
+    # In clear only to this machine, so never through a proxy the environment names.
+    with httpx2.Client(timeout=timeout_s, trust_env=parts.scheme == "https") as client:
+
+        def send() -> None:
+            try:
+                ended.put(_replied(client, url, body, headers))
+            except Exception as exc:  # said by the caller's thread
+                ended.put(exc)
+
+        threading.Thread(target=send, name="recon-post", daemon=True).start()
+        try:
+            reply = ended.get(timeout=timeout_s)
+        except queue.Empty:
+            raise CollectionError(
+                f"{origin} did not answer within {timeout_s:g}s", kind="transient"
+            ) from None
+    if isinstance(reply, Exception):
+        raise CollectionError(
+            f"{origin} did not answer: {type(reply).__name__}: {reply}", kind="transient"
+        ) from reply
+    return reply
+
+
+def _replied(client: httpx2.Client, url: str, body: bytes, headers: Mapping[str, str]) -> Reply:
+    # The body is read as it was sent, unencoded, so a small one cannot inflate.
+    sent = {"accept-encoding": "identity", **headers}
+    with client.stream("POST", url, content=body, headers=sent) as resp:
+        if resp.is_success:
+            return Reply(resp.status_code)
+        said = b""
+        for chunk in resp.iter_raw():
+            said += chunk
+            if len(said) >= _ERROR_SNIPPET_BYTES:
+                break
+        return Reply(resp.status_code, said[:_ERROR_SNIPPET_BYTES].decode("utf-8", "replace"))

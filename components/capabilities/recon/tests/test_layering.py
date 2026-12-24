@@ -583,6 +583,9 @@ def test_each_rule_of_the_map_bites(tree: Path, violation: Plant) -> None:
         # type that reaches recon's credentials adapter is reaching across.
         ("adapters/_out/sse_collector.py", "from .credentials import Credentials",
          "layer collectors may not reach recon.adapters._out.credentials"),
+        # How a delivery is sent is the post need's: a deliverer holds no HTTP of its own.
+        ("adapters/_out/webhook_deliverer.py", "from .http_requester import post",
+         "layer deliverers may not reach recon.adapters._out.http_requester"),
         ("adapters/_out/capture_collector.py", "import yaml",
          "layer collectors names forbidden yaml"),
     ],

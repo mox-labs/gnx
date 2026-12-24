@@ -1,6 +1,6 @@
 [project]
 name = "recon"
-version = "0.23.0"
+version = "0.24.0"
 description = "Config-driven collection: fetch or run what a mission names, normalize the answers to JSONL, query them with SQL"
 readme = "README.md"
 requires-python = ">=3.12"
@@ -83,6 +83,7 @@ recon = "recon.adapters._in.cli:main"
 "recon.recon.source" = "recon._registry:register"
 "recon.recon.converter" = "recon._registry:register"
 "recon.recon.transform" = "recon._registry:register"
+"recon.recon.deliverer" = "recon._registry:register"
 # recon's flow members, at matrix's points: loaded by a matrix session alone.
 "recon.component" = "recon._matrix:register"
 "recon.payload-type" = "recon._matrix:register"

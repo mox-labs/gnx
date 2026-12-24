@@ -10,7 +10,11 @@ and read back (rulings R2, R14). The points are owned by the package ``recon``:
 - ``recon.converter``: a converter, picked by a body's media type: ``build()`` giving a
   :class:`~recon.core.domain.collector.Converter`;
 - ``recon.transform``: a transform, named in a normalize spec as ``path|$name``: ``build()``
-  giving the callable.
+  giving the callable;
+- ``recon.deliverer``: a deliverer, named in a subscription's ``deliver:`` as ``type:``:
+  ``build(**needs)`` giving a :class:`~recon.core.domain.deliverer.Deliverer`, with the needs it
+  names (``recon.core.domain.deliverer.DELIVERER_NEEDS``); its ``config``, which it must have, is
+  the schema of its own keys there.
 
 recon's built-ins register at them from recon's own ``gnx.extensions`` entry point
 (:func:`register`), each adapter module through its own ``register(registry)``, as a third
@@ -27,11 +31,11 @@ point's name is a point), so a recon session imports no other package's registra
 registry is closed once they have loaded and each in-process one has registered: what a
 mission may name does not change under a session.
 
-Reading the entries back (:func:`plugins`), recon builds each collector type once with stand-in
-needs that refuse to be used, to read what it declares and which optional protocols it keeps
-(``Paged``, ``Preflight``); an entry that does not keep its point's contract is reported broken
-and left out, and so is a converter that claims a media type another already converts (recon's
-own keep theirs).
+Reading the entries back (:func:`plugins`), recon builds each collector type and deliverer once
+with stand-in needs that refuse to be used, to read what it declares and which optional protocols
+it keeps (``Paged``, ``Preflight``); an entry that does not keep its point's contract is reported
+broken and left out, and so is a converter that claims a media type another already converts
+(recon's own keep theirs).
 """
 
 from __future__ import annotations
@@ -55,11 +59,14 @@ from recon.core.domain.collector import (
     SourceKind,
 )
 from recon.core.domain.converters import claim_problem, claimed
+from recon.core.domain.deliverer import DELIVERER_NEEDS, Deliverer, InstalledDeliverer
 from recon.core.domain.errors import UsageError
+from recon.core.domain.subscriptions import DeliverSpec
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Mapping
 
+    from gnx.registry import Entry
     from pydantic import BaseModel
 
     from recon.core.domain.collector import Transform
@@ -69,7 +76,8 @@ COLLECTOR = "recon.collector"
 SOURCE = "recon.source"
 CONVERTER = "recon.converter"
 TRANSFORM = "recon.transform"
-POINTS = (COLLECTOR, SOURCE, CONVERTER, TRANSFORM)
+DELIVERER = "recon.deliverer"
+POINTS = (COLLECTOR, SOURCE, CONVERTER, TRANSFORM, DELIVERER)
 
 #: The values a collector's ``records`` may hold, and its ``effects``.
 _RECORDS = frozenset({"finite", "unbounded_recon_paced", "unbounded_source_paced"})
@@ -118,11 +126,11 @@ def register(registry: Registry) -> None:
 def plugins(extensions: Iterable[Register] = (), *, stand_ins: Mapping[str, Any]) -> Plugins:
     """Everything at recon's points: what every installed ``gnx.extensions`` entry point
     registers, recon's own among them, then what each of ``extensions`` registers in-process;
-    each collector type built with ``stand_ins`` to read what it declares; with each extension
-    and entry that failed, and whose each entry is (its distribution, or ``in_process``). An
-    extension given that raises is not quarantined: its error is the caller's, and one the
-    registry refuses (a type URL with no version, one registered already, a point recon does
-    not have) is a UsageError saying why."""
+    each collector type and deliverer built with ``stand_ins`` to read what it declares; with
+    each extension and entry that failed, and whose each entry is (its distribution, or
+    ``in_process``). An extension given that raises is not quarantined: its error is the
+    caller's, and one the registry refuses (a type URL with no version, one registered already,
+    a point recon does not have) is a UsageError saying why."""
     registry = load_extensions(Registry(scope=POINTS))  # no other extension is imported
     for extend in extensions:
         try:
@@ -131,8 +139,8 @@ def plugins(extensions: Iterable[Register] = (), *, stand_ins: Mapping[str, Any]
             raise UsageError(
                 f"an extension given could not register: {exc.message}",
                 fix=exc.fix
-                or "register at recon.collector, recon.source, recon.converter or "
-                "recon.transform, under a type URL of your own (<namespace>.v<N>.<name>)",
+                or f"register at one of {', '.join(POINTS)}, under a type URL of your own "
+                "(<namespace>.v<N>.<name>)",
             ) from exc
     registry.close()
     broken = [
@@ -142,23 +150,8 @@ def plugins(extensions: Iterable[Register] = (), *, stand_ins: Mapping[str, Any]
     types: dict[str, InstalledType] = {}
     for entry in registry.entries(COLLECTOR):
         name = short(COLLECTOR, entry.type_url)
-        unknown = sorted(entry.needs - set(NEEDS))
-        why = _settings_problem(entry.config) or (
-            f"it needs {', '.join(unknown)}, which recon does not supply; recon supplies "
-            f"{', '.join(sorted(NEEDS))}"
-            if unknown
-            else None
-        )
-        if why is not None:
-            broken.append(BrokenPlugin(ENTRY_POINT_GROUP, name, entry.type_url, why))
-            continue
-        given = {need: stand_ins[need] for need in entry.needs}
-        declared = _built(partial(entry.build, **given), entry.type_url, broken)
+        declared = _declared(entry, name, NEEDS, stand_ins, _collector_problem, broken)
         if declared is None:
-            continue
-        why = _collector_problem(declared)
-        if why is not None:
-            broken.append(BrokenPlugin(ENTRY_POINT_GROUP, name, entry.type_url, why))
             continue
         types[name] = InstalledType(
             name=name, build=entry.build, needs=entry.needs, declared=declared,
@@ -189,7 +182,57 @@ def plugins(extensions: Iterable[Register] = (), *, stand_ins: Mapping[str, Any]
             broken.append(BrokenPlugin(ENTRY_POINT_GROUP, name, entry.type_url, error))
             continue
         transforms[name] = built
-    return Plugins(types, kinds, converters, transforms, broken)
+    deliverers: dict[str, InstalledDeliverer] = {}
+    for entry in registry.entries(DELIVERER):
+        name = short(DELIVERER, entry.type_url)
+        declared = _declared(entry, name, DELIVERER_NEEDS, stand_ins, _deliverer_problem, broken)
+        if declared is None:
+            continue
+        own = entry.config.model_fields if entry.config is not None else {}
+        taken = sorted(set(own) & set(DeliverSpec.model_fields))
+        if entry.config is None or taken:
+            why = (
+                f"its config takes {', '.join(taken)}, which deliver: holds for every deliverer"
+                if taken
+                else "it has no config: register it with the type of its own keys in deliver:"
+            )
+            broken.append(BrokenPlugin(ENTRY_POINT_GROUP, name, entry.type_url, why))
+            continue
+        deliverers[name] = InstalledDeliverer(
+            name=name, build=entry.build, needs=entry.needs, declared=declared,
+            settings=entry.config, summary=entry.summary, package=_package(entry.origin),
+        )  # fmt: skip
+    return Plugins(types, kinds, converters, transforms, deliverers, broken)
+
+
+def _declared(
+    entry: Entry,
+    name: str,
+    supplied: Mapping[str, str],
+    stand_ins: Mapping[str, Any],
+    problem: Callable[[Any], str | None],
+    broken: list[BrokenPlugin],
+) -> Any:
+    """What ``entry`` builds with stand-in needs, of those ``supplied`` at its point, for what
+    it declares to be read; None, said as broken, when it cannot be built so, or what it built
+    has a ``problem``."""
+    unknown = sorted(entry.needs - set(supplied))
+    why = _settings_problem(entry.config) or (
+        f"it needs {', '.join(unknown)}, which recon does not supply; recon supplies "
+        f"{', '.join(sorted(supplied))}"
+        if unknown
+        else None
+    )
+    if why is None:
+        given = {need: stand_ins[need] for need in entry.needs}
+        built = _built(partial(entry.build, **given), entry.type_url, broken)
+        if built is None:
+            return None
+        why = problem(built)
+        if why is None:
+            return built
+    broken.append(BrokenPlugin(ENTRY_POINT_GROUP, name, entry.type_url, why))
+    return None
 
 
 def _package(origin: str) -> str:
@@ -230,6 +273,14 @@ def _collector_problem(declared: Any) -> str | None:
     ):
         return f"its accepts is {accepts!r}; None, or a frozenset of source kinds"
     return None
+
+
+def _deliverer_problem(declared: Any) -> str | None:
+    """Why what a ``recon.deliverer`` entry built is not a Deliverer, or None."""
+    if isinstance(declared, Deliverer):
+        return None
+    lacking = [m for m in ("uses", "deliver") if not hasattr(declared, m)]
+    return f"its build gave a {type(declared).__name__}, which lacks {', '.join(lacking)}"
 
 
 def _converters(registry: Registry, broken: list[BrokenPlugin]) -> dict[str, InstalledConverter]:

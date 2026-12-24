@@ -364,12 +364,13 @@ def deliver(
     name: str, *, subscription: str | None = None, root: Path | None = None
 ) -> DeliverDocument:
     """Give each of the mission's subscriptions with ``deliver:`` (or the one named) the rows
-    it has not acked, to its ``command:``, which gets each as one ``recon.v1.delivery`` JSON line
-    on its standard input, by no shell. ``recon.v1.deliver``.
+    it has not acked, to the deliverer its ``type:`` names: ``command``, a program run by no
+    shell, or ``webhook``, an HTTP POST. It gets each as one ``recon.v1.delivery`` JSON
+    document. ``recon.v1.deliver``.
 
-    At most ``deliver.max_per_tick`` rows (10) one at a time, each acked once its command exits
-    0; the rest as one row counting them; all within ``deliver.deadline`` (30 s), each run
-    within ``deliver.timeout`` (10 s). A row its command fails is given again next time, and
+    At most ``deliver.max_per_tick`` rows (10) one at a time, each acked once it is
+    delivered; the rest as one row counting them; all within ``deliver.deadline`` (30 s), each
+    within ``deliver.timeout`` (10 s). A row that fails is given again next time, and
     after ``deliver.attempts`` (3) set aside as a dead letter; each said as a warning
     (``delivery_failed``, ``delivery_dead_lettered``), never raised. A scheduled tick runs this
     after its survey. Raises NotFoundError for a subscription the config does not declare,

@@ -56,6 +56,7 @@ from recon.core.domain.stream import Gap
 if TYPE_CHECKING:
     from pydantic import BaseModel
 
+    from recon.core.domain.deliverer import InstalledDeliverer
     from recon.core.domain.models import CollectorEntry, SourceEntry
     from recon.core.domain.paginate import TruncatedBy
 
@@ -422,6 +423,7 @@ class Plugins:
     source_kinds: dict[str, InstalledKind]
     converters: dict[str, InstalledConverter]
     transforms: dict[str, Transform]
+    deliverers: dict[str, InstalledDeliverer]
     broken: list[BrokenPlugin]
 
     def accepts(self, type_name: str) -> frozenset[str] | None:

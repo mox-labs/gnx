@@ -1,21 +1,18 @@
 """What a subscription is given, and what is kept of it beside its mission (round-4 rulings
-R2-R4): which change rows a ``match:`` keeps, what of a row a command may see, the state a
-subscription keeps (its acked cursor, the row failing), and the ports that keep it and give a
-row to a ``deliver:`` command.
+R2-R4): which change rows a ``match:`` keeps, what of a row a deliverer may see, the state a
+subscription keeps (its acked cursor, the row failing), and the port that keeps it.
 
 What a mission's ``subscriptions:`` may say is the config's (:class:`recon.core.SubscriptionSpec`).
 
-**What a command is given** is one ``recon.v1.delivery`` document, as JSON on its standard
-input; its argument list is the config's, fixed, so no text of a row reaches it but there:
-never a shell, an AppleScript or a URL. Every string of a row in it is :func:`clean`, then cut
-to ``max_chars``: a terminal's escapes, bidirectional controls and Unicode tag characters
-stripped. The content stays untrusted all the same, and its schema says so.
+**What a deliverer is given** (:class:`recon.core.Deliverer`) is one ``recon.v1.delivery``
+document. Every string of a row in it is :func:`clean`, then cut to ``max_chars``: a terminal's
+escapes, bidirectional controls and Unicode tag characters stripped. The content stays untrusted
+all the same, and its schema says so.
 """
 
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
 from fnmatch import fnmatchcase
 from typing import TYPE_CHECKING, Any, Protocol
 
@@ -24,8 +21,7 @@ from pydantic import BaseModel, ConfigDict
 from recon.core import match_field
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping, Sequence
-    from pathlib import Path
+    from collections.abc import Mapping
 
 
 def matches(match: Mapping[str, str | list[str]], row: Mapping[str, Any]) -> bool:
@@ -88,8 +84,8 @@ def clean(text: str, max_chars: int) -> str:
 
 class SubscriptionState(BaseModel):
     """What is kept of a subscription beside its mission: the output it reads, the cursor it
-    acked last (None: nothing yet) and when, and the row a command failed last, by its ``id``,
-    with how many times and why, until it is given again or set aside."""
+    acked last (None: nothing yet) and when, and the row that failed last, by its ``id``, with
+    how many times and why, until it is given again or set aside."""
 
     model_config = ConfigDict(frozen=True, extra="ignore")
 
@@ -100,7 +96,8 @@ class SubscriptionState(BaseModel):
 
 
 class Failing(BaseModel):
-    """A row a command failed: its ``id``, how many times (``attempts``), and the last error."""
+    """A row that was not delivered: its ``id``, how many times (``attempts``), and the last
+    error."""
 
     model_config = ConfigDict(frozen=True, extra="ignore")
 
@@ -150,26 +147,4 @@ class SubscriptionStore(Protocol):
     def remove(self, mission: str, name: str) -> bool:
         """Remove everything kept of ``name``: its state and dead letters. False when there was
         nothing."""
-        ...
-
-
-@dataclass(frozen=True)
-class Delivered:
-    """How one run of a command given a row ended: ``ok`` when it exited 0; else its exit
-    code (None when it did not exit in time, or could not start) and what went wrong."""
-
-    ok: bool
-    exit: int | None = None
-    error: str = ""
-
-
-class Deliverer(Protocol):
-    """Gives one delivery to a command."""
-
-    def deliver(
-        self, argv: Sequence[str], payload: bytes, *, timeout_s: float, cwd: Path
-    ) -> Delivered:
-        """Run ``argv`` as given, by no shell, in ``cwd``, with ``payload`` on its standard
-        input, and wait at most ``timeout_s`` for it to exit: past that it is stopped, with
-        every process it started."""
         ...

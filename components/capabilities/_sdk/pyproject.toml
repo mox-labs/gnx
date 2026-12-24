@@ -103,6 +103,7 @@ recon = "recon.adapters._in.cli:main"
 "recon.payload-type" = "recon._matrix:register"
 "recon.recon.collector" = "recon._registry:register"
 "recon.recon.converter" = "recon._registry:register"
+"recon.recon.deliverer" = "recon._registry:register"
 "recon.recon.source" = "recon._registry:register"
 "recon.recon.transform" = "recon._registry:register"
 

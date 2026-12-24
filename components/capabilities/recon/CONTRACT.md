@@ -1,6 +1,6 @@
 # recon — contracts
 
-What each surface touched in 0.17.0 to 0.19.0 promises: the decision it hides, its members, its defaults, how it fails, and how stable it is (ruling G6).
+What each surface touched since 0.17.0 promises: the decision it hides, its members, its defaults, how it fails, and how stable it is (ruling G6).
 
 "Stable" means: a change that breaks a caller is a major version of the document schema (`recon.v2.*`) or, for a library call or a default, a line under "Changed (breaking)" in the CHANGELOG, never silent. A field or kind added is not breaking: a reader ignores a field it does not know, and handles a kind it does not know by the exit code.
 
@@ -10,6 +10,7 @@ What each surface touched in 0.17.0 to 0.19.0 promises: the decision it hides, i
 - [Opening recon, and what a mission may name](#opening-recon-and-what-a-mission-may-name)
 - [Extension points](#extension-points)
 - [The collector contract](#the-collector-contract)
+- [The deliverer contract](#the-deliverer-contract)
 - [The component face](#the-component-face)
 - [Ranges: `range:`](#ranges-range)
 - [The plan](#the-plan)
@@ -32,7 +33,7 @@ What each surface touched in 0.17.0 to 0.19.0 promises: the decision it hides, i
 
 **Hides:** where recon's state is and what it was built with. A session is opened over values; nothing is discovered behind a caller's back but the installed plugins, once per session.
 
-**Members.** `recon.open(root=None, *, extensions=None, landing=None)` gives a session (`recon.Recon`). `extensions`: in-process extensions, each a `register(registry)` called with the session's registry ([Extension points](#extension-points)). `landing`: where its acts land and are read back (a `Store`: `Landing` and `Archives`), which recon's query engine must read. A config is the mission's own, a file (`-`: standard input), or a value (a `ReconConfig` or a mapping). `recon.types()` (`recon.v1.types`): each collector type, its origin, effects, `records_kind`, capabilities (`paginate`, `preflight`) and config JSON Schema; each source kind, its origin and config JSON Schema; each transform; each converter and the media types it converts. `recon.schema()` (`recon.v1.mission-config`): the config's JSON Schema. The command line: `--root DIR` (or `RECON_ROOT`), `recon types [--json]`, `recon schema`.
+**Members.** `recon.open(root=None, *, extensions=None, landing=None)` gives a session (`recon.Recon`). `extensions`: in-process extensions, each a `register(registry)` called with the session's registry ([Extension points](#extension-points)). `landing`: where its acts land and are read back (a `Store`: `Landing` and `Archives`), which recon's query engine must read. A config is the mission's own, a file (`-`: standard input), or a value (a `ReconConfig` or a mapping). `recon.types()` (`recon.v1.types`): each collector type, its origin, effects, `records_kind`, capabilities (`paginate`, `preflight`) and config JSON Schema; each source kind, its origin and config JSON Schema; each transform; each converter and the media types it converts; each deliverer, its origin and config JSON Schema. `recon.schema()` (`recon.v1.mission-config`): the config's JSON Schema. The command line: `--root DIR` (or `RECON_ROOT`), `recon types [--json]`, `recon schema`.
 
 **Defaults.** The project is the git root of the working directory, else the working directory. No extensions. The landing is the project's archive directory. The module functions run over one session per project, opened on first use and kept for the process.
 
@@ -46,11 +47,11 @@ What each surface touched in 0.17.0 to 0.19.0 promises: the decision it hides, i
 
 **Hides:** how an extension reaches recon: one module, `recon/_registry.py`, reaches the registry (gnx's today, slick's later).
 
-**Members.** Four points on gnx's `Registry`, owned by `recon` (`recon.extension.POINTS`): `recon.collector` (a collector type, a config's `type:`: [the collector contract](#the-collector-contract)), `recon.source` (a source kind, a catalog source's `type:`: a `SourceKind`, its `check(source)` and `env(source)`, the entry's `config` the schema of the kind's own keys), `recon.converter` (a `Converter`: the `media_types` it claims and `convert(chunks, media_type, origin)`, picked by a body's name for it or its media type) and `recon.transform` (a callable; a normalize spec names it `path|$name`). A built-in by its short name (`api`, `local`, `json`, `$html2text`), anyone else's by its type URL (`acme.v1.collector.sql`, `$acme.v1.transform.redact`). An installed package registers from its `gnx.extensions` entry point, a callable `register(registry)`; code using recon passes the same callables to `recon.open(extensions=[...])`. At recon's points an entry is built from its needs alone (`build(**needs)`; a source kind, a converter and a transform need none), and its `config`, when it has one, is the schema of what a mission writes for it, which recon validates and hands over. Optional members of a contract are protocols of their own (`recon.core.domain.optional`: `SupportsClose`, `SupportsFollow`, `SupportsAround`, `SupportsTraceHeaders`; and the collector's `Paged` and `Preflight`), read with `isinstance`. Built-ins: collector types `api`, `cli`, `capture`, `mcp`, `tail`, `sse`; source kinds `api`, `local`, `file`, `mcp`; converters `json`, `xml`, `lines`, `document` (markitdown), `mcp_result`.
+**Members.** Five points on gnx's `Registry`, owned by `recon` (`recon.extension.POINTS`): `recon.collector` (a collector type, a config's `type:`: [the collector contract](#the-collector-contract)), `recon.source` (a source kind, a catalog source's `type:`: a `SourceKind`, its `check(source)` and `env(source)`, the entry's `config` the schema of the kind's own keys), `recon.converter` (a `Converter`: the `media_types` it claims and `convert(chunks, media_type, origin)`, picked by a body's name for it or its media type), `recon.transform` (a callable; a normalize spec names it `path|$name`) and `recon.deliverer` (a subscription's `deliver: {type: ...}`: [the deliverer contract](#the-deliverer-contract)). A built-in by its short name (`api`, `local`, `json`, `$html2text`), anyone else's by its type URL (`acme.v1.collector.sql`, `$acme.v1.transform.redact`). An installed package registers from its `gnx.extensions` entry point, a callable `register(registry)`; code using recon passes the same callables to `recon.open(extensions=[...])`. At recon's points an entry is built from its needs alone (`build(**needs)`; a source kind, a converter and a transform need none), and its `config`, when it has one, is the schema of what a mission writes for it, which recon validates and hands over. Optional members of a contract are protocols of their own (`recon.core.domain.optional`: `SupportsClose`, `SupportsFollow`, `SupportsAround`, `SupportsTraceHeaders`; and the collector's `Paged` and `Preflight`), read with `isinstance`. Built-ins: collector types `api`, `cli`, `capture`, `mcp`, `tail`, `sse`; source kinds `api`, `local`, `file`, `mcp`; converters `json`, `xml`, `lines`, `document` (markitdown), `mcp_result`; deliverers `command`, `webhook`.
 
 **Failure.** An installed extension that fails to load is quarantined whole (the registry's rule), every entry it registered with it, and reported (`recon status`, `recon types --json`, a plan's `plugin_broken` warning). An in-process one the registry refuses is `usage` (exit 2). The registry is closed once both have registered. An entry that builds the wrong kind of thing, names a need recon does not supply, or has a `config` that lets unknown keys through is reported broken and left out; so is a converter that claims a media type another already converts (recon's own keep theirs). A normalize column whose name starts with `_` is a plan problem: the prefix is recon's own (ruling R18).
 
-**Stability:** experimental for the collector contract (below); the point names and the naming rule are kept.
+**Stability:** experimental for the collector and deliverer contracts (below); the point names and the naming rule are kept.
 
 ## The collector contract
 
@@ -63,6 +64,20 @@ What each surface touched in 0.17.0 to 0.19.0 promises: the decision it hides, i
 **Failure.** A build that raises, or gives no `Collector`, is `plugin_broken` and fails its tables as `config`; others build. A `close()` that raises is a `plugin_broken` warning, and every other collector is still closed. Anything `collect`, `page` or a converter raises fails the table (its `kind` and `fix` carried, `run_failed` for an exception that is not recon's), but `NoRecordsError` before a record, which keeps the table empty and warns. An item that is not an item, or a `fields` or `scope` key not starting `_`, fails the table naming the type. A body that names no installed converter, or whose media type none claims, fails it as `config`. A resumed crawl's first page refused with `run_failed` begins the crawl again (`paginate_restarted`).
 
 **Stability:** provisional. The contract may change in a minor release, said in the CHANGELOG, until three independent collector types (not recon's own, not test doubles) pass the kit; it freezes at 1.0.
+
+## The deliverer contract
+
+**Hides:** how one kind of receiver is reached. A deliverer knows a program is started, or a request signed and sent; recon knows, once, for every deliverer: which change rows a subscription keeps, what of a row is given and how its text is cleaned and cut, the bounds in time, how often a failed row is given again and when it is set aside, the cursor, and that one consumer delivers at a time.
+
+**Members** (`recon.extension`, a structural Protocol in `recon.core.domain.deliverer`). A `Deliverer` has `uses(settings)` (pure: `Uses(programs, env)`, what delivering under a config starts and reads of this host, each by the key that names it) and `deliver(delivery, settings, *, timeout_s)` (give one `Delivery`, `recon.v1.delivery`, once, and return `Delivered(ok, error)`). `settings` is the deliverer's own keys in `deliver:` as its config type, which it must register, holds them. Built as `build(**needs)`, for each delivery of a subscription that names it, with the needs its registration names, from `DELIVERER_NEEDS`: `clock`, `credentials`, `post`, `program_env`, `project`. Built in: `command` (`command`, `args`) and `webhook` (`url`, `secret`; the headers `webhook-id`, `webhook-timestamp` and `webhook-signature`, as the Standard Webhooks scheme has them).
+
+**Defaults.** `deliver:`'s keys that are recon's, for every deliverer: `fields` `[]`, `max_per_tick` 10, `attempts` 3, `deadline` 30, `timeout` 10, `max_chars` 200. `type` has none.
+
+**Guarantees.** Delivery is at least once: a row is acked only when its deliverer said `ok`, and one given again has the same `id`. A deliverer gets no environment of recon's: `credentials` resolves the variables its `uses` names and refuses any other, and `program_env` holds the few a desktop notifier needs. No plan problem quotes a value written in a deliverer's own keys. `post` sends to `https` or in clear to this machine, follows no redirect, sends once, and ends within `timeout_s`.
+
+**Failure.** Whatever `deliver` raises, and a return that is no `Delivered`, is a failed attempt, its text kept as the row's `error`, untrusted. A build that raises is a `delivery_failed` warning and counts no attempt. An unknown `type`, or keys its config refuses, is a plan problem. A deliverer that runs past `timeout_s` is not stopped by recon: keeping to it is the deliverer's part.
+
+**Stability:** provisional, as the collector contract is: it may change in a minor release, said in the CHANGELOG, and freezes at 1.0.
 
 ## The component face
 
