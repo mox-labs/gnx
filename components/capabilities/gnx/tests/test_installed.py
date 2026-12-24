@@ -15,8 +15,9 @@ from pathlib import Path
 import pytest
 
 import gnx.installed
-from gnx.extensions import installed_extensions
+from gnx.extensions import load_extensions
 from gnx.installed import distribution_of, installers
+from gnx.registry import Registry
 
 
 @pytest.fixture
@@ -165,10 +166,24 @@ def test_a_record_of_the_file_outweighs_a_pth_that_lists_its_directory(site: Pat
     assert installers("acme_pkg") == {"acme"}
 
 
-def test_a_distribution_whose_entry_points_cannot_be_read_stops_no_other_s(site: Path) -> None:
-    """Regression: one malformed ``entry_points.txt`` anywhere stopped discovery."""
-    declared = "[acme.extensions]\nacme_pkg.component = acme_pkg:register\n"
+def test_what_cannot_be_read_stops_no_other_and_is_said_to_every_session(site: Path) -> None:
+    """Regression: one malformed ``entry_points.txt`` anywhere stopped discovery; then it, an
+    entry point with no point in its name and one still in the group's old name were left out
+    of every registry with a scope, unsaid."""
+    declared = "[gnx.extensions]\nacme_pkg.host.point = acme_pkg:register\n"
     install(site, "acme", ["acme_pkg/__init__.py"], entry_points=declared)
-    install(site, "broken", [], entry_points="[acme.extensions]\nno\n")
-    found = {extension.origin for extension in installed_extensions("acme.extensions")}
-    assert found == {"acme-pkg", "distribution:broken"}
+    (site / "acme_pkg" / "__init__.py").write_text(
+        "def register(registry):\n    registry.register('host.point', 'acme-pkg.v1.x', object)\n"
+    )
+    install(site, "unreadable", [], entry_points="[gnx.extensions]\nno\n")
+    bare = "[gnx.extensions]\nmisnamed = misnamed:register\n"
+    install(site, "misnamed", ["misnamed.py"], entry_points=bare)
+    left = "[matrix.extensions]\nleft.behind = left:register\n"
+    install(site, "left", ["left.py"], entry_points=left)
+    registry = load_extensions(Registry(scope={"host.point"}).add_point("host.point"))
+    assert ("host.point", "acme-pkg.v1.x") in registry
+    failed = {failure.origin: failure.error for failure in registry.failures()}
+    assert set(failed) == {f"distribution:{name}" for name in ("unreadable", "misnamed", "left")}
+    assert "cannot be read" in failed["distribution:unreadable"]
+    assert "misnamed.<point>" in failed["distribution:misnamed"]
+    assert "'gnx.extensions'" in failed["distribution:left"]

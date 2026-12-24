@@ -21,6 +21,7 @@ from matrix import (
     default_registry,
 )
 from matrix.composition.builtins import register as register_builtins
+from matrix.domain.points import declare_points
 
 
 class Settings(BaseModel):
@@ -88,7 +89,8 @@ def test_another_s_registration_of_hardline_s_record_costs_matrix_none_of_its_bu
         name="matrix.composition.builtins:register", origin="matrix", register=register_builtins
     )
     early_one = Extension(name="aaa:register", origin="aaa", register=early)
-    registry = Registry().add_point("payload-type").load([early_one, builtins])
+    points = Extension(name="matrix:points", origin="matrix", register=declare_points)
+    registry = Registry().load([points]).load([early_one, builtins])
     assert [failure.origin for failure in registry.failures() if failure.origin == "matrix"] == []
     assert ("model-runtime", "matrix.v1.model-runtime.mock") in registry
     assert ("store", "matrix.v1.store.memory") in registry

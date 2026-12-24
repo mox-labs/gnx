@@ -67,7 +67,6 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Mapping
 
     from gnx.registry import Entry
-    from pydantic import BaseModel
 
     from recon.core.domain.collector import Transform
 
@@ -160,7 +159,7 @@ def plugins(extensions: Iterable[Register] = (), *, stand_ins: Mapping[str, Any]
     kinds: dict[str, InstalledKind] = {}
     for entry in registry.entries(SOURCE):
         name = short(SOURCE, entry.type_url)
-        why = _settings_problem(entry.config) or _needless(entry.needs)
+        why = _needless(entry.needs)
         built = None if why else _built(entry.build, entry.type_url, broken)
         if why is None and built is not None and not isinstance(built, SourceKind):
             why = f"expected a recon SourceKind (check, env), got {type(built).__name__}"
@@ -217,7 +216,7 @@ def _declared(
     it declares to be read; None, said as broken, when it cannot be built so, or what it built
     has a ``problem``."""
     unknown = sorted(entry.needs - set(supplied))
-    why = _settings_problem(entry.config) or (
+    why = (
         f"it needs {', '.join(unknown)}, which recon does not supply; recon supplies "
         f"{', '.join(sorted(supplied))}"
         if unknown
@@ -242,17 +241,6 @@ def _package(origin: str) -> str:
 def _needless(needs: frozenset[str]) -> str | None:
     if needs:
         return f"it needs {', '.join(sorted(needs))}; an entry at this point is built with none"
-    return None
-
-
-def _settings_problem(config: type[BaseModel] | None) -> str | None:
-    """Why an entry's ``config`` cannot be the schema of a mission's keys: it must refuse a key
-    it does not know, so a misspelt one is a plan problem."""
-    if config is not None and config.model_config.get("extra") != "forbid":
-        return (
-            f"its config {config.__name__} lets unknown keys through: give it "
-            "model_config = ConfigDict(extra='forbid'), so a misspelt key is a plan problem"
-        )
     return None
 
 

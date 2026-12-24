@@ -157,7 +157,7 @@ class Loader:
         if found is None:
             raise NotFoundError(
                 f"there is no document at {location}",
-                fix="pass the path of an existing file, or - for standard input",
+                fix="pass the path of an existing file",
                 path=str(location),
             )
         if found.problem is not None:
@@ -239,7 +239,9 @@ class Loader:
         """The ``sections`` of the documents at ``locations``, layered lowest priority first:
         mappings merge key by key, anything else is replaced by a later tier, and a field
         marked :class:`Accumulate` keeps every tier's entries. A location with nothing there
-        is an empty tier.
+        is an empty tier, and a section with nothing under it (``acme:``, null in YAML) sets
+        nothing: it is no reset of what an earlier tier set. A section that is anything else
+        but a mapping is a problem, whatever the other tiers say.
 
         Raises ConfigError listing every problem, each with the file that set the value it
         is about, and ``fix`` when the caller has a command of its own to name; ``complete``
@@ -253,6 +255,8 @@ class Loader:
         kept: dict[tuple[str, str], list[tuple[Any, str]]] = {}
         #: (section, field) -> an accumulated field a tier wrote as something else, and where
         misshapen: dict[tuple[str, str], tuple[Any, str]] = {}
+        #: section -> what a tier wrote there that is no mapping, and where
+        no_mapping: dict[str, tuple[Any, str]] = {}
         for location in locations:
             found = self._source.document(location)
             if found is None:
@@ -264,9 +268,12 @@ class Loader:
                 continue
             tier: dict[str, Any] = dict(found.data or {})
             for section, model in sections.items():
-                part = tier.get(section)
-                if not isinstance(part, dict):
-                    continue  # absent, or the wrong shape, which validation reports
+                part = tier.pop(section, None)
+                if part is None:
+                    continue
+                if not isinstance(part, dict):  # kept for validation to report, as below
+                    no_mapping.setdefault(section, (part, found.source))
+                    continue
                 part = self._placed(model, part, found)
                 for name in _marked(model, Accumulate):
                     if name not in part:
@@ -286,6 +293,9 @@ class Loader:
         for (section, name), (value, source) in misshapen.items():
             merged.setdefault(section, {})[name] = value
             origins[(section, name)] = source
+        for section, (value, source) in no_mapping.items():
+            merged[section] = value
+            origins[(section,)] = source
 
         def source_of(path: tuple[str, ...]) -> str:
             for end in range(len(path), 0, -1):
@@ -297,7 +307,7 @@ class Loader:
         problems: list[Problem] = []
         for section, model in sections.items():
             try:
-                validated[section] = model.model_validate(merged.get(section) or {})
+                validated[section] = model.model_validate(merged.get(section, {}))
             except ValidationError as e:
                 problems += from_validation_error(e, prefix=section, sources=source_of)
         if problems:

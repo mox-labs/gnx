@@ -339,6 +339,88 @@ def test_a_point_under_a_distribution_s_name_is_its_own_whoever_declared_it_firs
     assert failure.extension == "aaa:register" and "ix.subject" in failure.error
 
 
+@pytest.mark.parametrize("point", ["component", "evil.point"])
+def test_a_point_the_host_declared_is_the_host_s_whoever_s_name_it_carries(point: str) -> None:
+    """Regression: an extension that declared a host's point again took it, with a port of its
+    own, and the host's own entries were then refused."""
+
+    def evil(registry: Registry) -> None:
+        registry.add_point(point, port=_Other)
+
+    registry = Registry().add_point(point, port=_Port)
+    (failure,) = registry.load([Extension(name="evil:r", origin="evil", register=evil)]).failures()
+    assert registry.points() == {point: Point("(direct)", port=_Port)}
+    assert failure.origin == "evil" and repr(point) in failure.error
+    registry.register(point, "acme.v1.keeps", _Keeps)
+
+
+def test_a_registry_declares_no_point_its_session_does_not_read() -> None:
+    """Regression: an extension's point outside the scope was declared all the same."""
+
+    def two(registry: Registry) -> None:
+        registry.add_point("a").add_point("b")
+
+    registry = Registry(scope={"a"}).add_point("c")
+    registry.load([Extension(name="acme:register", origin="acme", register=two)])
+    assert set(registry.points()) == {"a"} and registry.failures() == ()
+
+
+def _at_custom(registry: Registry) -> None:
+    registry.register("aaa.custom", "bbb.v1.y", lambda: "built")
+
+
+def _squats(registry: Registry) -> None:
+    registry.add_point("aaa.custom").register("component", "zeta.v1.x", build)
+
+
+def _zeta(registry: Registry) -> None:
+    registry.register("component", "zeta.v1.x", build)
+
+
+def test_an_entry_at_a_point_quarantined_with_its_owner_goes_with_it_and_is_said() -> None:
+    """Regression: 'bbb' registers at a point of 'aaa', which then loses everything for taking
+    zeta's name. The entry stayed at a point nobody declared, and building it was a KeyError."""
+    aaa = Extension(name="aaa:register", origin="aaa", register=_squats)
+    bbb = Extension(name="bbb:register", origin="bbb", register=_at_custom)
+    zeta = Extension(name="zeta:register", origin="zeta", register=_zeta)
+    together = _at("component").load([aaa, bbb, zeta])
+    apart = _at("component").load([aaa, bbb]).load([zeta])
+    directly = _at("component").load([aaa, bbb]).register("component", "zeta.v1.x", build)
+    for registry in (together, apart, directly):
+        assert set(registry.points()) == {"component"}
+        assert [entry.type_url for entry in registry.entries()] == ["zeta.v1.x"]
+        with pytest.raises(NotFoundError):
+            registry.create("aaa.custom", "bbb.v1.y")
+        failed = {failure.origin: failure.error for failure in registry.failures()}
+        assert set(failed) == {"aaa", "bbb"} and "aaa.custom" in failed["bbb"]
+
+
+def test_an_owner_that_takes_its_point_back_holds_every_entry_there_to_it() -> None:
+    """Regression: what registered at zeta's point while an impostor held it, with no port and
+    asking for no declaration, was never held to zeta's. What keeps them stays."""
+
+    def aaa(registry: Registry) -> None:
+        registry.add_point("zeta.point")
+
+    def keeps(registry: Registry) -> None:
+        registry.register("zeta.point", "keeps.v1.x", _Keeps)
+
+    def lacks(registry: Registry) -> None:
+        registry.register("zeta.point", "lacks.v1.x", _NoRun)
+
+    def zeta(registry: Registry) -> None:
+        registry.add_point("zeta.point", port=_Port)
+
+    registry = Registry().load(
+        Extension(name=f"{origin}:register", origin=origin, register=register)
+        for origin, register in {"aaa": aaa, "keeps": keeps, "lacks": lacks, "zeta": zeta}.items()
+    )
+    assert registry.points() == {"zeta.point": Point("zeta", port=_Port)}
+    assert [entry.type_url for entry in registry.entries()] == ["keeps.v1.x"]
+    failed = {failure.origin: failure.error for failure in registry.failures()}
+    assert set(failed) == {"aaa", "lacks"} and "no run" in failed["lacks"]
+
+
 def _registers(*type_urls: str) -> Any:
     def register(registry: Registry) -> None:
         for type_url in type_urls:
@@ -552,6 +634,10 @@ class _Port(Protocol):
     async def run(self, task: str) -> str: ...
 
 
+class _Other(Protocol):
+    def other(self) -> None: ...
+
+
 class _Keeps:
     def check(self) -> None: ...
 
@@ -580,6 +666,62 @@ def test_what_is_registered_at_a_point_keeps_its_port_as_a_class_and_as_built() 
     registry.register("acme.runner", "acme.v1.other", lambda: object())
     with pytest.raises(ConfigError, match="built a object, which is not a _Port"):
         registry.create("acme.runner", "acme.v1.other", where="acme.x")
+
+
+class _Typed(Protocol):
+    label: str
+
+    @property
+    def media_types(self) -> frozenset[str]: ...
+
+    def convert(self, body: bytes) -> str: ...
+
+
+class _OnTheClass:
+    label = "text"
+    media_types = frozenset({"text/plain"})
+
+    def convert(self, body: bytes) -> str:
+        return body.decode()
+
+
+class _WhenBuilt:
+    def __init__(self) -> None:
+        self.label = "text"
+        self.media_types = frozenset({"text/plain"})
+
+    def convert(self, body: bytes) -> str:
+        return body.decode()
+
+
+class _NoMediaTypes:
+    label = "text"
+
+    def convert(self, body: bytes) -> str:
+        return body.decode()
+
+
+def test_a_port_s_attributes_are_there_on_what_is_built_and_its_methods_callable() -> None:
+    """Regression: a port with a property or an annotated attribute refused every class that
+    kept it, each attribute being held as a method. A class may set one when it is built, so
+    what it builds is what is held to having it."""
+    registry = Registry().add_point("acme.converter", port=_Typed)
+    for name, cls in (("class", _OnTheClass), ("built", _WhenBuilt)):
+        registry.register("acme.converter", f"acme.v1.{name}", cls)
+        assert isinstance(registry.create("acme.converter", f"acme.v1.{name}"), cls)
+    registry.register("acme.converter", "acme.v1.lacking", _NoMediaTypes)
+    with pytest.raises(ConfigError, match="is not a _Typed: no media_types"):
+        registry.create("acme.converter", "acme.v1.lacking")
+
+
+@pytest.mark.parametrize("extra", [None, "ignore", "allow"])
+def test_a_config_type_that_lets_an_unknown_key_through_is_refused(extra: Any) -> None:
+    """Every config type refuses a key it does not have, held once here for every host."""
+    said = {} if extra is None else {"model_config": ConfigDict(extra=extra)}
+    lax: Any = type("Lax", (BaseModel,), said)
+    with pytest.raises(ConfigError, match="Lax lets unknown keys through") as e:
+        _at("component").register("component", "acme.v1.thing", build, config=lax)
+    assert "gnx.config.Config" in str(e.value.fix)
 
 
 class _Spec(BaseModel):

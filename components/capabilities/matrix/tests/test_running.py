@@ -302,9 +302,9 @@ def test_a_store_s_options_are_checked_by_its_own_schema() -> None:
 
 
 def test_a_third_party_store_registers_and_is_configured() -> None:
-    from pydantic import BaseModel
+    from gnx.config import Config
 
-    class BucketConfig(BaseModel):
+    class BucketConfig(Config):
         bucket: str
 
     class Bucket(MemoryConstructStore):

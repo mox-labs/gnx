@@ -172,6 +172,43 @@ def test_unclosed_frontmatter_names_the_file(tmp_path: Path) -> None:
     assert found.source == str(path)
 
 
+@pytest.mark.parametrize(
+    ("name", "text", "said"),
+    [
+        ("e.yaml", "name: a\nrepeats: 1\nname: b\n", "'name' twice"),
+        ("e.yaml", "name: a\nprobes: {at: x, at: y}\n", "'at' twice"),
+        ("e.md", "---\nname: a\nname: b\n---\n", "'name' twice"),
+    ],
+)
+def test_a_key_written_twice_is_refused_at_its_line(
+    tmp_path: Path, name: str, text: str, said: str
+) -> None:
+    """Regression: the last one won, and what the first said was lost without a word."""
+    path = _write(tmp_path, name, text)
+    with pytest.raises(ConfigError) as raised:
+        load(Experiment, path)
+    (found,) = raised.value.problems
+    assert (found.kind, found.source) == ("yaml_syntax", str(path))
+    assert said in found.message and "line" in found.message
+
+
+def test_a_key_over_one_merged_in_is_written_once(tmp_path: Path) -> None:
+    """YAML's merge key is for this, and what is merged may itself have been merged into."""
+    text = "one: &one {x: 1}\ndeep: {two: &two {<<: *one, x: 2}}\nthree: {<<: *two, y: 3}\n"
+    document = FileSource().document(_write(tmp_path, "m.yaml", text))
+    assert document is not None and document.problem is None
+    assert document.data == {"one": {"x": 1}, "deep": {"two": {"x": 2}}, "three": {"x": 2, "y": 3}}
+
+
+def test_a_body_key_in_frontmatter_is_refused_not_replaced(tmp_path: Path) -> None:
+    """Regression: the text after the frontmatter took its place without a word."""
+    path = _write(tmp_path, "p.md", "---\nid: x\nbody: said here\n---\nand here\n")
+    with pytest.raises(ConfigError) as raised:
+        load(Probe, path)
+    (found,) = raised.value.problems
+    assert (found.path, found.kind, found.source) == ("body", "name_taken", str(path))
+
+
 # --- folders ----------------------------------------------------------------------------
 
 
@@ -296,6 +333,32 @@ def test_an_accumulated_field_of_the_wrong_shape_is_reported_not_dropped(
         Loader(FileSource()).merge({"acme": Settings}, [low, high])
     (found,) = raised.value.problems
     assert (found.path, found.kind, found.source) == ("acme.paths", "wrong_shape", str(low))
+
+
+@pytest.mark.parametrize("written", ["[]", "false", "0", "''", "oops", "[a]"])
+@pytest.mark.parametrize("order", [("wrong", "right"), ("right", "wrong"), ("wrong",)])
+def test_a_section_that_is_no_mapping_is_wrong_shape_whatever_the_other_tiers_say(
+    tmp_path: Path, written: str, order: tuple[str, ...]
+) -> None:
+    """Regression: ``[]``, ``false``, ``0`` and ``''`` were read as an empty section, and one
+    after a tier with an accumulated list was a TypeError."""
+    files = {
+        "wrong": _write(tmp_path, "wrong.yaml", f"acme: {written}\n"),
+        "right": _write(tmp_path, "right.yaml", "acme: {level: 2, paths: [a]}\n"),
+    }
+    with pytest.raises(ConfigError) as raised:
+        Loader(FileSource()).merge({"acme": Settings}, [files[name] for name in order])
+    (found,) = raised.value.problems
+    assert (found.path, found.kind, found.source) == ("acme", "wrong_shape", str(files["wrong"]))
+
+
+def test_a_section_with_nothing_under_it_sets_nothing(tmp_path: Path) -> None:
+    """``acme:`` with every key commented out is null in YAML. It is an empty section, not a
+    reset: what an earlier tier set stays."""
+    low = _write(tmp_path, "low.yaml", "acme: {level: 2, paths: [/a]}\n")
+    high = _write(tmp_path, "high.yaml", "acme:\n  # level: 3\n")
+    for tiers, kept in (([low, high], Settings(level=2, paths=("/a",))), ([high], Settings())):
+        assert Loader(FileSource()).merge({"acme": Settings}, tiers).sections["acme"] == kept
 
 
 def test_an_unreadable_tier_stops_the_merge_and_says_the_check_is_incomplete(

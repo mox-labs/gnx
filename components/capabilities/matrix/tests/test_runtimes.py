@@ -5,6 +5,7 @@ refuse and record. The model runtime that calls a model is ``hardline``, and its
 from __future__ import annotations
 
 import pytest
+from gnx.config import Config
 from pydantic import BaseModel
 
 from matrix import (
@@ -120,13 +121,13 @@ def test_capabilities_are_the_config_type_s_to_say_and_ask_nothing_of_the_regist
     the config, so the config type says them; one that has no such method, or a field of that
     name, says nothing."""
 
-    class Silent(BaseModel):
+    class Silent(Config):
         pass
 
-    class Named(BaseModel):
+    class Named(Config):
         capabilities: tuple[str, ...] = ("video",)
 
-    class Says(BaseModel):
+    class Says(Config):
         writes: bool = False
 
         def capabilities(self) -> AgentCapabilities:

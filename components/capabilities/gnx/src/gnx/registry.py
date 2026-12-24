@@ -20,15 +20,18 @@ importing it, so a session loads only the extensions its points need. Registerin
 did not name, or declaring one, quarantines it whole, so the declaration cannot drift from what
 it does. An extension given in code names none, and is trusted.
 
-**A registry may serve some points only** (``Registry(scope=...)``): it keeps the entries at
-those points, and a registration at any other is ignored, so an extension that serves two
-owners' points loads in a session of either without the other.
+**A registry may serve some points only** (``Registry(scope=...)``): it keeps those points and
+the entries at them, and a declaration of or a registration at any other is ignored, so an
+extension that serves two owners' points loads in a session of either without the other.
 
 **A point may have a port** (``port=``), a Protocol what is registered there must keep: a class
-is held to it when it is registered, and whatever an entry builds when it is built, so an
-implementation that lacks a member is a ``ConfigError`` naming it, not an ``AttributeError``
-the first time a caller reaches for it. Only the members a port requires are held; an
-optional one is a protocol of its own, checked where it is read.
+is held to its methods when it is registered, and whatever an entry builds to its methods and
+attributes when it is built, so an implementation that lacks a member is a ``ConfigError``
+naming it, not an ``AttributeError`` the first time a caller reaches for it. Only the members a
+port requires are held; an optional one is a protocol of its own, checked where it is read.
+
+**An entry's config type refuses a key it does not have**, whatever its base, so a misspelt
+option fails where it is written, in every host.
 
 **Facts about a type are declared when it registers**, as data: a pydantic model of the type
 its point names (``add_point(..., declares=AcmeSpec)``, ``register(...,
@@ -46,13 +49,18 @@ failure quarantines one package's entries, not the wheel's.
 
 **Points have owners.** A point is owned by the origin that declared it. Another origin that
 declares a point already owned, or gives it a port, is refused and quarantined whole; the owner
-may declare it again. Code registering directly (not through discovery) is trusted, as for
-type URLs.
+may declare it again. An origin whose own name the point carries takes it from any other, as it
+does a type URL. A point declared directly (not through discovery) is the host's, whoever's name
+it carries: an extension that declares it is refused, so a host leaves a component's points to
+that component's ``register``.
 
 **Namespaces have owners.** An origin owns the type URLs whose root segment is its own name
 (``acme`` owns ``acme.*``). When two extensions register one type URL, the owner keeps it
 whichever loads first, and the other is quarantined whole. Between two non-owners the first
 in name order keeps it and the second is refused, naming both.
+
+**What an owner takes back is as if the other had not been installed**: the extensions given
+with it load again without it, so each entry is held to the points as their owners declare them.
 """
 
 from __future__ import annotations
@@ -77,16 +85,20 @@ DIRECT = "(direct)"
 
 
 def _breaks(found: Any, port: type) -> list[str]:
-    """What ``found`` (a class, or what one built) lacks of ``port``: each member that is
-    missing or not callable, and each the port awaits that is not a coroutine function."""
+    """What ``found`` (a class, or what one built) lacks of ``port``: each method that is
+    missing or not callable, each the port awaits that is not a coroutine function, and each
+    attribute that is missing from what was built (a class may set it when it is built)."""
     lacking = []
     for name in sorted(getattr(port, "__protocol_attrs__", ())):
+        asked = getattr(port, name, None)
+        if not callable(asked):  # a property, or an annotated attribute
+            if not isinstance(found, type) and not hasattr(found, name):
+                lacking.append(f"no {name}")
+            continue
         member = getattr(found, name, None)
         if not callable(member):
             lacking.append(f"no {name}")
-        elif inspect.iscoroutinefunction(getattr(port, name)) and not (
-            inspect.iscoroutinefunction(member)
-        ):
+        elif inspect.iscoroutinefunction(asked) and not inspect.iscoroutinefunction(member):
             lacking.append(f"{name} is not async")
     return lacking
 
@@ -189,6 +201,14 @@ class _UnknownPointError(ConfigError):
     """A registration at a point nobody has declared (yet)."""
 
 
+class _TakenError(ConfigError):
+    """What the extension loading owns, ``by`` took before it loaded."""
+
+    def __init__(self, by: str, took: str) -> None:
+        super().__init__(f"{took}; all of its entries and points were dropped")
+        self.by = by
+
+
 def normalized(name: str) -> str:
     """A package's or a distribution's name as origins and namespaces compare it: lowercase,
     ``_`` and ``.`` as ``-`` (``acme_tools``: ``acme-tools``)."""
@@ -225,14 +245,15 @@ class Extension:
     name: str
     origin: str
     register: Callable[[Registry], None]
-    #: The points it registers at or declares, as its entry points name them; None for one
-    #: given in code, which declares none and is trusted.
+    #: The points it registers at or declares, as its entry points name them. None when nothing
+    #: says: one given in code, which is trusted, or one refused before it was loaded, which
+    #: every session loads, and so records.
     points: frozenset[str] | None = None
 
 
 class Registry:
     """The points declared, and the entries registered at each. ``scope`` is the points the
-    session it serves reads (None: every point); a registration at any other is ignored.
+    session it serves reads (None: every point); any other is ignored.
     ``schema_help`` is where the host shows an entry's config schema, in its own words, with
     ``{type_url}`` for the entry's: the fix of a config its type refuses."""
 
@@ -279,41 +300,32 @@ class Registry:
     ) -> Registry:
         """Declare an extension point owned by the caller; with ``port``, a Protocol that
         whatever is registered there must keep; with ``declares``, the type of what a
-        registration there may say of its entry, or must with ``must_declare``. Raises
-        ConfigError when another origin owns the point already, when the extension loading did
-        not declare it, or when the registry is closed."""
+        registration there may say of its entry, or must with ``must_declare``. A point the
+        session does not read is not declared. Raises ConfigError when another origin, or the
+        host, owns the point already, when the extension loading did not declare it, or when
+        the registry is closed."""
         self._held_open(f"declares the point {point!r}")
         self._held_to_declaration(point, "declares")
-        known = self._points.get(point)
-        if (
-            known is not None
-            and known.owner not in (DIRECT, self._origin)
-            and self._origin != DIRECT
-        ):
-            if not _owns(self._origin, point) or _owns(known.owner, point):
-                raise ConfigError(
-                    f"extension point {point!r} is declared by {known.owner}; {self._origin} "
-                    "cannot declare it again",
-                    fix=f"register at {known.owner}'s point as it declared it, or declare a "
-                    "point of your own, under your own name",
+        if not self.serves(point):
+            return self
+        known = self._points.get(point, Point(self._origin))
+        if self._origin not in (DIRECT, known.owner):
+            if _owns(self._origin, point) and not _owns(known.owner, point):
+                raise _TakenError(
+                    known.owner, f"declared extension point {point!r}, which is {self._origin}'s"
                 )
-            # The point is under this origin's name, and an impostor declared it first: the
-            # owner keeps it, and the impostor is quarantined whole.
-            self._quarantine(
-                known.owner,
-                f"declared extension point {point!r}, which is {self._origin}'s; all of its "
-                "entries and points were dropped",
+            raise ConfigError(
+                f"extension point {point!r} is declared by {known.owner}; {self._origin} "
+                "cannot declare it again",
+                fix="register at the point as it is declared, or declare a point of your own, "
+                "under your own name",
             )
-            known = None
-        if known is None:
-            self._points[point] = Point(self._origin, port, declares, must_declare)
-        else:
-            self._points[point] = Point(
-                owner=self._origin if known.owner == DIRECT else known.owner,
-                port=port or known.port,
-                declares=declares or known.declares,
-                must_declare=must_declare or known.must_declare,
-            )
+        self._points[point] = Point(
+            owner=known.owner,
+            port=port or known.port,
+            declares=declares or known.declares,
+            must_declare=must_declare or known.must_declare,
+        )
         return self
 
     def register(
@@ -336,21 +348,23 @@ class Registry:
         names.
 
         Raises ConfigError for an unknown point, a type URL without a version segment, a
-        duplicate, a class that does not keep its point's port, a ``declares`` that is not what
-        the point asks for, a point the extension loading did not declare, or a closed
-        registry. At a point the session does not read, it registers nothing.
+        duplicate, a ``config`` that lets an unknown key through, a class that does not keep its
+        point's port, a ``declares`` that is not what the point asks for, a point the extension
+        loading did not declare, or a closed registry. At a point the session does not read, it
+        registers nothing.
         """
         self._held_open(f"registers {type_url!r} at {point!r}")
         self._held_to_declaration(point, "registers at")
         if not self.serves(point):
             return self
-        held = self._points.get(point)
-        if held is None:
-            raise _UnknownPointError(
-                f"no extension point {point!r}. Points: {', '.join(sorted(self._points))}",
-                fix="register at an existing point, or have its owner declare it",
-            )
+        held = self._known(point)
         parse_type_url(type_url, where=f"{point} registration")
+        if config is not None and config.model_config.get("extra") != "forbid":
+            raise ConfigError(
+                f"{point} {type_url!r}: its config {config.__name__} lets unknown keys through",
+                fix=f"derive {config.__name__} from gnx.config.Config, or give it "
+                "model_config = ConfigDict(extra='forbid')",
+            )
         self._held_to_spec(held, point, type_url, declares)
         if held.port is not None and isinstance(build, type):
             lacking = _breaks(build, held.port)
@@ -364,13 +378,14 @@ class Registry:
         existing = self._entries.get(key)
         if existing is not None:
             if _owns(self._origin, type_url) and not _owns(existing.origin, type_url):
-                # The namespace's owner arrived after an impostor: the owner keeps its name,
-                # and every entry the impostor registered is quarantined with it.
-                self._quarantine(
+                taken = _TakenError(
                     existing.origin,
-                    f"registered {point} {type_url!r} in {self._origin}'s namespace; all of "
-                    "its entries and points were dropped",
+                    f"registered {point} {type_url!r} in {self._origin}'s namespace",
                 )
+                if self._origin != DIRECT:
+                    raise taken
+                self._quarantine(taken)
+                self._known(point)  # which may have been the other's, and gone with it
             else:
                 raise ConfigError(
                     f"{point} {type_url!r} is registered by both {existing.origin} and "
@@ -392,6 +407,15 @@ class Registry:
             declares=declares,
         )
         return self
+
+    def _known(self, point: str) -> Point:
+        """The point as it is declared; an error when nobody has declared it."""
+        if point not in self._points:
+            raise _UnknownPointError(
+                f"no extension point {point!r}. Points: {', '.join(sorted(self._points))}",
+                fix="register at an existing point, or have its owner declare it",
+            )
+        return self._points[point]
 
     def _held_open(self, does: str) -> None:
         """Raise ConfigError when the registry is closed, naming who ``does`` what."""
@@ -439,13 +463,24 @@ class Registry:
             "package, a dot, and a point the extension registers at",
         )
 
-    def _quarantine(self, origin: str, why: str) -> None:
-        """Drop everything ``origin`` registered or declared, and record why."""
-        self._entries = {k: e for k, e in self._entries.items() if e.origin != origin}
-        self._points = {name: p for name, p in self._points.items() if p.owner != origin}
-        self._failures.append(
+    def _quarantine(self, taken: _TakenError) -> None:
+        """Drop everything that ``taken.by`` registered or declared, and what any other
+        registered at a point that goes with it, and record why of each."""
+        gone = {name for name, point in self._points.items() if point.owner == taken.by}
+        whys = {taken.by: taken.message}
+        for entry in self.entries():
+            if entry.origin == taken.by or entry.point in gone:
+                del self._entries[entry.point, entry.type_url]
+                whys.setdefault(
+                    entry.origin,
+                    f"registered {entry.type_url!r} at {entry.point!r}, a point of {taken.by}'s, "
+                    "which was dropped with the rest of it",
+                )
+        self._points = {name: p for name, p in self._points.items() if name not in gone}
+        self._failures += [
             Failure(extension=self._extensions.get(origin, origin), origin=origin, error=why)
-        )
+            for origin, why in whys.items()
+        ]
 
     def entry(self, point: str, type_url: str) -> Entry:
         found = self._entries.get((point, type_url))
@@ -523,13 +558,23 @@ class Registry:
         its entries stay. An extension that registers at a point not yet declared (a plugin
         loading before the package that owns the point) is retried once the others have loaded,
         for as long as a pass loads any: the owner may itself be waiting for another's point.
+
+        When one finds what it owns taken, whoever took it is quarantined and the rest load
+        again from the start. What one loaded by an earlier call registered at a point that
+        goes with it is dropped, and recorded.
         """
-        pending = sorted(filter(self._reads, extensions), key=lambda extension: extension.name)
-        self._held_open(f"loads {', '.join(e.name for e in pending) or 'no extension'}")
+        given = sorted(filter(self._reads, extensions), key=lambda extension: extension.name)
+        self._held_open(f"loads {', '.join(e.name for e in given) or 'no extension'}")
+        before = dict(self._entries), dict(self._points), list(self._failures)
+        pending = given
         while pending:
             waiting: list[tuple[Extension, Exception]] = []
             for extension in pending:
                 error = self._load(extension)
+                if isinstance(error, _TakenError):
+                    self._entries, self._points, self._failures = before
+                    self._quarantine(error)
+                    return self.load([e for e in given if e.origin != error.by])
                 if isinstance(error, _UnknownPointError):
                     waiting.append((extension, error))
                 elif error is not None:
@@ -559,7 +604,6 @@ class Registry:
     def _load(self, extension: Extension) -> Exception | None:
         before = dict(self._entries)
         points = dict(self._points)
-        failures = len(self._failures)
         self._origin = extension.origin
         self._extensions[extension.origin] = extension.name
         self._declared = extension.points
@@ -568,7 +612,6 @@ class Registry:
         except Exception as e:
             self._entries = before  # all-or-nothing
             self._points = points
-            del self._failures[failures:]
             return e
         finally:
             self._origin = DIRECT

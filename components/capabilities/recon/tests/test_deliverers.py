@@ -14,7 +14,7 @@ from typing import TYPE_CHECKING, Any
 import pytest
 import yaml
 from gnx.config import Config
-from pydantic import BaseModel, Field
+from pydantic import Field
 
 import recon
 from recon.composition import load_plugins, root
@@ -200,7 +200,6 @@ class TestOneThatIsAtFault:
         ("build", "config", "needs", "why"),
         [
             (Appending, None, (), "no config"),
-            (Appending, type("Lax", (BaseModel,), {}), (), "unknown keys"),
             (Appending, type("Taking", (Config,), {"__annotations__": {"timeout": int}}),
              ("project", "credentials"), "its config takes timeout"),
             (Appending, AppendConfig, ("project", "shell"), "it needs shell"),

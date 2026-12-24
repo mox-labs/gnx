@@ -97,9 +97,13 @@ def _package(point: EntryPoint) -> str:
 
 
 def _readable(group: str, refused: list[Extension]) -> list[EntryPoint]:
-    """The ``group`` entry points of each distribution whose entry points can be read, the
-    first of a name on the path as ``entry_points`` takes them; each that cannot is added to
-    ``refused``, as an extension that raises why."""
+    """The installed ``group`` entry points. When some distribution's cannot be read, those of
+    each whose can, the first of a name on the path as ``entry_points`` takes them; each that
+    cannot is added to ``refused``, as an extension that raises why."""
+    try:
+        return list(entry_points(group=group))
+    except Exception:  # noqa: BLE001, S110 - some distribution's cannot be read: which, below
+        pass
     points: list[EntryPoint] = []
     seen: set[str] = set()
     for dist in distributions():
@@ -111,9 +115,7 @@ def _readable(group: str, refused: list[Extension]) -> list[EntryPoint]:
         except Exception as error:  # noqa: BLE001 - one distribution's metadata stops no other
             why = f"{name}'s entry points cannot be read: {type(error).__name__}: {error}"
             origin = f"distribution:{normalized(name)}"
-            refused.append(
-                Extension(name=name, origin=origin, register=_refused(why), points=frozenset())
-            )
+            refused.append(Extension(name=name, origin=origin, register=_refused(why)))
         seen.add(normalized(name))
     return points
 
@@ -128,14 +130,11 @@ def installed_extensions(group: str = ENTRY_POINT_GROUP) -> list[Extension]:
     normalized name. An extension whose entry points are named otherwise, or whose package is
     not installed by the declaring distribution alone (:mod:`gnx.installed`), is refused
     without being imported, under an origin that names its distribution: its ``register``
-    raises why, which quarantines it."""
+    raises why, which quarantines it, in every session: what it says of its points is not
+    believed."""
     declared: dict[tuple[str, str], list[EntryPoint]] = {}
     found: list[Extension] = []
-    try:
-        points = list(entry_points(group=group))
-    except Exception:  # noqa: BLE001 - some distribution's entry points cannot be read
-        points = _readable(group, found)
-    for point in points:
+    for point in _readable(group, found):
         dist = (point.dist.name if point.dist is not None else None) or "(no distribution)"
         declared.setdefault((dist, point.value), []).append(point)
     for (dist, value), points in declared.items():
@@ -151,7 +150,7 @@ def installed_extensions(group: str = ENTRY_POINT_GROUP) -> list[Extension]:
                 if why
                 else normalized(_package(points[0])),
                 register=_refused(why) if why else _registers(points[0]),
-                points=frozenset(point.name.split(".", 1)[-1] for point in points),
+                points=None if why else frozenset(point.name.split(".", 1)[-1] for point in points),
             )
         )
     return found + (_left_behind() if group == ENTRY_POINT_GROUP else [])
@@ -159,15 +158,9 @@ def installed_extensions(group: str = ENTRY_POINT_GROUP) -> list[Extension]:
 
 def _left_behind() -> list[Extension]:
     """Each distribution that still declares entry points in the group's old name, as an
-    extension refused unimported at the points its entry points name."""
-    try:
-        old = list(entry_points(group=RENAMED_FROM))
-    except Exception:  # noqa: BLE001 - metadata nobody can read shows nothing
-        return []
-    by_dist: dict[str, set[str]] = {}
-    for point in old:
-        dist = (point.dist.name if point.dist is not None else None) or "(no distribution)"
-        by_dist.setdefault(dist, set()).add(point.name.split(".", 1)[-1])
+    extension refused unimported. One whose entry points cannot be read is refused already."""
+    old = _readable(RENAMED_FROM, [])
+    dists = {point.dist.name if point.dist is not None else "(no distribution)" for point in old}
     return [
         Extension(
             name=dist,
@@ -176,9 +169,8 @@ def _left_behind() -> list[Extension]:
                 f"{dist} registers at the entry-point group {RENAMED_FROM!r}, which is "
                 f"{ENTRY_POINT_GROUP!r} since gnx-sdk 0.1: rename the group in its pyproject.toml"
             ),
-            points=frozenset(points),
         )
-        for dist, points in sorted(by_dist.items())
+        for dist in sorted(dists)
     ]
 
 
