@@ -609,7 +609,7 @@ def _unprovided(name: str, judge: bool, around: Surroundings, at: str) -> list[P
         else f"{'calls a' if judge else 'calls no'} model"
     )
     named = [
-        metric for sensor in around.sensors if sensor.kind == KIND for metric in sensor.metrics
+        metric for sensor in around.sensors if sensor.type == KIND for metric in sensor.metrics
     ]
     return [
         problem(

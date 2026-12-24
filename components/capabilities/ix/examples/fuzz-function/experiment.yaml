@@ -6,8 +6,8 @@ name: fuzz-function
 question: Is there a list whose first-seen order dedupe loses, or a repeat it keeps?
 genre: fuzz
 subjects:
-  dedupe: {kind: code, files: [dedupe.py, test_dedupe.py]}
+  dedupe: {type: code, files: [dedupe.py, test_dedupe.py]}
 probes:
-  - {id: keeps-order, kind: property, test: "test_dedupe.py::test_keeps_first_seen_order"}
-  - {id: drops-repeats, kind: property, test: "test_dedupe.py::test_drops_every_repeat"}
+  - {id: keeps-order, type: property, test: "test_dedupe.py::test_keeps_first_seen_order"}
+  - {id: drops-repeats, type: property, test: "test_dedupe.py::test_drops_every_repeat"}
 primary: {metric: property_held}

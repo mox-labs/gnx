@@ -66,14 +66,14 @@ class TestTheFilesAnExperimentNames:
                 "factors": {"variant": ["terse", "verbose"]},
                 "subjects": {
                     "agent": {
-                        "kind": "agent-session",
+                        "type": "agent-session",
                         "runtime": "mock",
                         "skills": ["skills/{variant}"],
                         "plugins": [{"type": "local", "path": "plugins/lint"}],
                         "model": "not-a-path",
                     }
                 },
-                "sensors": [{"kind": "judge", "rubric_file": "rubric.md", "model_runtime": "mock"}],
+                "sensors": [{"type": "judge", "rubric_file": "rubric.md", "model_runtime": "mock"}],
             }
         )
         assert named_files(experiment, builtin_kinds) == (
@@ -110,11 +110,11 @@ class TestTheFilesACommandNames:
                 "factors": {"port": [1, 2]},
                 "subjects": {
                     "server": {
-                        "kind": "process",
+                        "type": "process",
                         "command": ["./serve", "conf/*.yaml", "--port", "{port}", 8080],
                         "cwd": "app",
                     },
-                    "agent": {"kind": "agent-session", "runtime": "mock",
+                    "agent": {"type": "agent-session", "runtime": "mock",
                               "setup": ["python3", "seed.py"]},
                 },
             }

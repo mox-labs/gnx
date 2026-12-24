@@ -158,22 +158,22 @@ def _unobservable(around: Surroundings) -> list[Problem]:
     files."""
     found: list[Problem] = []
     for sensor in around.sensors:
-        if sensor.kind in NO_TOOLS:
-            name = sensor.kind.rsplit(".", 1)[-1]
+        if sensor.type in NO_TOOLS:
+            name = sensor.type.rsplit(".", 1)[-1]
             found.append(
                 problem(
-                    f"{around.path}.kind",
+                    f"{around.path}.type",
                     kind="unobservable",
                     message=f"a model call has no tools, and sensor {name} reads "
-                    f"{NO_TOOLS[sensor.kind]}: it never can",
+                    f"{NO_TOOLS[sensor.type]}: it never can",
                     fix=f"measure {name} on an agent-session subject, or leave the sensor out",
                     got=name,
                 )
             )
-        if sensor.kind == FUNCTION_TEST and sensor.options.get("file"):
+        if sensor.type == FUNCTION_TEST and sensor.options.get("file"):
             found.append(
                 problem(
-                    f"{around.path}.kind",
+                    f"{around.path}.type",
                     kind="unobservable",
                     message="a model call writes no files, and sensor function-test is told "
                     f"to test the file {sensor.options['file']!r}: it is never there",

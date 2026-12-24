@@ -320,7 +320,7 @@ class TestWhatCallersRelyOn:
             on_event=lambda name, fields: seen.setdefault(name, set()).update(fields),
         )
         assert {name: fields for name, fields in seen.items() if name.startswith("ix.")} == {
-            "ix.environment.up": {"kind", "services"},
+            "ix.environment.up": {"type", "services"},
             "ix.trial.start": {"seq", "total", "subject", "role", "probe", "cell"},
             "ix.trial.end": {"seq", "total", "subject", "role", "failure", "duration_ms"},
             "ix.sense.end": {"readings", "interactions"},
@@ -1215,7 +1215,7 @@ class TestBindingsReachTrials:
 
     def _data(self, target: str = "{upstream.url}/x") -> dict[str, Any]:
         data = experiment()
-        data["environment"] = {"kind": "process", "services": {"upstream": {"command": ["up"]}}}
+        data["environment"] = {"type": "process", "services": {"upstream": {"command": ["up"]}}}
         for subject in data["subjects"].values():
             subject["env"] = {**subject["env"], "UPSTREAM": "{upstream.url}"}
         data["probes"][0]["target"] = target
@@ -1267,7 +1267,7 @@ class TestALabsOwnKinds:
         sensor = "acme.v1.sensor.reads-file"
         registry.register(POINTS["sensor"], sensor, _ReadsAFile)
         file = write_experiment(
-            experiment(sensors=[{"kind": sensor, "file": "data.txt"}], metrics=["lines"])
+            experiment(sensors=[{"type": sensor, "file": "data.txt"}], metrics=["lines"])
         )
         (file.parent / "kinds").mkdir()
         (file.parent / "kinds" / "reads-file.yaml").write_text(
@@ -1295,7 +1295,7 @@ class TestWhatCannotRun:
         valid declaration that this ix cannot carry out: it says so when checked and planned,
         not after starting."""
         evaluate_data["probes"][0] = {
-            "id": "ask", "kind": "lab.v1.probe.ask",
+            "id": "ask", "type": "lab.v1.probe.ask",
             "truth": {"expectation": "must_trigger", "expected_skill": "review"},
         }  # fmt: skip
         file = write_experiment(evaluate_data)
@@ -1595,14 +1595,14 @@ def test_a_started_program_that_exits_mid_probe_is_the_subjects_failure(
             "genre": "evaluate",
             "subjects": {
                 "server": {
-                    "kind": "process",
+                    "type": "process",
                     "command": [sys.executable, "-c", "import time; time.sleep(0.3)"],
                 }
             },
             "probes": [
                 {
                     "id": "get",
-                    "kind": "http-load",
+                    "type": "http-load",
                     "target": "http://127.0.0.1:9/x",
                     "load_model": "closed",
                     "duration": "1s",
@@ -1635,7 +1635,7 @@ def test_an_extension_adds_an_adapter_for_its_own_kind_without_an_edit_to_ix(
     registry = fake_registry()
     registry.register(POINTS["subject"], "acme.v1.subject.echo", Echo)
     data = experiment()
-    data["subjects"] = {name: {"kind": "acme.v1.subject.echo"} for name in ("one", "two")}
+    data["subjects"] = {name: {"type": "acme.v1.subject.echo"} for name in ("one", "two")}
     data["probes"][0]["target"] = "http://echo/x"
     file = write_experiment(data)
     (file.parent / "kinds").mkdir()

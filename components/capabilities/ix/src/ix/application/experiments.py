@@ -191,14 +191,14 @@ def reviewed(
 
     found: list[Problem] = []
     for name, subject in experiment.subjects.items():
-        kind = schema.url("subject", subject.kind)
+        kind = schema.url("subject", subject.type)
         built = adapter(kind)
         if not isinstance(built, Review):
             continue
         # Each cell's options, as its trials will have them (each default the kind declares
         # filled in): a factor on one option hides nothing the adapter can tell about the
         # others.
-        declared = vocabulary.kinds.get("subject", subject.kind)
+        declared = vocabulary.kinds.get("subject", subject.type)
         text = declared.text_options if declared else ()
         written = _carried(declared, subject.options)
         for options in per_cell(written, experiment.factors, text=text):
@@ -208,16 +208,16 @@ def reviewed(
                 if said not in found
             ]
     listed = {
-        schema.url("sensor", entry.kind): index for index, entry in enumerate(experiment.sensors)
+        schema.url("sensor", entry.type): index for index, entry in enumerate(experiment.sensors)
     }
     for sensor in instruments.sensors:
-        built = adapter(sensor.kind)
+        built = adapter(sensor.type)
         if isinstance(built, Review):
-            index = listed.get(sensor.kind)
+            index = listed.get(sensor.type)
             found += _review(
                 built,
-                sensor.kind,
-                _carried(vocabulary.kinds.kinds.get(sensor.kind), sensor.options),
+                sensor.type,
+                _carried(vocabulary.kinds.kinds.get(sensor.type), sensor.options),
                 around("sensors" if index is None else f"sensors.{index}"),
             )
     if not found:
@@ -352,8 +352,9 @@ def stored_registration(document: Mapping[str, Any] | None, location: str) -> Re
         )
         raise ConfigError(
             f"the registration at {location} cannot be read by this ix: {reasons}",
-            fix="read it with the ix that wrote it; if the file was edited by hand, restore "
-            "it from version control. A registration is written by `ix register` only",
+            fix=f"if ix 0.12 or earlier wrote it, move {location} away and `ix register` the "
+            "experiment again; else read it with the ix that wrote it, or, if the file was edited "
+            "by hand, restore it from version control",
         ) from error
 
 

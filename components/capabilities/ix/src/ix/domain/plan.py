@@ -10,7 +10,7 @@ depends on the host, not the experiment, so it is in no digest.
 
 **The digest.** ``digest`` identifies what a run would do. It is over the experiment's
 operative digest, the design in the form a registration freezes
-(:func:`~ix.domain.registration.design_form`, ``ix.v1.registered-design``), the probe set,
+(:func:`~ix.domain.registration.design_form`, ``ix.v2.registered-design``), the probe set,
 the trial count and the list of trials in the order a run carries them out
 (``schedule_digest``). It is stable against a comment, key order, a value the file's own
 schema defaults written out, a reworded question, note or description, a field a later ix
@@ -386,9 +386,9 @@ def estimate_duration(
     the subject whose turn it is."""
     total = 0.0
     for probe in probes.probes:
-        kind = kinds.get("probe", probe.kind)
+        kind = kinds.get("probe", probe.type)
         if kind is None or not kind.duration:
-            return Duration(seconds=None, basis=f"probe kind {probe.kind} declares no duration")
+            return Duration(seconds=None, basis=f"probe kind {probe.type} declares no duration")
         for cell in cells(experiment.factors):
             for subject, _ in run.turns(design):
                 options = experiment.subjects[subject].options

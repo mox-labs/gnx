@@ -39,11 +39,11 @@ def _session(**options: Any) -> dict[str, Any]:
         "name": "counted",
         "question": "Does the agent say hello?",
         "genre": "evaluate",
-        "subjects": {"agent": {"kind": "agent-session", "runtime": "claude-sdk", **options}},
-        "probes": [{"id": "hi", "kind": "prompt", "prompt": "Say hello."}],
+        "subjects": {"agent": {"type": "agent-session", "runtime": "claude-sdk", **options}},
+        "probes": [{"id": "hi", "type": "prompt", "prompt": "Say hello."}],
         "primary": {"metric": "text_matched"},
         "threshold": {"op": ">=", "value": 0.5},
-        "sensors": [{"kind": "text-match", "contains": "hello"}],
+        "sensors": [{"type": "text-match", "contains": "hello"}],
         "repeats": 5,
     }
 
@@ -70,9 +70,9 @@ class TestTheCount:
     def test_a_judge_adds_its_repeats_to_every_trial(self, write_experiment: Write) -> None:
         data = _session()
         data["sensors"] = [
-            {"kind": "text-match", "contains": "hello"},
+            {"type": "text-match", "contains": "hello"},
             {
-                "kind": "judge",
+                "type": "judge",
                 "rubric": "Polite.",
                 "model_runtime": "hardline",
                 "repeats": 2,
@@ -140,8 +140,8 @@ def test_an_entry_it_cannot_count_is_named_not_left_out(
     )
     data = _session(runtime="mock")
     data["sensors"] = [
-        {"kind": "text-match", "contains": "hello"},
-        {"kind": "acme.v1.sensor.unsaid"},
+        {"type": "text-match", "contains": "hello"},
+        {"type": "acme.v1.sensor.unsaid"},
     ]
     (tmp_path / "experiment.yaml").write_text(json.dumps(data))
     settings = matrix.Config[IxSettings](client=IxSettings(), matrix=matrix.MatrixConfig())

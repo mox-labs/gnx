@@ -451,18 +451,18 @@ def _experiment(tmp_path: Path, **changes: Any) -> Path:
         "name": "fixes-main",
         "question": "Does the agent read the code before it fixes it?",
         "genre": "evaluate",
-        "subjects": {"agent": {"kind": "agent-session", "runtime": SCRIPTED}},
+        "subjects": {"agent": {"type": "agent-session", "runtime": SCRIPTED}},
         "probes": [
             {
                 "id": "fix",
-                "kind": "prompt",
+                "type": "prompt",
                 "prompt": "Fix main.",
                 "truth": {"expected_output": "Fixed: main now returns 0."},
             },
         ],  # fmt: skip
         "sensors": [
             {
-                "kind": "evaluator",
+                "type": "evaluator",
                 "evaluator": "ToolCorrectness",
                 "arguments": {"expected_tools": ["Read", "Grep", "Read"]},
             },
@@ -517,7 +517,7 @@ class TestValidate:
     def test_what_the_evaluator_would_refuse_is_a_problem(
         self, sensor: dict[str, Any], found: list[tuple[str, str]], tmp_path: Path
     ) -> None:
-        lab = _experiment(tmp_path, sensors=[{"kind": "evaluator", **sensor}])
+        lab = _experiment(tmp_path, sensors=[{"type": "evaluator", **sensor}])
         assert sorted(_problems(Root(registry=_registry(), settings=_settings()), lab)) == sorted(
             found
         )
@@ -527,9 +527,9 @@ class TestValidate:
     ) -> None:
         lab = _experiment(tmp_path, primary={"metric": "text_matched"},
                           metrics=["judged_eval_passed"],
-                          sensors=[{"kind": "evaluator", "evaluator": "Equals",
+                          sensors=[{"type": "evaluator", "evaluator": "Equals",
                                     "arguments": {"value": "4"}},
-                                   {"kind": "text-match", "contains": "Fixed"}])  # fmt: skip
+                                   {"type": "text-match", "contains": "Fixed"}])  # fmt: skip
         problems = Root(registry=_registry(), settings=_settings()).validate(lab).problems
         (wrong,) = [p for p in problems if p.kind == "metric_unprovided"]
         assert wrong.got == "judged_eval_passed" and "eval_passed" in wrong.fix
@@ -538,7 +538,7 @@ class TestValidate:
         """Review (ixian): a time read through ``eval_passed`` hid that the reading is
         contended. ``eval_passed`` from a MaxDuration entry is refused, its fix naming
         ``eval_duration_passed``; that one from any other evaluator is refused too."""
-        timed = {"kind": "evaluator", "evaluator": "MaxDuration", "arguments": {"seconds": 60}}
+        timed = {"type": "evaluator", "evaluator": "MaxDuration", "arguments": {"seconds": 60}}
         root = Root(registry=_registry(), settings=_settings())
         problems = root.validate(_experiment(tmp_path, sensors=[timed])).problems
         (wrong,) = [p for p in problems if p.kind == "metric_unprovided"]
@@ -546,13 +546,13 @@ class TestValidate:
         assert "eval_duration_passed" in wrong.fix
         passed = _experiment(tmp_path, sensors=[timed], primary={"metric": "eval_duration_passed"})
         assert root.validate(passed).problems == ()
-        equals = {"kind": "evaluator", "evaluator": "Equals", "arguments": {"value": "4"}}
+        equals = {"type": "evaluator", "evaluator": "Equals", "arguments": {"value": "4"}}
         other = _experiment(tmp_path, sensors=[equals], primary={"metric": "eval_duration_passed"})
         (wrong,) = [p for p in root.validate(other).problems if p.kind == "metric_unprovided"]
         assert wrong.got == "eval_duration_passed" and "eval_passed" in wrong.fix
 
     def test_a_decision_on_max_duration_is_refused_trials_in_flight(self, tmp_path: Path) -> None:
-        timed = {"kind": "evaluator", "evaluator": "MaxDuration", "arguments": {"seconds": 60}}
+        timed = {"type": "evaluator", "evaluator": "MaxDuration", "arguments": {"seconds": 60}}
         lab = _experiment(
             tmp_path, sensors=[timed], primary={"metric": "eval_duration_passed"},
             trials_in_flight=2,
@@ -584,11 +584,11 @@ def _judged_by_a_hardline_row(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -
         tmp_path,
         primary={"metric": "text_matched"},
         metrics=["judged_eval_passed"],
-        sensors=[{"kind": "evaluator", "evaluator": "LLMJudge",
+        sensors=[{"type": "evaluator", "evaluator": "LLMJudge",
                   "arguments": {"rubric": "Says it fixed main."},
                   "model_runtime": HARDLINE, "model": "grader",
                   "runtime_options": {"models": {"models": {"grader": row}}}},
-                 {"kind": "text-match", "contains": "Fixed"}],
+                 {"type": "text-match", "contains": "Fixed"}],
     )  # fmt: skip
     return Root(registry=_registry(), settings=_settings()), lab
 
@@ -653,10 +653,10 @@ class TestPlanAndRun:
             tmp_path,
             primary={"metric": "text_matched"},
             metrics=["judged_eval_passed"],
-            sensors=[{"kind": "evaluator", "evaluator": "LLMJudge",
+            sensors=[{"type": "evaluator", "evaluator": "LLMJudge",
                       "arguments": {"rubric": "Says it fixed main."},
                       "model_runtime": ONESHOT},
-                     {"kind": "text-match", "contains": "Fixed"}],
+                     {"type": "text-match", "contains": "Fixed"}],
         )  # fmt: skip
         plan = Root(registry=_registry(), settings=_settings()).plan(lab)
         (judge,) = [r for r in plan.requirements if "LLMJudge" in r.need]
@@ -744,11 +744,11 @@ class TestPlanAndRun:
         named = {"runtime_options": {"models": {"models": rows}}}
         lab = _experiment(
             tmp_path,
-            subjects={"agent": {"kind": "model-call", "runtime": HARDLINE,
+            subjects={"agent": {"type": "model-call", "runtime": HARDLINE,
                                 "model": "answerer", **named}},
-            sensors=[{"kind": "evaluator", "evaluator": "MaxModelRequests",
+            sensors=[{"type": "evaluator", "evaluator": "MaxModelRequests",
                       "arguments": {"max_requests": 1}},
-                     {"kind": "judge", "rubric": "Says it fixed main.",
+                     {"type": "judge", "rubric": "Says it fixed main.",
                       "model_runtime": HARDLINE, "model": "grader", **named}],
             metrics=["judged_score"],
         )  # fmt: skip
@@ -793,13 +793,13 @@ class TestPlanAndRun:
         monkeypatch.setattr(llm_as_a_judge, "_default_model", FunctionModel(refuse))
         lab = _experiment(
             tmp_path,
-            subjects={"agent": {"kind": "agent-session", "runtime": "claude-sdk"}},
+            subjects={"agent": {"type": "agent-session", "runtime": "claude-sdk"}},
             primary={"metric": "text_matched"},
             metrics=["judged_eval_passed"],
-            sensors=[{"kind": "evaluator", "evaluator": "LLMJudge",
+            sensors=[{"type": "evaluator", "evaluator": "LLMJudge",
                       "arguments": {"rubric": "Says it fixed main."},
                       "model_runtime": HARDLINE, "model": "judge"},
-                     {"kind": "text-match", "contains": "Fixed"}],
+                     {"type": "text-match", "contains": "Fixed"}],
         )  # fmt: skip
         report = Root(settings=_settings()).run(lab, dry_run=True)
         assert report.dry_run and report.exit_code == 0

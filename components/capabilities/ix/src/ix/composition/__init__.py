@@ -870,18 +870,18 @@ class Root:
         found: list[tuple[str, Requirement]] = []
         cautions: list[Problem] = []
         for entry in entries_in_use(experiment, design, probes):
-            if entry.kind not in adapters:
-                adapters[entry.kind] = self._built(entry.kind)
-            adapter = adapters[entry.kind]
+            if entry.type not in adapters:
+                adapters[entry.type] = self._built(entry.type)
+            adapter = adapters[entry.type]
             if not isinstance(adapter, Preflight):
                 continue
-            kind = declared.kinds.get(entry.kind)
+            kind = declared.kinds.get(entry.type)
             text = kind.text_options if kind else ()
             for options in per_cell(entry.options, experiment.factors, text=text):
                 with self._runtimes.listening() as heard:
                     found += [
                         (entry.where, needed)
-                        for needed in _required(adapter, entry.kind, options, base)
+                        for needed in _required(adapter, entry.type, options, base)
                     ]
                 for caution in converted(heard):
                     moved = caution.model_copy(
@@ -900,15 +900,15 @@ class Root:
         counted: dict[str, tuple[str, dict[str, int]]] = {}
         uncounted: list[str] = []
         for entry in entries_in_use(experiment, design, probes):
-            adapter = self._built(entry.kind)
+            adapter = self._built(entry.type)
             if adapter is None:
                 continue  # a kind with no adapter here: the plan says so
             if not isinstance(adapter, ModelCalls):
-                if self._needs(entry.kind) & {RUNTIMES, JUDGE_MODELS}:
+                if self._needs(entry.type) & {RUNTIMES, JUDGE_MODELS}:
                     uncounted.append(f"{entry.where} (it does not say how many)")
                 continue
             # Only a subject's and a probe's options are filled with a cell's levels.
-            filled = schema.family_of(entry.kind) in ("subject", "probe")
+            filled = schema.family_of(entry.type) in ("subject", "probe")
             try:
                 by_cell = {
                     cell_key(cell): adapter.model_calls(
@@ -1166,7 +1166,7 @@ class Root:
         if not record.interactions or record.readings or record.status == "running":
             return None, ""
         setup = running.setup_of(record.manifest)
-        sensors = {selected.kind for selected in setup.design.sensors}
+        sensors = {selected.type for selected in setup.design.sensors}
         again = (
             f"run the experiment again for its readings: ix run {record.manifest.base}; a run "
             "reads its interactions as it finishes"
@@ -1280,7 +1280,7 @@ class Root:
             )
         subjects = []
         for name, subject in experiment.subjects.items():
-            kind = opened.vocabulary.kinds.kinds.get(schema.url("subject", subject.kind))
+            kind = opened.vocabulary.kinds.kinds.get(schema.url("subject", subject.type))
             if kind is None or kind.name != TEST_SUITE:
                 continue
             where = f"subjects.{name}"
@@ -1402,7 +1402,7 @@ class Root:
         for assigned in manifest.design.get("roles", ()):
             name, role = str(assigned.get("subject")), str(assigned.get("role"))
             subject = experiment.subjects.get(name)
-            if subject is None or schema.url("subject", subject.kind) != TEST_SUITE:
+            if subject is None or schema.url("subject", subject.type) != TEST_SUITE:
                 continue
             options = subject.options
             deselected[name] = tuple(str(node) for node in options.get("deselect") or ())
@@ -1488,8 +1488,8 @@ def _reads_spans(design: Design, kit: Kit) -> bool:
     """Whether a sensor of the run reads the spans its trials leave: one that is a
     :class:`~ix.domain.ports.SpanReader` and says so of its options."""
     return any(
-        isinstance(sensor := kit.sensors.get(selected.kind), SpanReader)
-        and sensor.reads_spans(design.options(sensor_entry(selected.kind), selected.options))
+        isinstance(sensor := kit.sensors.get(selected.type), SpanReader)
+        and sensor.reads_spans(design.options(sensor_entry(selected.type), selected.options))
         for selected in design.sensors
     )
 

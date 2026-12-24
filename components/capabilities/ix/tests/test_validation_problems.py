@@ -126,7 +126,7 @@ def _schema_unsupported(c: Any, e: Any, v: Vocabulary, write: Write) -> Pairs:
 
 
 def _wrong_shape(c: Any, e: Any, v: Vocabulary, write: Write) -> Pairs:
-    return _api(write, {**c, "subjects": [{"name": "a", "kind": "process"}]})
+    return _api(write, {**c, "subjects": [{"name": "a", "type": "process"}]})
 
 
 def _unknown_key(c: Any, e: Any, v: Vocabulary, write: Write) -> Pairs:
@@ -188,7 +188,7 @@ def _guardrail_form(c: Any, e: Any, v: Vocabulary, write: Write) -> Pairs:
 
 
 def _kind_unknown(c: Any, e: Any, v: Vocabulary, write: Write) -> Pairs:
-    c["probes"][0]["kind"] = "http-laod"
+    c["probes"][0]["type"] = "http-laod"
     return _found(c, v)
 
 
@@ -196,8 +196,8 @@ def _kind_unfit(c: Any, e: Any, v: Vocabulary, write: Write) -> Pairs:
     # A load probe needs a url; an agent offers none. (The primary still has its sensor:
     # timing reads what the load probe leaves behind.)
     c["subjects"] = {
-        "old": {"kind": "agent-session", "runtime": "mock", "model": "a"},
-        "new": {"kind": "agent-session", "runtime": "mock", "model": "b"},
+        "old": {"type": "agent-session", "runtime": "mock", "model": "a"},
+        "new": {"type": "agent-session", "runtime": "mock", "model": "b"},
     }
     c["probes"][0]["target"] = "http://127.0.0.1:8080/x"
     return _found(c, v)
@@ -257,7 +257,7 @@ def _estimator_illegal(c: Any, e: Any, v: Vocabulary, write: Write) -> Pairs:
 def _judged_gate(c: Any, e: Any, v: Vocabulary, write: Write) -> Pairs:
     del e["probes"][0]["truth"]  # nothing reads it once activation is not in use
     e["primary"] = {"metric": "judged_pass"}
-    e["sensors"] = [{"kind": "judge", "model_runtime": "hardline", "rubric": "rubric.md"}]
+    e["sensors"] = [{"type": "judge", "model_runtime": "hardline", "rubric": "rubric.md"}]
     return _found(e, v)
 
 
@@ -275,7 +275,7 @@ def _a_check(e: dict[str, Any], **changes: Any) -> dict[str, Any]:
 
 
 def _metric_shape(c: Any, e: Any, v: Vocabulary, write: Write) -> Pairs:
-    e["sensors"] = [{"kind": "usage"}]
+    e["sensors"] = [{"type": "usage"}]
     del e["probes"][0]["truth"]
     return _found(_a_check(e, primary={"metric": "turns"}), v)
 
@@ -312,7 +312,7 @@ def _probe_duplicate_id(c: Any, e: Any, v: Vocabulary, write: Write) -> Pairs:
 def _sensor_listed_twice(c: Any, e: Any, v: Vocabulary, write: Write) -> Pairs:
     """Regression: a run keeps one entry per sensor kind, so the second silently replaced
     the first one's options."""
-    twice = [{"kind": "text-match", "contains": "a"}, {"kind": "text-match", "contains": "b"}]
+    twice = [{"type": "text-match", "contains": "a"}, {"type": "text-match", "contains": "b"}]
     return _found({**e, "sensors": twice, "metrics": ["text_matched"]}, v)
 
 
@@ -437,7 +437,7 @@ def _option_inapplicable(c: Any, e: Any, v: Vocabulary, write: Write) -> Pairs:
 def _unobservable(c: Any, e: Any, v: Vocabulary, write: Write) -> Pairs:
     """A skill evaluated on claude-sdk with the Skill tool left out: it can never fire."""
     e["subjects"]["catalog"] = {
-        "kind": "agent-session",
+        "type": "agent-session",
         "runtime": "claude-sdk",
         "max_turns": 1,
         "tools": ["Read"],
@@ -477,8 +477,8 @@ CASES: dict[str, tuple[Any, str, str]] = {
     "comparison_not_allowed": (_comparison_not_allowed, "comparison", "comparison_not_allowed"),
     "margin_required": (_margin_required, "margin", "margin_required"),
     "guardrail_form": (_guardrail_form, "guardrails.0.margin", "guardrail_form"),
-    "kind_unknown": (_kind_unknown, "probes.0.kind", "name_unknown"),
-    "kind_unfit": (_kind_unfit, "probes.0.kind", "kind_unfit"),
+    "kind_unknown": (_kind_unknown, "probes.0.type", "name_unknown"),
+    "kind_unfit": (_kind_unfit, "probes.0.type", "kind_unfit"),
     "option_unknown": (_option_unknown, "probes.0.durration", "option_unknown"),
     "option_missing": (_option_missing, "probes.0.duration", "option_missing"),
     "option_invalid": (_option_invalid, "probes.0.load_model", "option_invalid"),
@@ -513,7 +513,7 @@ CASES: dict[str, tuple[Any, str, str]] = {
     "probe_file": (_probe_file, "", "yaml_syntax"),
     "probes_folder_missing": (_probes_folder_missing, "probes", "probes_empty"),
     "probe_duplicate_id": (_probe_duplicate_id, "probes", "name_taken"),
-    "sensor_listed_twice": (_sensor_listed_twice, "sensors.1.kind", "name_taken"),
+    "sensor_listed_twice": (_sensor_listed_twice, "sensors.1.type", "name_taken"),
     "truth_unclaimed": (_truth_unclaimed, "probes.0.truth.expected_skil", "truth_unclaimed"),
     "unbound_placeholder": (_unbound_placeholder, "probes.0.target", "unbound_placeholder"),
     "genre_invalid": (_genre_invalid, "", "genre_invalid"),
@@ -733,7 +733,7 @@ class TestPlaceholders:
         since the rubric does not take its level."""
         evaluate_data["factors"] = {"size": ["small", "large"]}
         evaluate_data["sensors"] = [
-            {"kind": "judge", "model_runtime": "mock", "rubric": "Score the {sise} change."}
+            {"type": "judge", "model_runtime": "mock", "rubric": "Score the {sise} change."}
         ]
         examined = examine(evaluate_data, vocabulary)
         assert examined.problems == ()
@@ -751,7 +751,7 @@ class TestPlaceholders:
         mis-measure; the shell's own ``${HOME}`` is no placeholder of ix's and is not."""
         evaluate_data["factors"] = {"size": ["small", "large"]}
         command = ["sh", "-c", f"echo {written}"]
-        evaluate_data["environment"] = {"kind": "process", "services": {"up": {"command": command}}}
+        evaluate_data["environment"] = {"type": "process", "services": {"up": {"command": command}}}
         examined = examine(evaluate_data, vocabulary)
         assert examined.problems == ()
         (warned,) = [w for w in examined.warnings if w.kind == "unbound_placeholder"]
@@ -769,7 +769,7 @@ class TestPlaceholders:
         as the text ``{size}``, whatever the cell's level, so its reading is silently wrong.
         It is said."""
         evaluate_data["factors"] = {"size": ["small", "large"]}
-        evaluate_data["sensors"] = [{"kind": "text-match", "contains": written}]
+        evaluate_data["sensors"] = [{"type": "text-match", "contains": written}]
         examined = examine(evaluate_data, vocabulary)
         assert examined.problems == ()
         (warned,) = [w for w in examined.warnings if w.kind == "unbound_placeholder"]
@@ -944,7 +944,7 @@ class TestGenreRequirements:
 class TestJudgedMetricNeverDecides:
     """Enforced by the sensor's declaration, in every genre with a verdict."""
 
-    _JUDGE = [{"kind": "judge", "model_runtime": "hardline", "rubric": "rubrics/quality.md"}]
+    _JUDGE = [{"type": "judge", "model_runtime": "hardline", "rubric": "rubrics/quality.md"}]
 
     @pytest.fixture
     def judged_data(self, evaluate_data: dict[str, Any]) -> dict[str, Any]:

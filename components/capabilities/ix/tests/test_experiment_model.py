@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING, Any
 import pytest
 from pydantic import ValidationError
 
+import ix
 from ix.domain.design import assign_roles, resolve
 from ix.domain.experiment import (
     ESTIMATORS,
@@ -82,7 +83,7 @@ class TestExperimentRecord:
 
     def test_subjects_keep_the_order_written(self, compare_data: dict[str, Any]) -> None:
         compare_data["subjects"] = {
-            name: {"kind": "process", "command": ["./p"]} for name in ("zeta", "alpha", "mid")
+            name: {"type": "process", "command": ["./p"]} for name in ("zeta", "alpha", "mid")
         }
         assert list(_load(compare_data).subjects) == ["zeta", "alpha", "mid"]
 
@@ -90,12 +91,12 @@ class TestExperimentRecord:
         self, compare_data: dict[str, Any]
     ) -> None:
         compare_data["subjects"]["buffered"] = {
-            "kind": "process",
+            "type": "process",
             "description": "the current build",
             "command": ["./proxy"],
         }
         subject = _load(compare_data).subjects["buffered"]
-        assert (subject.kind, subject.description) == ("process", "the current build")
+        assert (subject.type, subject.description) == ("process", "the current build")
         assert subject.options == {"command": ["./proxy"]}
 
     def test_truth_is_a_field_of_the_probe_not_an_option(
@@ -126,21 +127,21 @@ class TestExperimentRecord:
                 "body": "Make onboarding better.\n",
             }
         ).config()
-        assert (probe.id, probe.kind) == ("vague", "prompt")
+        assert (probe.id, probe.type) == ("vague", "prompt")
         assert probe.truth == {"expectation": "must_trigger", "expected_skill": "hardening"}
         assert probe.options == {"timeout": "30s", "prompt": "Make onboarding better.\n"}
 
     def test_a_probe_file_of_another_kind_has_no_prompt_unless_it_has_text(self) -> None:
-        probe = ProbeFile.model_validate({"kind": "http-load", "target": "x"}).config()
+        probe = ProbeFile.model_validate({"type": "http-load", "target": "x"}).config()
         assert "prompt" not in probe.options and probe.truth == {"target": "x"}
 
     def test_the_environment_names_its_kind_like_everything_else(
         self, compare_data: dict[str, Any]
     ) -> None:
-        assert _load(compare_data).environment.kind == "none"
-        compare_data["environment"] = {"kind": "compose", "file": "compose.yaml"}
+        assert _load(compare_data).environment.type == "none"
+        compare_data["environment"] = {"type": "compose", "file": "compose.yaml"}
         environment = _load(compare_data).environment
-        assert (environment.kind, environment.options) == ("compose", {"file": "compose.yaml"})
+        assert (environment.type, environment.options) == ("compose", {"file": "compose.yaml"})
         _, problems = parse({**compare_data, "environment": {"provider": "compose"}})
         assert problems == []  # 'provider' is now an option; the kind check refuses it
 
@@ -179,12 +180,12 @@ class TestExperimentRecord:
                 Guardrail.model_validate(bad)
 
     def test_inline_probes_get_ids_and_a_digest(self) -> None:
-        probes = (ProbeConfig(kind="prompt"), ProbeConfig(id="named", kind="prompt"))
+        probes = (ProbeConfig(type="prompt"), ProbeConfig(id="named", type="prompt"))
         pinned = probe_set(probes)
         assert pinned.ids == ("probe-1", "named")
         assert pinned.digest == probe_set(probes).digest
-        changed = probe_set((ProbeConfig(kind="prompt", options={"prompt": "x"}), probes[1]))
-        retruthed = probe_set((ProbeConfig(kind="prompt", truth={"expectation": "x"}), probes[1]))
+        changed = probe_set((ProbeConfig(type="prompt", options={"prompt": "x"}), probes[1]))
+        retruthed = probe_set((ProbeConfig(type="prompt", truth={"expectation": "x"}), probes[1]))
         assert len({pinned.digest, changed.digest, retruthed.digest}) == 3
 
 
@@ -196,7 +197,7 @@ class TestDigestIsOverMeaning:
         reordered = _load(dict(reversed(list(compare_data.items()))))
         spelled_out = _load(
             {**compare_data, "schema": "ix.v1.experiment", "rationale": "", "guardrails": [],
-             "factors": {}, "environment": {"kind": "none"}, "control": None}
+             "factors": {}, "environment": {"type": "none"}, "control": None}
         )  # fmt: skip
         assert one.digest() == reordered.digest() == spelled_out.digest()
         assert one.digest(operative=True) == spelled_out.digest(operative=True)
@@ -262,15 +263,41 @@ class TestFileProblems:
     def test_a_nested_path_names_the_key_the_author_wrote(
         self, compare_data: dict[str, Any]
     ) -> None:
-        del compare_data["subjects"]["streaming"]["kind"]
-        compare_data["probes"][0].pop("kind")
+        del compare_data["subjects"]["streaming"]["type"]
+        compare_data["probes"][0].pop("type")
         compare_data["guardrails"] = [{"metric": "throughput"}]
         _, problems = parse(compare_data)
         assert {(p.path, p.kind) for p in problems} == {
-            ("subjects.streaming.kind", "missing_key"),
-            ("probes.0.kind", "missing_key"),
+            ("subjects.streaming.type", "missing_key"),
+            ("probes.0.type", "missing_key"),
             ("guardrails.0", "invalid_value"),
         }
+
+    def test_the_form_before_types_is_told_once_with_the_new_one(
+        self, compare_data: dict[str, Any], write_experiment: Any
+    ) -> None:
+        """Every entry said ``kind:`` before 0.13. One that still does is told what to write,
+        once however many entries say it, and nothing else is checked until it is written."""
+        for entry in (*compare_data["subjects"].values(), *compare_data["probes"]):
+            entry["kind"] = entry.pop("type")
+        for problems in (
+            parse(compare_data)[1],
+            list(ix.validate(write_experiment(compare_data)).problems),
+        ):
+            (only,) = problems
+            assert only.path == "subjects.buffered.kind"
+            assert "write type: process; so do 2 more entries here" in only.message
+
+    def test_a_folder_of_probe_files_that_say_kind_is_told_once(
+        self, evaluate_data: dict[str, Any], write_experiment: Any
+    ) -> None:
+        file = write_experiment({k: v for k, v in evaluate_data.items() if k != "probes"})
+        (file.parent / "probes").mkdir()
+        for name in ("a", "b", "c"):
+            (file.parent / "probes" / f"{name}.md").write_text("---\nkind: prompt\n---\nAsk.\n")
+        (only,) = ix.validate(file).problems
+        assert only.source.endswith("a.md") and "write type: prompt" in only.message
+        assert "2 more files" in only.message
 
     def test_a_closed_choice_lists_what_is_allowed_and_what_was_written(
         self, compare_data: dict[str, Any]
@@ -313,15 +340,15 @@ class TestFileProblems:
 
     def test_subjects_written_as_a_list(self, compare_data: dict[str, Any]) -> None:
         """A likely slip, answered with the shape that fixes it."""
-        compare_data["subjects"] = [{"name": "buffered", "kind": "process"}]
+        compare_data["subjects"] = [{"name": "buffered", "type": "process"}]
         (problem,) = parse(compare_data)[1]
         assert (problem.path, problem.kind) == ("subjects", "wrong_shape")
         assert "mapping" in problem.message
-        assert "subjects: {<name>: {kind: <subject kind>, ...}}" in problem.fix
+        assert "subjects: {<name>: {type: process, ...}}" in problem.fix
 
     def test_probes_written_as_one_mapping(self, compare_data: dict[str, Any]) -> None:
         """The other likely slip, answered with both ways to write probes."""
-        compare_data["probes"] = {"kind": "prompt", "prompt": "Hello"}
+        compare_data["probes"] = {"type": "prompt", "prompt": "Hello"}
         (problem,) = parse(compare_data)[1]
         assert (problem.path, problem.kind) == ("probes", "wrong_shape")
         assert "a list" in problem.fix and "probes/ folder" in problem.fix
@@ -360,7 +387,7 @@ class TestRoles:
         self, compare_data: dict[str, Any], builtin_genres: Genres
     ) -> None:
         for name in ("zero-copy", "chunked", "mmap"):
-            compare_data["subjects"][name] = {"kind": "process", "command": ["./proxy", name]}
+            compare_data["subjects"][name] = {"type": "process", "command": ["./proxy", name]}
         roles, _, problems = assign_roles(_load(compare_data), _genre(builtin_genres, "compare"))
         assert problems == []
         assert [r.role for r in roles] == ["control", "variant", "variant", "variant", "variant"]
@@ -376,7 +403,7 @@ class TestRoles:
     def test_regress_takes_exactly_one_variant(
         self, compare_data: dict[str, Any], builtin_genres: Genres
     ) -> None:
-        compare_data["subjects"]["third"] = {"kind": "process"}
+        compare_data["subjects"]["third"] = {"type": "process"}
         _, _, problems = assign_roles(_load(compare_data), _genre(builtin_genres, "regress"))
         assert [p.kind for p in problems] == ["genre_roles"]
         assert "exactly 2" in problems[0].fix
@@ -459,7 +486,7 @@ class TestResolution:
         self, compare_data: dict[str, Any], builtin_genres: Genres, builtin_kinds: Kinds
     ) -> None:
         design = _design(compare_data, builtin_genres, builtin_kinds)
-        assert [(s.kind, s.metrics) for s in design.sensors] == [("ix.v1.sensor.timing", ("ttfb",))]
+        assert [(s.type, s.metrics) for s in design.sensors] == [("ix.v1.sensor.timing", ("ttfb",))]
         ttfb = design.metric("ttfb")
         assert ttfb is not None
         assert (ttfb.unit, ttfb.direction, ttfb.shape, ttfb.judged) == (
@@ -560,7 +587,7 @@ class TestHypothesis:
         self, compare_data: dict[str, Any], builtin_genres: Genres, builtin_kinds: Kinds
     ) -> None:
         compare_data["subjects"]["chunked"] = {
-            "kind": "process", "command": ["./proxy", "--chunked"], "url": "http://127.0.0.1:8080",
+            "type": "process", "command": ["./proxy", "--chunked"], "url": "http://127.0.0.1:8080",
         }  # fmt: skip
         design = _design(compare_data, builtin_genres, builtin_kinds)
         assert [h.split(" is ")[0] for h in design.hypotheses] == ["streaming", "chunked"]

@@ -221,9 +221,9 @@ def experiment(variant_ms: float = 50.0, **changes: Any) -> dict[str, Any]:
         "question": "Is the candidate faster than the baseline?",
         "genre": "compare",
         "subjects": {
-            "baseline": {"kind": "process", "command": ["fake"], "url": url, "env": {}},
+            "baseline": {"type": "process", "command": ["fake"], "url": url, "env": {}},
             "candidate": {
-                "kind": "process",
+                "type": "process",
                 "command": ["fake"],
                 "url": url,
                 "env": {"LATENCY_MS": str(variant_ms)},
@@ -232,7 +232,7 @@ def experiment(variant_ms: float = 50.0, **changes: Any) -> dict[str, Any]:
         "probes": [
             {
                 "id": "get",
-                "kind": "http-load",
+                "type": "http-load",
                 "target": "{url}/x",
                 "load_model": "closed",
                 "duration": "1s",

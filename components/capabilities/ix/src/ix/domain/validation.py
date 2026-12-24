@@ -256,17 +256,17 @@ def _fit(experiment: Experiment, kinds: Kinds, probes: ProbeSet | None) -> list[
     inline = bool(experiment.probes)
     reported: set[tuple[str, str]] = set()
     for index, probe in enumerate(probes.probes):
-        probe_kind = kinds.get("probe", probe.kind)
+        probe_kind = kinds.get("probe", probe.type)
         if probe_kind is None:
             continue
         for name, subject in experiment.subjects.items():
-            subject_kind = kinds.get("subject", subject.kind)
+            subject_kind = kinds.get("subject", subject.type)
             if subject_kind is None:
                 continue
             lacking = sorted(set(probe_kind.needs) - set(subject_kind.offers))
-            if not lacking or (probe.kind, name) in reported:
+            if not lacking or (probe.type, name) in reported:
                 continue
-            reported.add((probe.kind, name))
+            reported.add((probe.type, name))
             fitting = [
                 schema.short(kind.name)
                 for kind in kinds.of("subject")
@@ -274,16 +274,16 @@ def _fit(experiment: Experiment, kinds: Kinds, probes: ProbeSet | None) -> list[
             ]
             problems.append(
                 problem(
-                    f"probes.{index}.kind" if inline else "probes",
+                    f"probes.{index}.type" if inline else "probes",
                     kind="kind_unfit",
-                    message=f"probe kind {probe.kind} needs {', '.join(lacking)} and subject "
-                    f"{name} (kind {subject.kind}) offers "
+                    message=f"probe kind {probe.type} needs {', '.join(lacking)} and subject "
+                    f"{name} (kind {subject.type}) offers "
                     f"{', '.join(subject_kind.offers) or 'nothing'}",
-                    fix=f"apply {probe.kind} to a subject of kind "
+                    fix=f"apply {probe.type} to a subject of kind "
                     f"{' or '.join(fitting) or '(none installed)'}, or use a probe kind that "
                     f"needs only {', '.join(subject_kind.offers) or 'nothing'}",
                     allowed=fitting,
-                    got=subject.kind,
+                    got=subject.type,
                 )
             )
     return problems
@@ -746,7 +746,7 @@ def _placeholders(
     every ``{{name}}``, is sent as written, and is a warning."""
     factors = sorted(experiment.factors)
     environment = experiment.environment
-    declared = kinds.get("environment", environment.kind)
+    declared = kinds.get("environment", environment.type)
     services = binding_names(declared, environment.options)
 
     def served(bound: Sequence[str], value: Any) -> list[str]:
@@ -766,7 +766,7 @@ def _placeholders(
     warnings: list[Problem] = []
     shared: list[set[str]] = []
     for name, subject in experiment.subjects.items():
-        kind = kinds.get("subject", subject.kind)
+        kind = kinds.get("subject", subject.type)
         facets = set(kind.offers) - set(kind.options) if kind else set()
         shared.append(set(subject.options) | facets)
         for key, value in subject.options.items():
@@ -788,7 +788,7 @@ def _placeholders(
     somewhere = set(factors) | (set.union(*shared) if shared else set())
     inline = bool(experiment.probes)
     for index, probe in enumerate(probes.probes if probes else ()):
-        probe_kind = kinds.get("probe", probe.kind)
+        probe_kind = kinds.get("probe", probe.type)
         for key, value in probe.options.items():
             option = probe_kind.options.get(key) if probe_kind else None
             found, cautions = _unbound(
@@ -807,7 +807,7 @@ def _placeholders(
         if not key.startswith(NOTE_PREFIX):
             warnings += _unfilled(f"environment.{key}", value, filled, "an environment's")
     for index, sensor in enumerate(experiment.sensors):
-        sensor_kind = kinds.get("sensor", sensor.kind)
+        sensor_kind = kinds.get("sensor", sensor.type)
         for key, value in sensor.options.items():
             option = sensor_kind.options.get(key) if sensor_kind else None
             if option is None or not option.text:
@@ -854,13 +854,13 @@ def _probes(
         {
             key
             for sensor in instruments.sensors
-            if (kind := kinds.get("sensor", sensor.kind)) is not None
+            if (kind := kinds.get("sensor", sensor.type)) is not None
             for key in kind.truth
         }
     )
     inline = bool(experiment.probes)
     for index, probe in enumerate(probes.probes):
-        declared = kinds.get("probe", probe.kind)
+        declared = kinds.get("probe", probe.type)
         options = declared.options if declared is not None else {}
         for key in probe.truth:
             if key in read or key.startswith(NOTE_PREFIX):
@@ -889,7 +889,7 @@ def _misplaced_option(path: str, key: str, value: Any, *, inline: bool) -> Probl
     probe reads truth, so the probe never sees it."""
     shown = json.dumps(value) if isinstance(value, str) else "..."
     if inline:
-        where = f"write it beside `kind`, out of `truth:` (`{key}: {shown}`)"
+        where = f"write it beside `type`, out of `truth:` (`{key}: {shown}`)"
     else:
         where = (
             f"write it under `options:` in the probe file's frontmatter (`options: {{{key}: "
@@ -911,12 +911,12 @@ def _parity(experiment: Experiment, control: str | None) -> list[Problem]:
     if control is None:
         return []
     base = experiment.subjects[control]
-    base_options = {"kind": base.kind, **base.options}
+    base_options = {"type": base.type, **base.options}
     warnings: list[Problem] = []
     for name, subject in experiment.subjects.items():
         if name == control:
             continue
-        options = {"kind": subject.kind, **subject.options}
+        options = {"type": subject.type, **subject.options}
         differing = sorted(
             key
             for key in base_options.keys() | options.keys()
@@ -1043,7 +1043,7 @@ def _in_flight(
     for use in uses:
         used.setdefault(use.kind.name, use.path)
     for selected in instruments.sensors:
-        used.setdefault(selected.kind, "sensors")
+        used.setdefault(selected.type, "sensors")
     blocking = [
         (
             (

@@ -98,11 +98,11 @@ def confusion(design: Design, readings: Sequence[Reading]) -> tuple[ConfusionTab
         for reading in in_order:
             expected = reading.detail.get(declared.expected)
             observed = reading.detail.get(declared.observed)
-            if reading.sensor != sensor.kind or expected is None or observed is None:
+            if reading.sensor != sensor.type or expected is None or observed is None:
                 continue
             seen.setdefault(reading.subject, {})[reading.seq] = (str(expected), str(observed))
         for subject, pairs in seen.items():
-            tables.append(_table(schema.short(sensor.kind), subject, declared.negative, pairs))
+            tables.append(_table(schema.short(sensor.type), subject, declared.negative, pairs))
     return tuple(tables)
 
 

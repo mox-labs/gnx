@@ -214,7 +214,7 @@ def next_step(design: Design, *, verdict: Outcome | None, stood_in: bool) -> str
     or a verdict that holds. ``<path>`` is the experiment and ``<run directory>`` the run, as
     in :data:`EXIT_NEXT`."""
     if design.verdict_form == "none":
-        if any(sensor.kind == MUTANT_KILL for sensor in design.sensors):
+        if any(sensor.type == MUTANT_KILL for sensor in design.sensors):
             return (
                 "this genre gives estimates, not a verdict: `ix mutants read <run directory>` "
                 "names each survivor and the tests to strengthen"

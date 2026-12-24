@@ -50,7 +50,7 @@ def _experiment(tmp_path: Path, *, duration: str = "1s", repeats: int = 5) -> tu
 
     def server(delay: int) -> dict[str, Any]:
         return {
-            "kind": "process",
+            "type": "process",
             "command": [sys.executable, str(SERVER), "--port", str(port), "--delay-ms", str(delay)],
             "url": url,
             "ready": f"{url}/healthz",
@@ -63,7 +63,7 @@ def _experiment(tmp_path: Path, *, duration: str = "1s", repeats: int = 5) -> tu
         "subjects": {"baseline": server(5), "candidate": server(5)},
         "probes": [
             {
-                "kind": "http-load",
+                "type": "http-load",
                 "target": "{url}/work",
                 "load_model": "closed",
                 "concurrency": 2,

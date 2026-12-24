@@ -56,7 +56,7 @@ def _sourced(design: Design) -> dict[str, tuple[Any, str]]:
 def _with_services(compare_data: dict[str, Any], **service: Any) -> dict[str, Any]:
     data = copy.deepcopy(compare_data)
     data["environment"] = {
-        "kind": "process",
+        "type": "process",
         "services": {"upstream": {"command": ["./upstream"], **service}},
     }
     return data
@@ -85,8 +85,8 @@ class TestAMappingDeclaredFieldByField:
         }
         assert "{response}" in loop["prompt"] and "{until}" in loop["prompt"]
         sourced = _sourced(design)
-        assert sourced["subjects.catalog.loop.rounds"] == (3, "kind")
-        assert sourced["subjects.catalog.loop.prompt"] == (prompts["self-review"], "kind")
+        assert sourced["subjects.catalog.loop.rounds"] == (3, "type")
+        assert sourced["subjects.catalog.loop.prompt"] == (prompts["self-review"], "type")
         other = _design(_looped(evaluate_data, strategy="test-feedback", rounds=2), vocabulary)
         tested = other.defaults["subjects.catalog"]["loop"]
         assert isinstance(tested, dict) and isinstance(tested["prompt"], str)
@@ -112,7 +112,7 @@ class TestAMappingOfNamedEntries:
         assert design.defaults["environment"] == {
             "services": {"upstream": {"cwd": ".", "startup_timeout": "30s"}}
         }
-        assert _sourced(design)["environment.services.upstream.startup_timeout"] == ("30s", "kind")
+        assert _sourced(design)["environment.services.upstream.startup_timeout"] == ("30s", "type")
         assert design.options("environment", {"services": {"upstream": {"cwd": "bin"}}}) == {
             "services": {"upstream": {"cwd": "bin", "startup_timeout": "30s"}}
         }
@@ -185,7 +185,7 @@ class _Services:
 def test_the_environment_is_given_each_services_defaults(write_experiment: Write) -> None:
     _Services.given.clear()
     data = experiment()
-    data["environment"] = {"kind": "process", "services": {"up": {"command": ["./up"]}}}
+    data["environment"] = {"type": "process", "services": {"up": {"command": ["./up"]}}}
     registry = fake_registry()
     registry.register(POINTS["environment"], "ix.v1.environment.process", _Services)
     report = Root(registry=registry).run(write_experiment(data), exploratory=True)
@@ -204,7 +204,7 @@ class TestADefaultThatFollowsAnotherOption:
         del closed["probes"][0]["rate"]
         design = _design(closed, vocabulary)
         assert design.defaults["probes.download"]["concurrency"] == 1
-        assert _sourced(design)["probes.download.concurrency"] == (1, "kind")
+        assert _sourced(design)["probes.download.concurrency"] == (1, "type")
 
     def test_it_must_be_written_when_a_cell_fills_what_it_follows(
         self, compare_data: dict[str, Any], vocabulary: Vocabulary

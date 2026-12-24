@@ -124,7 +124,7 @@ class TestPlanStatesTheDecision:
     ) -> None:
         made = _plan(compare_data, vocabulary)
         assert made.control == "buffered"
-        assert [(s.subject, s.role, s.kind) for s in made.subjects] == [
+        assert [(s.subject, s.role, s.type) for s in made.subjects] == [
             ("buffered", "control", "process"), ("streaming", "variant", "process"),
         ]  # fmt: skip
         assert _plan({**compare_data, "control": "streaming"}, vocabulary).control == "streaming"
@@ -265,7 +265,7 @@ class TestPlanDigest:
         one = write_experiment(compare_data, "one")
         other = write_experiment(dict(reversed(list(compare_data.items()))), "other")
         other.write_text(
-            "# reviewed 2026-10-13\n" + other.read_text() + "environment: {kind: none}\n"
+            "# reviewed 2026-10-13\n" + other.read_text() + "environment: {type: none}\n"
         )
         assert ix.plan(one).digest == ix.plan(other).digest
         assert ix.plan(one).experiment_digest == ix.plan(other).experiment_digest
@@ -337,7 +337,7 @@ class TestPlanDigest:
             {"primary": {"metric": "ttfb", "statistic": "p50"}},
             {"primary": {"metric": "ttfb", "statistic": "p99", "estimator": "median"}},
             {"genre": "regress"},
-            {"environment": {"kind": "compose", "file": "compose.yaml"}},
+            {"environment": {"type": "compose", "file": "compose.yaml"}},
         ],
     )
     def test_a_change_to_what_a_run_would_do_changes_the_digest(
@@ -372,7 +372,7 @@ class TestRegister:
         assert (registered.outcome, registered.location) == ("created", str(_record(file)))
         stored = json.loads(_record(file).read_text())
         assert stored == registered.registration.document()
-        assert stored["schema"] == "ix.v1.registration"
+        assert stored["schema"] == "ix.v2.registration"
         assert stored["plan_digest"] == plan.digest
         assert stored["experiment_digest"] == plan.experiment_digest
         assert stored["probes_digest"] == plan.probes.digest
@@ -380,9 +380,9 @@ class TestRegister:
         design = stored["design"]
         # Changed requirement (review D4): the record holds the design in its declared form,
         # the one the plan digest reads, not a dump of the design's own fields.
-        assert design["schema"] == "ix.v1.registered-design"
+        assert design["schema"] == "ix.v2.registered-design"
         assert [metric["name"] for metric in design["metrics"]] == ["ttfb"]
-        assert design["sensors"][0]["kind"] == "ix.v1.sensor.timing"
+        assert design["sensors"][0]["type"] == "ix.v1.sensor.timing"
         # What the genre supplied is in the record, not just the genre's name.
         assert (design["repeats"], design["order"], design["calibration"]) == (
             10,
@@ -778,8 +778,8 @@ class TestStoredRecordsTolerateChange:
             {
                 "name": "canned", "question": "Does the reply start with BANANA?",
                 "genre": "evaluate",
-                "subjects": {"agent": {"kind": "agent-session", "runtime": "mock"}},
-                "probes": [{"id": "fruit", "kind": "prompt", "prompt": "Name a fruit.",
+                "subjects": {"agent": {"type": "agent-session", "runtime": "mock"}},
+                "probes": [{"id": "fruit", "type": "prompt", "prompt": "Name a fruit.",
                             "mock_response": "BANANA", "truth": {"starts_with": "BANANA"}}],
                 "primary": {"metric": "text_matched"},
                 "threshold": {"op": ">=", "value": 0.5}, "repeats": 5,
@@ -810,13 +810,25 @@ class TestStoredRecordsTolerateChange:
         self, compare_data: dict[str, Any], write_experiment: Write
     ) -> None:
         file: Path = write_experiment(compare_data)
-        _record(file).write_text('{"schema": "ix.v2.registration", "experiment": "proxy"}')
-        with pytest.raises(ix.ConfigError, match=r"reads ix\.v1\.registration") as raised:
+        _record(file).write_text('{"schema": "ix.v3.registration", "experiment": "proxy"}')
+        with pytest.raises(ix.ConfigError, match=r"reads ix\.v2\.registration") as raised:
             ix.deviations(file)
         assert "the ix that wrote it" in (raised.value.fix or "")
         _record(file).write_text("not json")
         with pytest.raises(ix.ConfigError, match="not JSON"):
             ix.register(file)
+
+    def test_a_registration_from_before_types_says_to_register_again(
+        self, compare_data: dict[str, Any], write_experiment: Write
+    ) -> None:
+        """ix 0.13 freezes a design in another form: an older record cannot be compared, and
+        says so wherever it is read, rather than reading as a page of deviations."""
+        file: Path = write_experiment(compare_data)
+        _record(file).write_text('{"schema": "ix.v1.registration", "experiment": "proxy"}')
+        for read in (ix.plan, ix.register, ix.deviations, ix.run):
+            with pytest.raises(ix.ConfigError, match="register the experiment again") as raised:
+                read(file)
+            assert "`ix register` the experiment again" in (raised.value.fix or "")
 
     def test_an_authored_file_stays_strict(self) -> None:
         with pytest.raises(ValueError, match="extra"):
@@ -1085,7 +1097,7 @@ class TestSensitivity:
         harness's and not the subject's, and stated what a real run could detect from it."""
         decoy = {
             "id": "decoy",
-            "kind": "prompt",
+            "type": "prompt",
             "prompt": "Rename a variable.",
             "truth": {"expectation": "should_not_trigger", "expected_skill": "review"},
         }

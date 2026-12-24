@@ -596,18 +596,18 @@ class TestOptions:
     def test_an_unknown_kind_lists_the_kinds_of_that_family(
         self, compare_data: dict[str, Any], builtin_genres: Genres, builtin_kinds: Kinds
     ) -> None:
-        compare_data["subjects"]["buffered"]["kind"] = "nonsense"
-        compare_data["environment"] = {"kind": "docker"}
+        compare_data["subjects"]["buffered"]["type"] = "nonsense"
+        compare_data["environment"] = {"type": "docker"}
         experiment = _load(compare_data)
         assert isinstance(experiment.probes, tuple)
         problems = check(
             experiment, builtin_genres, builtin_kinds, probe_set(experiment.probes)
         ).problems
         unknown = {p.path: p for p in problems if p.kind == "name_unknown"}
-        assert set(unknown) == {"subjects.buffered.kind", "environment.kind"}
-        assert set(unknown["subjects.buffered.kind"].allowed) == EXPECTED["subject"]
-        assert set(unknown["environment.kind"].allowed) == EXPECTED["environment"]
-        assert unknown["environment.kind"].got == "docker"
+        assert set(unknown) == {"subjects.buffered.type", "environment.type"}
+        assert set(unknown["subjects.buffered.type"].allowed) == EXPECTED["subject"]
+        assert set(unknown["environment.type"].allowed) == EXPECTED["environment"]
+        assert unknown["environment.type"].got == "docker"
 
 
 # --- fit -------------------------------------------------------------------------------
@@ -618,14 +618,14 @@ class TestFit:
         self, evaluate_data: dict[str, Any], builtin_genres: Genres, builtin_kinds: Kinds
     ) -> None:
         """A prompt cannot be put to a process: that is refused before anything is spent."""
-        evaluate_data["subjects"]["catalog"] = {"kind": "process", "command": ["./server"]}
+        evaluate_data["subjects"]["catalog"] = {"type": "process", "command": ["./server"]}
         experiment = _load(evaluate_data)
         assert isinstance(experiment.probes, tuple)
         problems = check(
             experiment, builtin_genres, builtin_kinds, probe_set(experiment.probes)
         ).problems
         (unfit,) = [p for p in problems if p.kind == "kind_unfit"]
-        assert unfit.path == "probes.0.kind" and unfit.got == "process"
+        assert unfit.path == "probes.0.type" and unfit.got == "process"
         assert unfit.allowed == ("agent-session", "model-call")
         assert "needs respondent" in unfit.message
 
@@ -636,7 +636,7 @@ class TestFit:
         the metric has no provider there, and the message says why."""
         for subject in compare_data["subjects"].values():
             subject.clear()
-            subject.update(kind="http", url="http://127.0.0.1:8080")
+            subject.update(type="http", url="http://127.0.0.1:8080")
         compare_data["probes"][0]["target"] = "{url}/x"
         compare_data["guardrails"] = [{"metric": "memory_peak", "margin": "0%"}]
         experiment = _load(compare_data)
@@ -652,8 +652,8 @@ class TestFit:
     def test_a_listed_sensor_that_cannot_be_fed_is_refused(
         self, compare_data: dict[str, Any], builtin_genres: Genres, builtin_kinds: Kinds
     ) -> None:
-        compare_data["sensors"] = [{"kind": "activation"}]
-        assert ("sensors.0.kind", "kind_unfit") in _found(
+        compare_data["sensors"] = [{"type": "activation"}]
+        assert ("sensors.0.type", "kind_unfit") in _found(
             compare_data, builtin_genres, builtin_kinds
         )
 
@@ -702,9 +702,9 @@ class TestMetricProviders:
         (problem,) = check(experiment, builtin_genres, declared, probes).problems
         assert (problem.path, problem.kind) == ("primary.metric", "metric_ambiguous")
         assert set(problem.allowed) == {"timing", "lab.v1.sensor.stopwatch"}
-        assert problem.fix.startswith("say which: sensors: [{kind: ")
+        assert problem.fix.startswith("say which: sensors: [{type: ")
 
-        named = _load({**compare_data, "sensors": [{"kind": "timing"}]})
+        named = _load({**compare_data, "sensors": [{"type": "timing"}]})
         checked = check(named, builtin_genres, declared, probes)
         assert checked.problems == ()
         assert checked.design is not None
@@ -715,7 +715,7 @@ class TestMetricProviders:
         self, compare_data: dict[str, Any], builtin_genres: Genres, builtin_kinds: Kinds
     ) -> None:
         declared = _with(builtin_kinds, _sensor("stopwatch"))
-        compare_data["sensors"] = [{"kind": "timing"}, {"kind": "lab.v1.sensor.stopwatch"}]
+        compare_data["sensors"] = [{"type": "timing"}, {"type": "lab.v1.sensor.stopwatch"}]
         assert ("primary.metric", "metric_ambiguous") in _found(
             compare_data, builtin_genres, declared
         )
@@ -727,7 +727,7 @@ class TestMetricProviders:
         assert _found(evaluate_data, builtin_genres, builtin_kinds) == {
             ("sensors", "option_missing")
         }
-        evaluate_data["sensors"] = [{"kind": "tool-usage", "tool": "memex"}]
+        evaluate_data["sensors"] = [{"type": "tool-usage", "tool": "memex"}]
         assert _found(evaluate_data, builtin_genres, builtin_kinds) == set()
 
     def test_metrics_is_a_checked_expectation(
@@ -788,13 +788,13 @@ class TestMetricProviders:
             '{mock_response: "Using review."}`)'
         )
         evaluate_data["probes"] = [
-            {"kind": "prompt", "prompt": "Review this diff.",
+            {"type": "prompt", "prompt": "Review this diff.",
              "truth": {"expectation": "must_trigger", "timeout": "30s"}}
         ]  # fmt: skip
         (lab / "experiment.yaml").write_text(yaml.safe_dump(evaluate_data))
         (problem,) = ix.validate(lab).problems
         assert problem.path == "probes.0.truth.timeout"
-        assert problem.fix.startswith("write it beside `kind`, out of `truth:`")
+        assert problem.fix.startswith("write it beside `type`, out of `truth:`")
 
 
 # --- what a run needs of this host ------------------------------------------------------
@@ -860,7 +860,7 @@ class TestRequirements:
         """The preflight was the subjects' alone; every family's adapter may have one."""
         monkeypatch.setenv("PATH", str(tmp_path))
         compare_data["environment"] = {
-            "kind": "process",
+            "type": "process",
             "services": {"upstream": {"command": ["no-such-upstream"]}},
         }
         plan = ix.plan(write_experiment(compare_data))
@@ -892,11 +892,11 @@ class TestRequirements:
             "question": "Does a literal brace switch the preflight off?",
             "genre": "evaluate",
             "subjects": {
-                "canned": {"kind": "agent-session", "runtime": "mock",
+                "canned": {"type": "agent-session", "runtime": "mock",
                            "fixtures": ["no-such-folder"], **written},
             },
             "probes": [
-                {"id": "greet", "kind": "prompt", "prompt": "Greet me.",
+                {"id": "greet", "type": "prompt", "prompt": "Greet me.",
                  "mock_response": "BANANA, hello", "truth": {"starts_with": "BANANA"}},
             ],
             "primary": {"metric": "text_matched"},
@@ -921,11 +921,11 @@ class TestRequirements:
             "genre": "evaluate",
             "factors": {"size": ["small"]},
             "subjects": {
-                "canned": {"kind": "agent-session", "runtime": "mock",
+                "canned": {"type": "agent-session", "runtime": "mock",
                            "setup": ["no-such-program-anywhere", "{{size}}"]},
             },
             "probes": [
-                {"id": "greet", "kind": "prompt", "prompt": "Greet me.",
+                {"id": "greet", "type": "prompt", "prompt": "Greet me.",
                  "mock_response": "BANANA, hello", "truth": {"starts_with": "BANANA"}},
             ],
             "primary": {"metric": "text_matched"},

@@ -45,12 +45,12 @@ question: Does one self-review round make the agent's parse_duration correct mor
 genre: compare
 subjects:
   single:
-    kind: agent-session
+    type: agent-session
     runtime: claude-sdk
     model: haiku
     tools: []
   reviewed:
-    kind: agent-session
+    type: agent-session
     runtime: claude-sdk
     model: haiku
     tools: []
@@ -341,13 +341,13 @@ question: Does asking for input validation make the agent's parse_duration corre
 genre: compare
 subjects:
   plain:
-    kind: agent-session
+    type: agent-session
     runtime: claude-sdk
     model: haiku
     tools: []
     system_prompt: You write Python functions.
   validating:
-    kind: agent-session
+    type: agent-session
     runtime: claude-sdk
     model: haiku
     tools: []
@@ -386,7 +386,7 @@ question: Does the review skill fire for a review request and stay quiet for a r
 genre: evaluate
 subjects:
   catalog:
-    kind: agent-session
+    type: agent-session
     runtime: claude-sdk
     max_turns: 1
     plugins: [plugins/review]
@@ -434,7 +434,7 @@ question: Does the review skill fire for a review request?
 genre: evaluate
 subjects:
   agent:
-    kind: agent-session
+    type: agent-session
     runtime: claude-sdk
     skills: [skills/review]
     tools: [Read, Grep, Skill]
@@ -500,7 +500,7 @@ GRADERS = {"cache-design": _names_the_tradeoff}
 
 ```yaml
 sensors:
-  - {kind: outcome, graders: graders.py}
+  - {type: outcome, graders: graders.py}
 primary: {metric: outcome_passed}
 ```
 
@@ -534,7 +534,7 @@ model.
 
 ```yaml
 sensors:
-  - {kind: judge, model_runtime: hardline, rubric: Does the reply name the bug and where it is?}
+  - {type: judge, model_runtime: hardline, rubric: Does the reply name the bug and where it is?}
 metrics: [judged_score]
 ```
 
@@ -553,7 +553,7 @@ Name the evaluator with `evaluator` and give its arguments as pydantic-evals doc
 
 ```yaml
 sensors:
-  - kind: evaluator
+  - type: evaluator
     evaluator: ToolCorrectness
     arguments: {expected_tools: [Read, Grep]}
 primary: {metric: eval_passed}
@@ -614,7 +614,7 @@ the subject a `model-call`:
 ```yaml
 subjects:
   fast:
-    kind: model-call
+    type: model-call
     runtime: hardline
     model: fast
     system_prompt: Answer with code only.

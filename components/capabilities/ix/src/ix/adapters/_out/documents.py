@@ -121,7 +121,14 @@ def read_probes(base: str) -> ProbesRead:
     try:
         found = load_each(ProbeFile, folder, key="id", name_from_file=True, suffixes=PROBE_SUFFIXES)
     except ConfigError as error:
-        return ProbesRead(location=str(folder), problems=problems_of(error))
+        problems = problems_of(error)
+        # A folder written when a type was a `kind` says so in each of its files: say it once.
+        renamed = [one for one in problems if one.path == "kind"]
+        if len(renamed) > 1:
+            said = f"{renamed[0].message}; so do {len(renamed) - 1} more files here"
+            first = renamed[0].model_copy(update={"message": said})
+            problems = (first, *(one for one in problems if one.path != "kind"))
+        return ProbesRead(location=str(folder), problems=problems)
     return ProbesRead(location=str(folder), probes=found)
 
 

@@ -9,7 +9,7 @@ from pydantic import ValidationError
 from ix.adapters._out.mutation import Outcome
 from ix.extension import FACETS, Facet, Response, Usage
 
-EVERY = [*FACETS.values(), Outcome]
+EVERY: list[type[Facet]] = [*FACETS.values(), Outcome]
 
 
 @pytest.mark.parametrize("facet", EVERY, ids=lambda facet: facet.facet)

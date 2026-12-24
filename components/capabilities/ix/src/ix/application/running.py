@@ -327,10 +327,10 @@ def stand_in(
     missing: list[str] = []
     for name, subject in experiment.subjects.items():
         options = stood(
-            f"subjects.{name}", adapter(schema.url("subject", subject.kind)), subject.options
+            f"subjects.{name}", adapter(schema.url("subject", subject.type)), subject.options
         )
         if options is None:
-            missing.append(f"subjects.{name} (kind {subject.kind})")
+            missing.append(f"subjects.{name} (kind {subject.type})")
             continue
         subjects[name] = subject.model_copy(update={"options": options})
     if missing:
@@ -344,25 +344,25 @@ def stand_in(
     rewritten = []
     for index, probe in enumerate(probes.probes):
         at = f"probes.{index if inline else probe.id}"
-        options = stood(at, adapter(schema.url("probe", probe.kind)), probe.options)
+        options = stood(at, adapter(schema.url("probe", probe.type)), probe.options)
         rewritten.append(
             probe if options is None else probe.model_copy(update={"options": options})
         )
     sensors = []
     for index, sensor in enumerate(experiment.sensors):
         options = stood(
-            f"sensors.{index}", adapter(schema.url("sensor", sensor.kind)), sensor.options
+            f"sensors.{index}", adapter(schema.url("sensor", sensor.type)), sensor.options
         )
         sensors.append(
             sensor if options is None else sensor.model_copy(update={"options": options})
         )
     environment = experiment.environment
     kept = stood(
-        "environment", adapter(schema.url("environment", environment.kind)), environment.options
+        "environment", adapter(schema.url("environment", environment.type)), environment.options
     )
     if kept is None:
         # An environment with no stand-in is brought up for real by a dry run, which says so.
-        notes.append(f"environment: {environment.kind} is brought up for real; it has no stand-in")
+        notes.append(f"environment: {environment.type} is brought up for real; it has no stand-in")
     changes: dict[str, Any] = {"subjects": subjects, "sensors": tuple(sensors)}
     if kept is not None:
         changes["environment"] = environment.model_copy(update={"options": kept})
@@ -446,8 +446,8 @@ async def bring_up(setup: Setup, kit: Kit, scope: Scope) -> Bindings:
     ``ix.environment`` when the scope traces. It comes down when the run ends, through what
     the provider deferred."""
     environment = setup.experiment.environment
-    provider = kit.environments[schema.url("environment", environment.kind)]
-    attributes = {"ix.run.id": setup.manifest.run, "ix.environment.kind": environment.kind}
+    provider = kit.environments[schema.url("environment", environment.type)]
+    attributes = {"ix.run.id": setup.manifest.run, "ix.environment.type": environment.type}
     with _span(scope, "ix.environment", **attributes) as span:
         try:
             bindings = await provider.up(environment, base=setup.base, scope=scope)
@@ -455,7 +455,7 @@ async def bring_up(setup: Setup, kit: Kit, scope: Scope) -> Bindings:
             span.failed(error.reason)
             raise
         span.set(**{"ix.environment.services": sorted(bindings)})
-    scope.emit(ENVIRONMENT_UP, kind=environment.kind, services=sorted(bindings))
+    scope.emit(ENVIRONMENT_UP, type=environment.type, services=sorted(bindings))
     return bindings
 
 
@@ -516,17 +516,17 @@ class _Adapters:
 def _filled(subject: SubjectConfig, values: Mapping[str, Any], kit: Kit) -> dict[str, Any]:
     """A subject's options filled with ``values``, each escape as its kind's options say
     (:func:`~ix.domain.kind.fill_options`)."""
-    return fill_options(subject.options, values, kit.kinds.get(schema.url("subject", subject.kind)))
+    return fill_options(subject.options, values, kit.kinds.get(schema.url("subject", subject.type)))
 
 
 def _adapters(trial: Trial, setup: Setup, kit: Kit) -> _Adapters:
     subject = setup.experiment.subjects[trial.subject]
     probe = setup.probes[trial.probe]
     return _Adapters(
-        subject=kit.subjects[schema.url("subject", subject.kind)],
-        probe=kit.probes[schema.url("probe", probe.kind)],
+        subject=kit.subjects[schema.url("subject", subject.type)],
+        probe=kit.probes[schema.url("probe", probe.type)],
         sensors=tuple(
-            (selected.kind, kit.sensors[selected.kind], selected.options)
+            (selected.type, kit.sensors[selected.type], selected.options)
             for selected in setup.design.sensors
         ),
     )
@@ -596,7 +596,7 @@ async def _carried(
         update={"options": _filled(subject, {**services, **trial.cell}, kit)}
     )
     probe = setup.probes[trial.probe]
-    probe_kind = kit.kinds.get(schema.url("probe", probe.kind))
+    probe_kind = kit.kinds.get(schema.url("probe", probe.type))
     observations: dict[str, dict[str, Any]] = {}
     watching: dict[str, dict[str, Any]] = {}
     failure: Failure | None = None
@@ -620,7 +620,7 @@ async def _carried(
             if probe_kind is not None:
                 filled_probe = placed(probe_kind, filled_probe, setup.base)
             seen = await _apply(adapters.probe, filled_probe, target, trial.seed, stopping)
-            observations = _held(seen, kit.facets, probe.kind)
+            observations = _held(seen, kit.facets, probe.type)
         except Exception as error:
             failure = _failure(error)
     # Watchers exit before the subject is released: the stack unwinds in reverse.
@@ -648,7 +648,7 @@ async def _carried(
 
 
 def _environment(setup: Setup, kit: Kit) -> Environment:
-    return kit.environments[schema.url("environment", setup.experiment.environment.kind)]
+    return kit.environments[schema.url("environment", setup.experiment.environment.type)]
 
 
 def _trial_attributes(trial: Trial, setup: Setup) -> dict[str, Any]:
@@ -884,7 +884,7 @@ def _unbound(setup: Setup, kit: Kit, bindings: Bindings) -> tuple[str, ...]:
     """Each ``{<service>.<key>}`` (a key of the environment kind's ``service_keys``) the
     subjects or probes name that the environment, now up, did not bind: validation can hold
     them only to the services an environment's options list."""
-    environment = schema.url("environment", setup.experiment.environment.kind)
+    environment = schema.url("environment", setup.experiment.environment.type)
     declared = kit.kinds.get(environment)
     keys = set(declared.service_keys) if isinstance(declared, EnvironmentKind) else set()
     services = bound(bindings)
@@ -1075,15 +1075,15 @@ async def sense(
     )
     slots = asyncio.Semaphore(setup.design.trials_in_flight)
     alone = {
-        selected.kind: asyncio.Lock()
+        selected.type: asyncio.Lock()
         for selected in setup.design.sensors
-        if (declared := kit.kinds.get(selected.kind)) is None or declared.overlap != "allowed"
+        if (declared := kit.kinds.get(selected.type)) is None or declared.overlap != "allowed"
     }
     found: dict[tuple[int, int], list[Reading]] = {}
 
     async def read(at: int, interaction: Interaction, index: int, selected: SelectedSensor) -> None:
         try:
-            lock = alone.get(selected.kind)
+            lock = alone.get(selected.type)
             async with lock if lock is not None else nullcontext():
                 probe = planned[interaction.seq].probe
                 truth = setup.probes[probe].truth if probe in setup.probes else {}
@@ -1115,7 +1115,7 @@ async def _read(
 ) -> list[Reading]:
     """What one sensor reads of one interaction: a reading per metric the design has it
     read, each naming the sessions the sensor made in this task."""
-    declared = kit.kinds.get(selected.kind)
+    declared = kit.kinds.get(selected.type)
     options = selected.options
     if declared is not None:
         options = placed(declared, options, setup.base)
@@ -1123,11 +1123,11 @@ async def _read(
     with _span(
         scope,
         "ix.sensor",
-        **{"ix.run.id": setup.manifest.run, "ix.sensor": selected.kind},
+        **{"ix.run.id": setup.manifest.run, "ix.sensor": selected.type},
         **{"ix.trial.seq": interaction.seq, "ix.subject": interaction.subject},
     ) as span:
         async with _attributed(scope) as attribution:
-            measured = await measure(kit.sensors[selected.kind], interaction, truth, options)
+            measured = await measure(kit.sensors[selected.type], interaction, truth, options)
         sessions = attribution.sessions()
         for name in selected.metrics:
             metric = setup.design.metric(name)
@@ -1136,6 +1136,6 @@ async def _read(
             given = measured if isinstance(measured, Failure) else measured.values.get(name)
             detail = {} if isinstance(measured, Failure) else measured.detail
             _evaluated(span, name, given)
-            reading = as_reading(interaction, selected.kind, metric, given, detail)
+            reading = as_reading(interaction, selected.type, metric, given, detail)
             readings.append(reading.model_copy(update={"sessions": sessions}))
     return readings

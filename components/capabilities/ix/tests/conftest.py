@@ -24,13 +24,13 @@ _COMPARE: dict[str, Any] = {
     "question": "Is streaming no worse than buffered?",
     "genre": "compare",
     "subjects": {
-        "buffered": {"kind": "process", "command": ["./proxy", "--buffered"], "url": _URL},
-        "streaming": {"kind": "process", "command": ["./proxy", "--streaming"], "url": _URL},
+        "buffered": {"type": "process", "command": ["./proxy", "--buffered"], "url": _URL},
+        "streaming": {"type": "process", "command": ["./proxy", "--streaming"], "url": _URL},
     },
     "probes": [
         {
             "id": "download",
-            "kind": "http-load",
+            "type": "http-load",
             "target": "{url}/x",
             "load_model": "open",
             "rate": "80/s",
@@ -47,11 +47,11 @@ _EVALUATE: dict[str, Any] = {
     "question": "Does the right skill fire?",
     "genre": "evaluate",
     # The mock runtime: a test that runs this by mistake calls no model.
-    "subjects": {"catalog": {"kind": "agent-session", "runtime": "mock", "max_turns": 1}},
+    "subjects": {"catalog": {"type": "agent-session", "runtime": "mock", "max_turns": 1}},
     "probes": [
         {
             "id": "ask",
-            "kind": "prompt",
+            "type": "prompt",
             "prompt": "Review this change.",
             "truth": {"expectation": "must_trigger", "expected_skill": "review"},
         }

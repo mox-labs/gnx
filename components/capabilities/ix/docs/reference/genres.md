@@ -36,9 +36,9 @@ name: proxy-health
 question: Does the proxy answer its health check once it is up?
 genre: check
 subjects:
-  proxy: {kind: process, command: [./proxy], url: "http://127.0.0.1:8080"}
+  proxy: {type: process, command: [./proxy], url: "http://127.0.0.1:8080"}
 probes:
-  - kind: command
+  - type: command
     command: [curl, -fsS, "{url}/healthz"]
 primary: {metric: exited_ok}
 ```

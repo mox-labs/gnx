@@ -170,7 +170,7 @@ def _subject(runtime: str = "claude-sdk", **options: Any) -> SubjectConfig:
     """An ``agent-session`` subject. It names ``claude-sdk`` unless told otherwise; the
     scripted double plays it, and no model is called."""
     return SubjectConfig.model_validate(
-        {"kind": "agent-session", **_session({"runtime": runtime, **options})}
+        {"type": "agent-session", **_session({"runtime": runtime, **options})}
     )
 
 
@@ -487,7 +487,7 @@ class TestPreflight:
         that named none started paid sessions. Nothing is built for a subject without one."""
         runtimes = Runtimes(Scripted(_reply()))
         adapter = AgentSessionSubject(SessionTable(), runtimes, MatrixLauncher())
-        unnamed = SubjectConfig.model_validate({"kind": "agent-session", "max_turns": 1})
+        unnamed = SubjectConfig.model_validate({"type": "agent-session", "max_turns": 1})
         said = _unmet(adapter.requirements(unnamed.options, base=str(tmp_path)))
         assert said is not None and said.startswith("runtime:")
         assert runtimes.built == []
@@ -525,7 +525,7 @@ def _around(
         path="subjects.agent",
         base=str(tmp_path),
         sensors=tuple(
-            SelectedSensor(kind=f"ix.v1.sensor.{kind}", metrics=(), options=options)
+            SelectedSensor(type=f"ix.v1.sensor.{kind}", metrics=(), options=options)
             for kind, options in sensors
         ),
         probes=tuple((f"probes.{index}", probe) for index, probe in enumerate(probes)),
@@ -621,7 +621,7 @@ class TestReview:
         assert self._review(around, tools=["Bash"]) == set()  # run through Bash
 
     def test_files_to_collect_that_nothing_can_write(self, tmp_path: Path) -> None:
-        probe = ProbeConfig(id="p", kind="prompt", options={"prompt": "x", "collect": ["a.py"]})
+        probe = ProbeConfig(id="p", type="prompt", options={"prompt": "x", "collect": ["a.py"]})
         around = _around(tmp_path, probes=(probe,))
         assert self._review(around, tools=[]) == {("subjects.agent.tools", "unobservable")}
         assert self._review(around, runtime_options={"permission_mode": "plan"}) == {
@@ -1048,7 +1048,7 @@ class TestTextMatch:
     ) -> None:
         """Regression: ``contains: []`` and ``excludes: []`` passed validate, and then each
         checked for the literal text ``"[]"``."""
-        probe = ProbeConfig(id="a", kind="prompt", truth={name: []})
+        probe = ProbeConfig(id="a", type="prompt", truth={name: []})
         around = Surroundings(path="sensors.0", base=str(tmp_path), probes=(("probes.0", probe),))
         found = {(p.path, p.kind) for p in TextMatchSensor().review({name: []}, around)}
         assert found == {
@@ -1064,9 +1064,9 @@ class TestTextMatch:
 
     def test_validate_hears_of_a_check_written_wrong_or_missing(self, tmp_path: Path) -> None:
         probes = (
-            ProbeConfig(id="a", kind="prompt", truth={"starts_with": "B"}),
-            ProbeConfig(id="b", kind="prompt", truth={"matches": "(open"}),
-            ProbeConfig(id="c", kind="prompt"),
+            ProbeConfig(id="a", type="prompt", truth={"starts_with": "B"}),
+            ProbeConfig(id="b", type="prompt", truth={"matches": "(open"}),
+            ProbeConfig(id="c", type="prompt"),
         )
         around = Surroundings(path="sensors.0", base=str(tmp_path), probes=tuple(
             (f"probes.{index}", probe) for index, probe in enumerate(probes)
@@ -1268,7 +1268,7 @@ async def _call_trial(
 ) -> tuple[Mapping[str, Mapping[str, Any]], bool]:
     """Reach a ``model-call`` subject, apply the prompt probe, release."""
     sessions = SessionTable()
-    subject = SubjectConfig.model_validate({"kind": "model-call", "runtime": HARDLINE, **options})
+    subject = SubjectConfig.model_validate({"type": "model-call", "runtime": HARDLINE, **options})
     async with ModelCallSubject(sessions, runtimes).reach("model", subject, base=".") as target:
         assert set(target.facets) == {"respondent"}  # no working directory
         seen = await PromptProbe(sessions).apply(carried("probe", "prompt", probe), target, seed=0)
@@ -1347,13 +1347,13 @@ class TestAModelCall:
 
         def subject(**options: Any) -> SubjectConfig:
             return SubjectConfig.model_validate(
-                {"kind": "model-call", "runtime": HARDLINE, **options}
+                {"type": "model-call", "runtime": HARDLINE, **options}
             )
 
         assert _unmet(adapter.requirements(subject(model="fast").options, base=".")) is None
         said = _unmet(adapter.requirements(subject(model="unknown").options, base="."))
         assert said is not None and "no model 'unknown'" in said
-        unnamed = SubjectConfig.model_validate({"kind": "model-call"})
+        unnamed = SubjectConfig.model_validate({"type": "model-call"})
         said = _unmet(adapter.requirements(unnamed.options, base="."))
         assert said is not None and said.startswith("runtime:")
 
@@ -1363,7 +1363,7 @@ class TestAModelCall:
         validate refuses each before any trial runs. The reply, its usage and every other
         sensor apply."""
         adapter = ModelCallSubject(SessionTable(), Runtimes(ScriptedModel(), takes=None))
-        collect = ProbeConfig(id="p", kind="prompt", options={"prompt": "x", "collect": ["a"]})
+        collect = ProbeConfig(id="p", type="prompt", options={"prompt": "x", "collect": ["a"]})
         around = _around(
             tmp_path, ("activation", {}), ("tool-usage", {"tool": "memex"}),
             ("function-test", {"file": "a.py"}), ("text-match", {}), ("judge", {}),
@@ -1372,13 +1372,13 @@ class TestAModelCall:
         found = adapter.review({"runtime": HARDLINE}, around)
         assert sorted((p.path, p.kind, str(p.got)) for p in found) == [
             ("probes.0.collect", "unobservable", "None"),
-            ("subjects.agent.kind", "unobservable", "None"),  # function-test's file
-            ("subjects.agent.kind", "unobservable", "activation"),
-            ("subjects.agent.kind", "unobservable", "tool-usage"),
+            ("subjects.agent.type", "unobservable", "None"),  # function-test's file
+            ("subjects.agent.type", "unobservable", "activation"),
+            ("subjects.agent.type", "unobservable", "tool-usage"),
         ]
         reads_the_reply = _around(
             tmp_path, ("function-test", {}), ("text-match", {}), ("judge", {}), ("usage", {}),
-            probes=(ProbeConfig(id="p", kind="prompt", options={"prompt": "x"}),),
+            probes=(ProbeConfig(id="p", type="prompt", options={"prompt": "x"}),),
         )  # fmt: skip
         assert adapter.review({"runtime": HARDLINE}, reads_the_reply) == []
 

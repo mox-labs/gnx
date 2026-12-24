@@ -393,11 +393,11 @@ class TestPlanCommand:
         found = {value["path"]: value for value in document["provenance"]}
         tools = found["subjects.catalog.tools"]
         assert (tools["value"], tools["origin"], tools["note"]) == (
-            None, "kind", "every tool the runtime offers (default)",
+            None, "type", "every tool the runtime offers (default)",
         )  # fmt: skip
         wide = CliRunner(env={"COLUMNS": "200"}).invoke(main, ["plan", str(file)]).stdout
         line = next(line for line in wide.splitlines() if "subjects.catalog.tools" in line)
-        assert "every tool the runtime offers (default)" in line and "kind" in line
+        assert "every tool the runtime offers (default)" in line and "type" in line
         evaluate_data["subjects"]["catalog"]["tools"] = ["Skill"]
         written = _json(_run("plan", str(write_experiment(evaluate_data, "written")), "--json"))
         assert "subjects.catalog.tools" not in {v["path"] for v in written["provenance"]}
@@ -429,7 +429,7 @@ class TestPlanCommand:
         assert document["schema"] == "ix.v1.plan"
         assert re.fullmatch(r"[0-9a-f]{64}", document["digest"])
         assert document["subjects"][0] == {
-            "subject": "buffered", "role": "control", "kind": "process",
+            "subject": "buffered", "role": "control", "type": "process",
         }  # fmt: skip
         assert set(document["trials"]) == {
             "subjects", "cells", "probes", "repeats", "measured", "calibration", "total",
@@ -443,7 +443,7 @@ class TestPlanCommand:
             assert set(value) == {"path", "value", "origin", "note"}
             # Changed requirement: an option's default comes from its kind, and a value
             # left to the runtime is said to be the runtime's.
-            assert value["origin"] in ("experiment", "genre", "ix", "kind", "runtime")
+            assert value["origin"] in ("experiment", "genre", "ix", "type", "runtime")
         for required in document["requirements"]:
             assert set(required) == {"need", "holds", "why", "fix", "needed_by"}
 
@@ -506,7 +506,7 @@ class TestPlanCommand:
         assert all(len(line) <= int(columns) for line in lines if "│" in line)
         if columns == "50":
             assert "Design (setting: value (from))" in printed.stdout
-            assert "  probes.partially-correct.collect_limit: 1000000 (kind)" in lines
+            assert "  probes.partially-correct.collect_limit: 1000000 (type)" in lines
         else:
             assert "Design (setting" not in printed.stdout
 
@@ -572,7 +572,7 @@ class TestPlanCommand:
 
     def test_one_role_needs_no_role_column(self) -> None:
         text = _run("plan", str(_lab() / "catalog-routing")).stdout
-        header = next(line for line in text.splitlines() if "subject" in line and "kind" in line)
+        header = next(line for line in text.splitlines() if "subject" in line and "type" in line)
         assert "role" not in header
         assert "catalog has activated_correctly >= 0.9" in " ".join(text.split())
         assert "Control:" not in text and "Comparison:" not in text
@@ -1101,7 +1101,7 @@ class TestRunReportAndRunsCommands:
         assert invalid.exit_code == 3
         assert _error(invalid)["problems"][0]["kind"] == "margin_required"
         evaluate_data["probes"][0] = {
-            "id": "ask", "kind": "lab.v1.probe.ask",
+            "id": "ask", "type": "lab.v1.probe.ask",
             "truth": {"expectation": "must_trigger", "expected_skill": "review"},
         }  # fmt: skip
         other = write_experiment(evaluate_data, "agent")

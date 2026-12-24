@@ -49,13 +49,13 @@ def _server(port: int, **options: Any) -> SubjectConfig:
         "ready": f"{url}/healthz",
         **options,
     }
-    return SubjectConfig(kind="process", options=carried("subject", "process", written))
+    return SubjectConfig(type="process", options=carried("subject", "process", written))
 
 
 def _services(services: Mapping[str, Any]) -> EnvironmentConfig:
     """A ``process`` environment of ``services``, as a run gives it to its adapter."""
     return EnvironmentConfig(
-        kind="process", options=carried("environment", "process", {"services": services})
+        type="process", options=carried("environment", "process", {"services": services})
     )
 
 
@@ -264,7 +264,7 @@ class TestProcessSubject:
 
     async def test_a_command_that_cannot_be_started_is_the_subjects_failure(self) -> None:
         missing = SubjectConfig(
-            kind="process",
+            type="process",
             options=carried("subject", "process", {"command": ["./no-such-program"]}),
         )
         with pytest.raises(SubjectError) as failed:
@@ -302,7 +302,7 @@ class TestHttpSubject:
     ) -> None:
         monkeypatch.setenv("IX_TEST_TOKEN", "s3cret")
         subject = SubjectConfig(
-            kind="http",
+            type="http",
             options={
                 "url": "https://example.test/",
                 "headers": {"X-A": "1"},
@@ -317,7 +317,7 @@ class TestHttpSubject:
 
     async def test_a_missing_credential_is_the_harnesss_failure(self) -> None:
         subject = SubjectConfig(
-            kind="http", options={"url": "https://x.test", "auth": "env:IX_UNSET_VAR"}
+            type="http", options={"url": "https://x.test", "auth": "env:IX_UNSET_VAR"}
         )
         with pytest.raises(HarnessError) as failed:
             async with HttpSubject().reach("api", subject, base="."):

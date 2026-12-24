@@ -58,7 +58,7 @@ if TYPE_CHECKING:
     from ix.domain.run import Trial
 
 #: Where a resolved value came from.
-Origin = Literal["experiment", "genre", "ix", "kind", "runtime"]
+Origin = Literal["experiment", "genre", "ix", "type", "runtime"]
 
 #: The key of an experiment's environment.
 ENVIRONMENT = "environment"
@@ -93,14 +93,15 @@ class RoleAssignment(Record):
 
     subject: str
     role: str
-    kind: str
+    type: str
 
 
 class SelectedSensor(Record):
     """A sensor a run would use, the metrics it is there for, and who chose it (``origin``);
     and the confusion its kind declares, which a report tabulates."""
 
-    kind: str
+    #: The sensor's type URL.
+    type: str
     metrics: tuple[str, ...]
     options: dict[str, Any] = {}
     origin: Origin = "ix"
@@ -108,7 +109,7 @@ class SelectedSensor(Record):
 
     @property
     def label(self) -> str:
-        return schema.short(self.kind)
+        return schema.short(self.type)
 
 
 class Design(Record):
@@ -214,7 +215,7 @@ def assign_roles(
         RoleAssignment(
             subject=name,
             role=CONTROL if name == control else (other or CONTROL),
-            kind=experiment.subjects[name].kind,
+            type=experiment.subjects[name].type,
         )
         for name in names
     )
@@ -270,10 +271,10 @@ def _offered(experiment: Experiment, kinds: Kinds, probes: ProbeSet | None) -> s
     """The facets a sensor may need here: those every subject offers, and what any probe
     leaves behind. None while any kind in play is unknown (that is reported where it is
     named)."""
-    subject_kinds = [kinds.get("subject", subject.kind) for subject in experiment.subjects.values()]
+    subject_kinds = [kinds.get("subject", subject.type) for subject in experiment.subjects.values()]
     if probes is None:
         return None
-    probe_kinds = [kinds.get("probe", probe.kind) for probe in probes.probes]
+    probe_kinds = [kinds.get("probe", probe.type) for probe in probes.probes]
     if not all(subject_kinds) or not all(probe_kinds):
         return None
     offered = set.intersection(*(set(kind.offers) for kind in subject_kinds if kind))
@@ -296,7 +297,7 @@ def _listed(
     listed: list[tuple[int, SensorKind]] = []
     problems: list[Problem] = []
     for index, selection in enumerate(experiment.sensors):
-        sensor = kinds.get("sensor", selection.kind)
+        sensor = kinds.get("sensor", selection.type)
         if sensor is None:
             continue  # an unknown kind is reported where the kind is named
         first = next((at for at, kind in listed if kind.name == sensor.name), None)
@@ -304,13 +305,13 @@ def _listed(
             # A run keeps one entry per sensor kind: a second would replace the first's options.
             problems.append(
                 problem(
-                    f"sensors.{index}.kind",
+                    f"sensors.{index}.type",
                     kind="name_taken",
                     message=f"sensor {schema.short(sensor.name)} is listed at sensors.{first} "
                     "already; a run uses one entry of each sensor kind",
                     fix=f"keep one {schema.short(sensor.name)} entry: merge this one's options "
                     "into it, or remove it",
-                    got=selection.kind,
+                    got=selection.type,
                 )
             )
             continue
@@ -319,14 +320,14 @@ def _listed(
             lacking = sorted(set(sensor.needs) - (offered or set()))
             problems.append(
                 problem(
-                    f"sensors.{index}.kind",
+                    f"sensors.{index}.type",
                     kind="kind_unfit",
                     message=f"sensor {schema.short(sensor.name)} needs {', '.join(lacking)}, which "
                     "the subjects and probes of this experiment do not offer "
                     f"(they offer: {', '.join(sorted(offered or ())) or 'nothing'})",
                     fix="remove this sensor, or use subject and probe kinds that offer "
                     f"{', '.join(lacking)} (`ix kinds` lists what each offers)",
-                    got=selection.kind,
+                    got=selection.type,
                 )
             )
     return listed, problems
@@ -347,7 +348,7 @@ def _chosen_by_ix(
                 kind="option_missing",
                 message=f"metric {metric!r} comes from sensor {label}, which requires option "
                 f"{required!r}",
-                fix=f"sensors: [{{kind: {label}, {required}: <value>}}]",
+                fix=f"sensors: [{{type: {label}, {required}: <value>}}]",
             )
             for required in sensor.required({})
         ]
@@ -359,7 +360,7 @@ def _chosen_by_ix(
                 kind="metric_ambiguous",
                 message=f"metric {metric!r} is provided by {len(fitting)} sensors: "
                 + ", ".join(labels),
-                fix=f"say which: sensors: [{{kind: {labels[0]}}}]",
+                fix=f"say which: sensors: [{{type: {labels[0]}}}]",
                 allowed=labels,
                 got=metric,
             )
@@ -463,7 +464,7 @@ def _selected(
     kinds |= {sensor.name: sensor for sensor, _, _ in chosen.values()}
     by_sensor = {
         sensor.name: SelectedSensor(
-            kind=sensor.name,
+            type=sensor.name,
             metrics=(),
             options=dict(experiment.sensors[index].options),
             origin="experiment",
@@ -474,7 +475,7 @@ def _selected(
     for metric, (sensor, origin, options) in chosen.items():
         current = by_sensor.get(sensor.name)
         by_sensor[sensor.name] = SelectedSensor(
-            kind=sensor.name,
+            type=sensor.name,
             metrics=(*(current.metrics if current else ()), metric),
             options=current.options if current else options,
             origin=current.origin if current else origin,
@@ -534,17 +535,17 @@ def kind_uses(
         family: str,
         entry: SubjectConfig | ProbeConfig | EnvironmentConfig | SensorConfig,
     ) -> None:
-        kind = kinds.get(family, entry.kind)
+        kind = kinds.get(family, entry.type)
         if kind is None:
-            if (family, entry.kind) not in unknown:  # once per kind, however many name it
-                unknown.add((family, entry.kind))
+            if (family, entry.type) not in unknown:  # once per kind, however many name it
+                unknown.add((family, entry.type))
                 problems.append(
                     problem(
-                        f"{path}.kind",
+                        f"{path}.type",
                         kind="name_unknown",
-                        message=f"no {family} kind named {entry.kind!r}",
+                        message=f"no {family} kind named {entry.type!r}",
                         allowed=kinds.names(family),
-                        got=entry.kind,
+                        got=entry.type,
                     )
                 )
             return
@@ -571,14 +572,14 @@ def kinds_in_use(
     """Each kind a run of the experiment uses, once, as (where it is first named, the kind's
     type URL)."""
     uses: list[tuple[str, str]] = [
-        ("environment", schema.url("environment", experiment.environment.kind))
+        ("environment", schema.url("environment", experiment.environment.type))
     ]
     uses += [
-        (f"subjects.{name}", schema.url("subject", subject.kind))
+        (f"subjects.{name}", schema.url("subject", subject.type))
         for name, subject in experiment.subjects.items()
     ]
-    uses += [(f"probes.{probe.id}", schema.url("probe", probe.kind)) for probe in probes.probes]
-    uses += [("sensors", sensor.kind) for sensor in design.sensors]
+    uses += [(f"probes.{probe.id}", schema.url("probe", probe.type)) for probe in probes.probes]
+    uses += [("sensors", sensor.type) for sensor in design.sensors]
     first: dict[str, str] = {}
     for where, kind in uses:
         first.setdefault(kind, where)
@@ -593,7 +594,7 @@ class Entry:
 
     key: str
     where: str
-    kind: str
+    type: str
     options: Mapping[str, Any]
 
 
@@ -607,12 +608,12 @@ def entries(
         Entry(
             ENVIRONMENT,
             ENVIRONMENT,
-            schema.url("environment", experiment.environment.kind),
+            schema.url("environment", experiment.environment.type),
             experiment.environment.options,
         )
     ]
     found += [
-        Entry(subject_entry(name), f"subjects.{name}", schema.url("subject", s.kind), s.options)
+        Entry(subject_entry(name), f"subjects.{name}", schema.url("subject", s.type), s.options)
         for name, s in experiment.subjects.items()
     ]
     inline = bool(experiment.probes)
@@ -620,19 +621,19 @@ def entries(
         Entry(
             probe_entry(probe.id),
             f"probes.{index if inline else probe.id}",
-            schema.url("probe", probe.kind),
+            schema.url("probe", probe.type),
             probe.options,
         )
         for index, probe in enumerate(probes.probes if probes is not None else ())
     ]
     listed = {
-        schema.url("sensor", entry.kind): index for index, entry in enumerate(experiment.sensors)
+        schema.url("sensor", entry.type): index for index, entry in enumerate(experiment.sensors)
     }
     found += [
         Entry(
-            sensor_entry(sensor.kind),
-            "sensors" if sensor.kind not in listed else f"sensors.{listed[sensor.kind]}",
-            sensor.kind,
+            sensor_entry(sensor.type),
+            "sensors" if sensor.type not in listed else f"sensors.{listed[sensor.type]}",
+            sensor.type,
             sensor.options,
         )
         for sensor in sensors
@@ -656,7 +657,7 @@ def trial_entries(trial: Trial, design: Design) -> frozenset[str]:
         {
             subject_entry(trial.subject),
             probe_entry(trial.probe),
-            *(sensor_entry(sensor.kind) for sensor in design.sensors),
+            *(sensor_entry(sensor.type) for sensor in design.sensors),
         }
     )
 
@@ -678,7 +679,7 @@ def carried_out(
     )
     sensors = tuple(
         sensor.model_copy(
-            update={"options": design.options(sensor_entry(sensor.kind), sensor.options)}
+            update={"options": design.options(sensor_entry(sensor.type), sensor.options)}
         )
         for sensor in design.sensors
     )
@@ -825,14 +826,14 @@ def _kind_defaults(
     sourced: list[SourcedValue] = []
     subjects = [subject.options for subject in experiment.subjects.values()]
     for entry in entries(experiment, probes, sensors):
-        kind = kinds.kinds.get(entry.kind)
+        kind = kinds.kinds.get(entry.type)
         if kind is None:
             continue  # an unknown kind is reported where it is named
         filled = kind.defaults(entry.options)
         if filled:
             defaults[entry.key] = filled
         sourced += [
-            _from("kind", path=path, value=value, note=kind.name)
+            _from("type", path=path, value=value, note=kind.name)
             for path, value in _leaves(filled, entry.key)
         ]
         sourced += [
@@ -845,7 +846,7 @@ def _kind_defaults(
             for name, runtime in kind.left_to_runtime(entry.options, subjects).items()
         ]
         sourced += [
-            _from("kind", path=f"{entry.key}.{name}", value=None, note=f"{meaning} (default)")
+            _from("type", path=f"{entry.key}.{name}", value=None, note=f"{meaning} (default)")
             for name, meaning in kind.left_out(entry.options).items()
         ]
     return defaults, sourced
@@ -911,13 +912,13 @@ def _shared(experiment: Experiment, kinds: Kinds) -> tuple[str, ...]:
     """What the trials of a run share (:attr:`Design.shared`), as its kinds declare
     (``fresh``)."""
     found = [
-        f"subject {name} ({subject.kind})"
+        f"subject {name} ({subject.type})"
         for name, subject in experiment.subjects.items()
-        if (kind := kinds.get("subject", subject.kind)) is not None and not kind.fresh
+        if (kind := kinds.get("subject", subject.type)) is not None and not kind.fresh
     ]
-    environment = kinds.get("environment", experiment.environment.kind)
+    environment = kinds.get("environment", experiment.environment.type)
     if environment is not None and not environment.fresh:
-        found.append(f"the environment ({experiment.environment.kind})")
+        found.append(f"the environment ({experiment.environment.type})")
     return tuple(found)
 
 

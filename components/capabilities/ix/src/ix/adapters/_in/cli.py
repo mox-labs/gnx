@@ -282,7 +282,7 @@ _SOURCED = {
     "experiment": "set in the experiment",
     "genre": "the genre's default",
     "ix": "ix's",
-    "kind": "its kind's default",
+    "type": "its type's default",
     "runtime": "its runtime's own",
 }
 
@@ -308,13 +308,13 @@ def _print_plan_decision(plan: ix.Plan) -> None:
 def _print_plan_work(plan: ix.Plan) -> None:
     one_role = len({subject.role for subject in plan.subjects}) == 1
     subjects = Table(title="Subjects", title_justify="left")
-    for column in ("subject", "kind") if one_role else ("subject", "role", "kind"):
+    for column in ("subject", "type") if one_role else ("subject", "role", "type"):
         subjects.add_column(column)
     for subject in plan.subjects:
         row = (
-            (subject.subject, subject.kind)
+            (subject.subject, subject.type)
             if one_role
-            else (subject.subject, subject.role, subject.kind)
+            else (subject.subject, subject.role, subject.type)
         )
         subjects.add_row(*(escape(cell) for cell in row))
     out.print(subjects)
@@ -375,14 +375,14 @@ def _print_plan_design(plan: ix.Plan, path: str) -> None:
     for value in plan.provenance:
         if value.origin == "runtime":
             shown = "(unknown to ix)"
-        elif value.origin == "kind" and value.value is None:  # a meaning, not a value
+        elif value.origin == "type" and value.value is None:  # a meaning, not a value
             shown = value.note
         else:
             shown = _text(value.value)
         rows.append((value.path, shown, value.origin))
         # The margin's note is on its own line above; a kind's default names its kind, which
         # the entry's own line already implies.
-        if value.note and value.path != "margin" and value.origin != "kind":
+        if value.note and value.path != "margin" and value.origin != "type":
             footnotes.append(f"{value.path}: {value.note}")
     # A setting's path is never broken: it is what a reader searches for and copies. The
     # value folds; where even a narrow value does not fit beside the longest path, each

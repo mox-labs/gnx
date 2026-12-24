@@ -87,11 +87,11 @@ def _sleeping(processes: _Processes, seconds: float, repeats: int) -> dict[str, 
         "question": "Does the command succeed?",
         "genre": "check",
         "repeats": repeats,
-        "subjects": {"api": {"kind": "http", "url": "http://127.0.0.1:9"}},
+        "subjects": {"api": {"type": "http", "url": "http://127.0.0.1:9"}},
         "probes": [
             {
                 "id": "run",
-                "kind": "command",
+                "type": "command",
                 "command": [sys.executable, "-c", _SLEEPER, str(processes.pids), str(seconds)],
                 "timeout": "120s",
             }

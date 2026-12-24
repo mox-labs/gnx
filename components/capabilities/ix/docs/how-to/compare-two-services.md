@@ -15,18 +15,18 @@ question: Is a server that waits 50% longer per request faster than the one it w
 genre: compare
 subjects:
   baseline:
-    kind: process
+    type: process
     command: [python3, server.py, --port, "18473", --delay-ms, "40"]
     url: "http://127.0.0.1:18473"
     ready: "http://127.0.0.1:18473/healthz"
   candidate:
-    kind: process
+    type: process
     command: [python3, server.py, --port, "18473", --delay-ms, "60"]
     url: "http://127.0.0.1:18473"
     ready: "http://127.0.0.1:18473/healthz"
 probes:
   - id: get
-    kind: http-load
+    type: http-load
     target: "{url}/work"
     load_model: closed
     concurrency: 4
@@ -44,7 +44,7 @@ and the sensor from the metric: `timing` provides `latency`.
 `ix plan` shows each value and where it came from, the decision first:
 
 ```
-delay-slower  compare (ix.v1.genre.compare)  plan 7b6ed29d74c6
+delay-slower  compare (ix.v1.genre.compare)  plan 57c1630a6e64
 Question:     Is a server that waits 50% longer per request faster than the one it would replace?
 Decides:      candidate is better than baseline on latency p50
 Comparison:   superiority

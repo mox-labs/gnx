@@ -61,10 +61,10 @@ def _design(
     direction: Literal["higher", "lower"] = "higher",
 ) -> Design:
     roles = (
-        (RoleAssignment(subject="a", role="control", kind="k"),)
-        + (RoleAssignment(subject="b", role="variant", kind="k"),)
+        (RoleAssignment(subject="a", role="control", type="k"),)
+        + (RoleAssignment(subject="b", role="variant", type="k"),)
         if compare
-        else (RoleAssignment(subject="a", role="subject", kind="k"),)
+        else (RoleAssignment(subject="a", role="subject", type="k"),)
     )
     statistic = {"scalar": "value", "boolean": "value", "count": "rate"}[shape]
     return Design(

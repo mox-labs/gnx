@@ -476,8 +476,8 @@ class TestAgainstHypothesis:
             file = write_experiment(
                 {
                     "name": "small", "question": "Is every integer small?", "genre": "fuzz",
-                    "subjects": {"n": {"kind": "code", "files": ["test_p.py"]}},
-                    "probes": [{"id": "p", "kind": "property", "test": f"test_p.py::{test}",
+                    "subjects": {"n": {"type": "code", "files": ["test_p.py"]}},
+                    "probes": [{"id": "p", "type": "property", "test": f"test_p.py::{test}",
                                 "python": HYPOTHESIS, "max_examples": 200}],
                     "primary": {"metric": "property_held"}, "repeats": 2,
                 },
@@ -541,9 +541,9 @@ def test_an_api_is_searched_at_the_subject_and_not_where_it_says_it_is(
     file = write_experiment(
         {
             "name": "half", "question": "Can a request break it?", "genre": "fuzz",
-            "subjects": {"api": {"kind": "process", "url": url, "ready": url,
+            "subjects": {"api": {"type": "process", "url": url, "ready": url,
                                  "command": [sys.executable, "api.py", str(port)]}},
-            "probes": [{"id": "all", "kind": "api-fuzz", "spec": "openapi.json",
+            "probes": [{"id": "all", "type": "api-fuzz", "spec": "openapi.json",
                         "schemathesis": SCHEMATHESIS_PROGRAM, "max_examples": 30}],
             "primary": {"metric": "property_held"}, "repeats": 2,
         }

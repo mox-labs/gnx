@@ -320,7 +320,7 @@ class TestSuite:
                     )
                 )
             scope.add(relative.replace(os.sep, "/"))
-        mutants = [(where, probe) for where, probe in around.probes if _is_mutant(probe.kind)]
+        mutants = [(where, probe) for where, probe in around.probes if _is_mutant(probe.type)]
         for where, probe in mutants:
             file = probe.options.get("file")
             if isinstance(file, str) and scope and os.path.normpath(file) not in scope:

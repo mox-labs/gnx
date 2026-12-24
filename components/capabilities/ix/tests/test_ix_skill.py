@@ -649,7 +649,7 @@ class TestTheReferencesTeachFromTheRecords:
         compare_data["tyop"] = 1
         compare_data["subjects"]["buffered"]["comand"] = ["x"]
         compare_data["probes"][0]["durration"] = "1s"
-        compare_data["environment"] = {"kind": "none", "servces": {}}
+        compare_data["environment"] = {"type": "none", "servces": {}}
         top = ix.validate(write_experiment(compare_data, "top"))
         assert [(p.path, p.kind) for p in top.problems] == [("tyop", "unknown_key")]
         del compare_data["tyop"]
@@ -815,7 +815,7 @@ class TestTheAgentsReference:
         """Regression: ``definition`` had no example. The file and the subject that names it
         are shown, and a dry run of them plays."""
         text = _reference("agents")
-        subject = "{kind: agent-session, runtime: claude-sdk, definition: agents/billing.md}"
+        subject = "{type: agent-session, runtime: claude-sdk, definition: agents/billing.md}"
         assert f"```markdown\n{DEFINITION_FILE}\n```" in text and f"`agent: {subject}`" in text
         data = yaml.safe_load(AGENT_EXAMPLES["evaluator"])
         data["subjects"] = {"agent": yaml.safe_load(subject)}

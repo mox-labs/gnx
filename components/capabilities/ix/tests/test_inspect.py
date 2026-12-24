@@ -203,12 +203,12 @@ def _experiment(**changes: Any) -> dict[str, Any]:
         "name": "sums",
         "question": "Does it add?",
         "genre": "evaluate",
-        "subjects": {"model": {"kind": "inspect", "model": "mockllm/model"}},
+        "subjects": {"model": {"type": "inspect", "model": "mockllm/model"}},
         "probes": [
-            {"id": "s2", "kind": "inspect-sample", "task": "t.py@sums", "sample": "s2"},
-            {"id": "s3", "kind": "inspect-sample", "task": "t.py@sums", "sample": "s3"},
+            {"id": "s2", "type": "inspect-sample", "task": "t.py@sums", "sample": "s2"},
+            {"id": "s3", "type": "inspect-sample", "task": "t.py@sums", "sample": "s3"},
         ],
-        "sensors": [{"kind": "inspect-score", "scorer": "match"}],
+        "sensors": [{"type": "inspect-score", "scorer": "match"}],
         "primary": {"metric": "inspect_passed"},
         "threshold": {"op": ">=", "value": 0.5},
         **changes,
@@ -227,7 +227,7 @@ class TestValidate:
     def test_an_id_that_names_several_samples_is_refused(
         self, write_experiment: Write, sample: str
     ) -> None:
-        probe = {"id": "p", "kind": "inspect-sample", "task": "t.py@sums", "sample": sample}
+        probe = {"id": "p", "type": "inspect-sample", "task": "t.py@sums", "sample": sample}
         assert self._kinds(write_experiment, probes=[probe]) == {
             ("probes.0.sample", "option_invalid")
         }
@@ -240,7 +240,7 @@ class TestValidate:
     def test_a_score_not_known_to_be_deterministic_decides_nothing(
         self, write_experiment: Write, sensor: dict[str, Any]
     ) -> None:
-        sensors = [{"kind": "inspect-score", **sensor}]
+        sensors = [{"type": "inspect-score", **sensor}]
         found = self._kinds(write_experiment, sensors=sensors)
         assert {kind for _, kind in found} == {"metric_unprovided"}
         judged = {"metric": "judged_inspect_passed"}
@@ -248,16 +248,16 @@ class TestValidate:
         assert ("primary.metric", "judged_gate") in found
 
     def test_a_known_judge_cannot_be_said_to_be_none(self, write_experiment: Write) -> None:
-        sensors = [{"kind": "inspect-score", "scorer": "model_graded_qa", "judged": False}]
+        sensors = [{"type": "inspect-score", "scorer": "model_graded_qa", "judged": False}]
         assert ("sensors.0.judged", "judged_gate") in self._kinds(write_experiment, sensors=sensors)
 
     def test_a_sensor_that_reads_spans_has_none_to_read(self, write_experiment: Write) -> None:
         """Inspect runs in a process of its own, so no span of its session is in ix's."""
-        tools = {"kind": "evaluator", "evaluator": "ToolCorrectness",
+        tools = {"type": "evaluator", "evaluator": "ToolCorrectness",
                  "arguments": {"expected_tools": ["bash"]}}  # fmt: skip
         found = self._kinds(write_experiment, sensors=[tools], primary={"metric": "eval_passed"})
         assert ("subjects.model", "kind_unfit") in found
-        plain = {"kind": "evaluator", "evaluator": "Contains", "arguments": {"value": "2"}}
+        plain = {"type": "evaluator", "evaluator": "Contains", "arguments": {"value": "2"}}
         assert self._kinds(
             write_experiment, sensors=[plain], primary={"metric": "eval_passed"}
         ) == set()  # fmt: skip
@@ -460,7 +460,7 @@ class TestAgainstInspect:
         self, write_experiment: Write, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         monkeypatch.setenv("INSPECT_EVAL_LIMIT", "1")  # would run another sample, or none
-        subject = {"kind": "inspect", "model": "mockllm/model", "solver": "t.py@adds"}
+        subject = {"type": "inspect", "model": "mockllm/model", "solver": "t.py@adds"}
         report = self._run(write_experiment, "adds", subjects={"model": subject})
         assert self.plan.runnable, self.plan.unmet
         assert report.simulated == "all" and report.analysis.failures == ()
@@ -470,13 +470,13 @@ class TestAgainstInspect:
     @pytest.mark.parametrize(
         ("changes", "owner", "reason"),
         [
-            ({"probes": [{"id": "a", "kind": "inspect-sample", "task": "t.py@shell",
+            ({"probes": [{"id": "a", "type": "inspect-sample", "task": "t.py@shell",
                           "sample": "a"}]}, "harness", "sandbox_local"),
-            ({"probes": [{"id": "a", "kind": "inspect-sample", "task": "t.py@shuffled",
+            ({"probes": [{"id": "a", "type": "inspect-sample", "task": "t.py@shuffled",
                           "sample": 7}]}, "harness", "sample_changed"),
-            ({"probes": [{"id": "a", "kind": "inspect-sample", "task": "t.py@sums", "sample": "s2",
+            ({"probes": [{"id": "a", "type": "inspect-sample", "task": "t.py@sums", "sample": "s2",
                           "task_args": {"graded": True}}],
-              "sensors": [{"kind": "inspect-score", "scorer": "model_graded_qa"}],
+              "sensors": [{"type": "inspect-score", "scorer": "model_graded_qa"}],
               "genre": "characterize", "threshold": None, "factors": {"n": [1]},
               "primary": {"metric": "judged_inspect_passed"}}, "sensor", "error"),
         ],
@@ -493,7 +493,7 @@ class TestAgainstInspect:
     def test_a_sample_the_task_does_not_have_is_said_before_the_run(
         self, write_experiment: Write
     ) -> None:
-        probe = {"id": "z", "kind": "inspect-sample", "task": "t.py@sums", "sample": "z"}
+        probe = {"id": "z", "type": "inspect-sample", "task": "t.py@sums", "sample": "z"}
         with pytest.raises(ix.ConfigError, match="no sample z"):
             self._run(write_experiment, "missing", probes=[probe])
         assert not self.plan.runnable

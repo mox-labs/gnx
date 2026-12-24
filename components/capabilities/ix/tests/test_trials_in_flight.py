@@ -186,11 +186,11 @@ def _canned(tmp_path: Path, **changes: Any) -> Path:
         "name": "canned",
         "question": "Does the reply start with BANANA?",
         "genre": "evaluate",
-        "subjects": {"agent": {"kind": "agent-session", "runtime": "mock"}},
+        "subjects": {"agent": {"type": "agent-session", "runtime": "mock"}},
         "probes": [
-            {"id": "fruit", "kind": "prompt", "prompt": "Name a fruit.",
+            {"id": "fruit", "type": "prompt", "prompt": "Name a fruit.",
              "mock_response": "BANANA bread", "truth": {"starts_with": "BANANA"}},
-            {"id": "colour", "kind": "prompt", "prompt": "Name a colour.",
+            {"id": "colour", "type": "prompt", "prompt": "Name a colour.",
              "mock_response": "teal", "truth": {"starts_with": "BANANA"}},
         ],
         "primary": {"metric": "text_matched"},
@@ -332,8 +332,8 @@ class TestAWidthIsPlannedBeforeItIsTried:
         assert f"Next: ix run {folder} --exploratory --trials-in-flight 3" in printed.stderr
         refused = runner.invoke(
             main, ["plan", str(_canned(tmp_path / "gate", genre="regress", subjects={
-                "baseline": {"kind": "agent-session", "runtime": "mock"},
-                "candidate": {"kind": "agent-session", "runtime": "mock", "max_turns": 2},
+                "baseline": {"type": "agent-session", "runtime": "mock"},
+                "candidate": {"type": "agent-session", "runtime": "mock", "max_turns": 2},
             }, threshold=None, margin="10pp")), "--trials-in-flight", "2", "--json"],
         )  # fmt: skip
         assert refused.exit_code == ix.EXIT_CODES["config"], refused.output
@@ -374,8 +374,8 @@ class TestOverlapIsRefusedWhereItWouldConfound:
 
     def test_a_gates_genre_keeps_its_trials_apart(self, tmp_path: Path) -> None:
         subjects = {
-            "baseline": {"kind": "agent-session", "runtime": "mock"},
-            "candidate": {"kind": "agent-session", "runtime": "mock", "max_turns": 2},
+            "baseline": {"type": "agent-session", "runtime": "mock"},
+            "candidate": {"type": "agent-session", "runtime": "mock", "max_turns": 2},
         }
         gate = _canned(
             tmp_path, genre="regress", subjects=subjects, threshold=None, margin="10pp",
@@ -1054,12 +1054,12 @@ class TestSensing:
         folder = _canned(
             tmp_path,
             probes=[
-                {"id": "fast", "kind": "prompt", "prompt": "Double it.", "truth": cases},
-                {"id": "slow", "kind": "prompt", "prompt": "Double it.", "truth": cases},
+                {"id": "fast", "type": "prompt", "prompt": "Double it.", "truth": cases},
+                {"id": "slow", "type": "prompt", "prompt": "Double it.", "truth": cases},
             ],
             primary={"metric": "tests_passed"}, metrics=["outcome_score"],
-            sensors=[{"kind": "function-test", "timeout": "1s"},
-                     {"kind": "outcome", "graders": "graders.py", "timeout": "1s"}],
+            sensors=[{"type": "function-test", "timeout": "1s"},
+                     {"type": "outcome", "graders": "graders.py", "timeout": "1s"}],
             trials_in_flight=4,
         )  # fmt: skip
         (folder / "graders.py").write_text(
@@ -1133,11 +1133,11 @@ class TestSensing:
             "name": "routing",
             "question": "Does the right skill fire?",
             "genre": "evaluate",
-            "subjects": {"catalog": {"kind": "agent-session", "runtime": "mock"}},
+            "subjects": {"catalog": {"type": "agent-session", "runtime": "mock"}},
             "probes": [
-                {"id": "ask", "kind": "prompt", "prompt": "Review this.", "mock_response": "ok",
+                {"id": "ask", "type": "prompt", "prompt": "Review this.", "mock_response": "ok",
                  "truth": {"expectation": "must_trigger", "expected_skill": "review"}},
-                {"id": "decoy", "kind": "prompt", "prompt": "Rename it.", "mock_response": "ok",
+                {"id": "decoy", "type": "prompt", "prompt": "Rename it.", "mock_response": "ok",
                  "truth": {"expectation": "should_not_trigger"}},
             ],
             "primary": {"metric": "activated_correctly"},

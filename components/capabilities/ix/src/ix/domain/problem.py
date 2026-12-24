@@ -105,7 +105,7 @@ def problem(
     source: str = "",
 ) -> Problem:
     """A problem of a kind ix has, its ``path`` dotted from the document root
-    (``subjects.buffered.kind``). Its ``fix`` is built from ``allowed`` when none is given;
+    (``subjects.buffered.type``). Its ``fix`` is built from ``allowed`` when none is given;
     ``source`` names the file when it is not the experiment itself (a genre or kind file)."""
     if kind not in PROBLEM_KINDS | CARRIED_KINDS:
         raise ValueError(f"{kind!r} is not a problem kind")

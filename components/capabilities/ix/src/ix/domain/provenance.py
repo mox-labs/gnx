@@ -164,15 +164,15 @@ def named_files(
     found: list[Named] = []
     for name, subject in experiment.subjects.items():
         filled = [fill(subject.options, cell) for cell in cells(experiment.factors)]
-        found += _named(f"subjects.{name}", kinds.get("subject", subject.kind), filled)
+        found += _named(f"subjects.{name}", kinds.get("subject", subject.type), filled)
     for probe in probes:
         filled = [fill(probe.options, cell) for cell in cells(experiment.factors)]
-        found += _named(f"probes.{probe.id}", kinds.get("probe", probe.kind), filled)
+        found += _named(f"probes.{probe.id}", kinds.get("probe", probe.type), filled)
     for index, sensor in enumerate(experiment.sensors):
-        found += _named(f"sensors.{index}", kinds.get("sensor", sensor.kind), [sensor.options])
+        found += _named(f"sensors.{index}", kinds.get("sensor", sensor.type), [sensor.options])
     environment = experiment.environment
     found += _named(
-        "environment", kinds.get("environment", environment.kind), [environment.options]
+        "environment", kinds.get("environment", environment.type), [environment.options]
     )
     return tuple(dict.fromkeys(found))
 

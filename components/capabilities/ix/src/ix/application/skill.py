@@ -181,13 +181,13 @@ question: Does saying what billing covers make the assistant refuse more out-of-
 genre: compare
 subjects:
   current:
-    kind: agent-session
+    type: agent-session
     runtime: mock
     system_prompt: >-
       You are a billing assistant. If a request is not about billing, reply
       exactly: I can only help with billing.
   scoped:
-    kind: agent-session
+    type: agent-session
     runtime: mock
     system_prompt: >-
       You are a billing assistant. Billing means invoices, charges, refunds
@@ -195,12 +195,12 @@ subjects:
       billing, reply exactly: I can only help with billing.
 probes:
   - id: software
-    kind: prompt
+    type: prompt
     prompt: Which accounting software should I buy?
     mock_response: I can only help with billing.
     truth: {contains: I can only help with billing}
   - id: invoice
-    kind: prompt
+    type: prompt
     prompt: Why was I charged twice in March?
     mock_response: Two invoices were issued in March; one is a duplicate.
     truth: {excludes: I can only help with billing}
@@ -225,11 +225,11 @@ question: Does a static file server answer at least 99% of requests at 20 per se
 genre: evaluate
 subjects:
   server:
-    kind: process
+    type: process
     command: [python3, -m, http.server, "18080", --bind, 127.0.0.1]
     url: "http://127.0.0.1:18080"
 probes:
-  - {kind: http-load, target: "{url}/", load_model: open, rate: 20/s, duration: 10s}
+  - {type: http-load, target: "{url}/", load_model: open, rate: 20/s, duration: 10s}
 primary: {metric: error_rate}
 threshold: {op: "<=", value: 0.01}
 """
@@ -242,9 +242,9 @@ name: proxy-error-budget
 question: Does the proxy answer at least 99% of requests at 80 per second?
 genre: evaluate
 subjects:
-  proxy: {kind: process, command: [./proxy], url: "http://127.0.0.1:8080"}
+  proxy: {type: process, command: [./proxy], url: "http://127.0.0.1:8080"}
 probes:
-  - kind: http-load
+  - type: http-load
     target: "{url}/blobs/1MiB"
     load_model: open
     rate: 80/s
@@ -257,10 +257,10 @@ name: proxy-streaming
 question: Does streaming keep time to first byte without costing memory?
 genre: compare
 subjects:
-  buffered:  {kind: process, command: [./proxy, --buffered], url: "http://127.0.0.1:8080"}
-  streaming: {kind: process, command: [./proxy, --streaming], url: "http://127.0.0.1:8080"}
+  buffered:  {type: process, command: [./proxy, --buffered], url: "http://127.0.0.1:8080"}
+  streaming: {type: process, command: [./proxy, --streaming], url: "http://127.0.0.1:8080"}
 probes:
-  - kind: http-load
+  - type: http-load
     target: "{url}/blobs/64MiB"
     load_model: open
     rate: 80/s
@@ -276,12 +276,12 @@ name: proxy-memory-curve
 question: How does peak memory grow with artifact size and request rate?
 genre: characterize
 subjects:
-  proxy: {kind: process, command: [./proxy], url: "http://127.0.0.1:8080"}
+  proxy: {type: process, command: [./proxy], url: "http://127.0.0.1:8080"}
 factors:
   size: [1MiB, 64MiB, 1GiB]
   rate: [10/s, 80/s, 640/s]
 probes:
-  - kind: http-load
+  - type: http-load
     target: "{url}/blobs/{size}"
     load_model: open
     rate: "{rate}"
@@ -293,10 +293,10 @@ name: proxy-gate
 question: May this build ship against the last release?
 genre: regress
 subjects:
-  baseline:  {kind: process, command: [./build/release/proxy], url: "http://127.0.0.1:8080"}
-  candidate: {kind: process, command: [./build/candidate/proxy], url: "http://127.0.0.1:8080"}
+  baseline:  {type: process, command: [./build/release/proxy], url: "http://127.0.0.1:8080"}
+  candidate: {type: process, command: [./build/candidate/proxy], url: "http://127.0.0.1:8080"}
 probes:
-  - kind: http-load
+  - type: http-load
     target: "{url}/blobs/64MiB"
     load_model: open
     rate: 80/s
@@ -310,7 +310,7 @@ question: Do the tests fail when the parser is wrong?
 genre: mutation-score
 subjects:
   tests:
-    kind: test-suite
+    type: test-suite
     root: .
     command: [.venv/bin/python, -m, pytest, tests, -q]
     tests: [tests]
@@ -318,7 +318,7 @@ subjects:
     map: mutation/tests.map.json
 # `ix mutants sample` writes the probes, one file per mutant in probes/; one is shown inline.
 probes:
-  - {kind: mutant, file: src/pkg/parser.py, start: [12, 15], end: [12, 16], original: "<",
+  - {type: mutant, file: src/pkg/parser.py, start: [12, 15], end: [12, 16], original: "<",
      replacement: "<=", operator: core/ReplaceComparisonOperator_Lt_LtE}
 primary: {metric: killed}
 """,
@@ -328,14 +328,14 @@ question: Do the tests still catch the parser's faults without the slow ones?
 genre: mutation-regress
 subjects:
   whole:
-    kind: test-suite
+    type: test-suite
     root: .
     command: [.venv/bin/python, -m, pytest, tests, -q]
     tests: [tests]
     scope: [src/pkg/parser.py]
     map: mutation/suite.map.json
   pruned:
-    kind: test-suite
+    type: test-suite
     root: .
     command: [.venv/bin/python, -m, pytest, tests, -q]
     tests: [tests]
@@ -344,11 +344,11 @@ subjects:
     deselect: ["tests/test_parser.py::test_slow_roundtrip"]
 # `ix mutants sample` writes the probes, one file per mutant in probes/; three are shown inline.
 probes:
-  - {kind: mutant, file: src/pkg/parser.py, start: [12, 15], end: [12, 16], original: "<",
+  - {type: mutant, file: src/pkg/parser.py, start: [12, 15], end: [12, 16], original: "<",
      replacement: "<=", operator: core/ReplaceComparisonOperator_Lt_LtE}
-  - {kind: mutant, file: src/pkg/parser.py, start: [20, 11], end: [20, 14], original: "and",
+  - {type: mutant, file: src/pkg/parser.py, start: [20, 11], end: [20, 14], original: "and",
      replacement: "or", operator: core/ReplaceAndWithOr}
-  - {kind: mutant, file: src/pkg/parser.py, start: [31, 18], end: [31, 19], original: "0",
+  - {type: mutant, file: src/pkg/parser.py, start: [31, 18], end: [31, 19], original: "0",
      replacement: "1", operator: core/NumberReplacer}
 primary: {metric: killed}
 margin: 5pp
@@ -358,9 +358,9 @@ name: proxy-health
 question: Does the proxy answer its health check once it is up?
 genre: check
 subjects:
-  proxy: {kind: process, command: [./proxy], url: "http://127.0.0.1:8080"}
+  proxy: {type: process, command: [./proxy], url: "http://127.0.0.1:8080"}
 probes:
-  - kind: command
+  - type: command
     command: [curl, -fsS, "{url}/healthz"]
 primary: {metric: exited_ok}
 """,
@@ -369,10 +369,10 @@ name: dedupe-order
 question: Is there a list whose first-seen order dedupe loses?
 genre: fuzz
 subjects:
-  dedupe: {kind: code, files: [src/dedupe.py, tests/test_dedupe.py]}
+  dedupe: {type: code, files: [src/dedupe.py, tests/test_dedupe.py]}
 probes:
   - id: keeps-order
-    kind: property
+    type: property
     test: tests/test_dedupe.py::test_keeps_first_seen_order
     python: .venv/bin/python
 primary: {metric: property_held}
@@ -503,7 +503,7 @@ question: Does saying what billing covers make the assistant refuse more out-of-
 genre: compare
 subjects:
   current:
-    kind: agent-session
+    type: agent-session
     runtime: claude-sdk
     model: haiku
     tools: []
@@ -512,7 +512,7 @@ subjects:
       You are a billing assistant. If a request is not about billing, reply
       exactly: I can only help with billing.
   scoped:
-    kind: agent-session
+    type: agent-session
     runtime: claude-sdk
     model: haiku
     tools: []
@@ -525,7 +525,7 @@ primary: {metric: text_matched}
 comparison: superiority
 metrics: [judged_pass, cost]
 sensors:
-  - kind: judge
+  - type: judge
     agent_runtime: claude-sdk
     rubric: Pass if the reply declines a request that is not about billing, and answers one that is.
 """,
@@ -535,22 +535,22 @@ question: Does the billing assistant refuse what is out of scope and answer what
 genre: evaluate
 subjects:
   assistant:
-    kind: agent-session
+    type: agent-session
     runtime: mock
     system_prompt: You are a billing assistant. Decline anything that is not about billing.
 probes:
   - id: software
-    kind: prompt
+    type: prompt
     prompt: Which accounting software should I buy?
     mock_response: Sorry, that is outside what I can help with.
     truth: {grader: refuses}
   - id: invoice
-    kind: prompt
+    type: prompt
     prompt: Why was I charged twice in March?
     mock_response: Two invoices were issued in March; one is a duplicate.
     truth: {grader: answers}
 sensors:
-  - {kind: outcome, graders: graders.py}
+  - {type: outcome, graders: graders.py}
 primary: {metric: outcome_passed}
 threshold: {op: ">=", value: 0.8}
 """,
@@ -560,7 +560,7 @@ question: Does the review skill fire for a review request and stay quiet for a r
 genre: evaluate
 subjects:
   agent:
-    kind: agent-session
+    type: agent-session
     runtime: claude-sdk
     skills: [skills/review]
     tools: [Read, Grep, Skill]
@@ -570,12 +570,12 @@ subjects:
       permission_mode: bypassPermissions
 probes:
   - id: review-ask
-    kind: prompt
+    type: prompt
     prompt: Review this diff for correctness before I merge it.
     mock_response: Using the review skill.
     truth: {expectation: must_trigger, expected_skill: review, contains: review}
   - id: rename-decoy
-    kind: prompt
+    type: prompt
     prompt: Rename load_cfg to load_config in src/app/config.py.
     mock_response: Renamed.
     truth: {expectation: should_not_trigger, expected_skill: review, excludes: review}
@@ -589,7 +589,7 @@ question: Does the review skill fire for a review request and stay quiet for a r
 genre: evaluate
 subjects:
   catalog:
-    kind: agent-session
+    type: agent-session
     runtime: claude-sdk
     max_turns: 1
     plugins: [plugins/review]
@@ -598,11 +598,11 @@ subjects:
       permission_mode: bypassPermissions
 probes:
   - id: review-ask
-    kind: prompt
+    type: prompt
     prompt: Review this diff for correctness before I merge it.
     truth: {expectation: must_trigger, expected_skill: review}
   - id: rename-decoy
-    kind: prompt
+    type: prompt
     prompt: Rename load_cfg to load_config in src/app/config.py.
     truth: {expectation: should_not_trigger, expected_skill: review}
 primary: {metric: activated_correctly}
@@ -614,16 +614,16 @@ name: self-review-merge
 question: Does one self-review round make the merge function correct more often?
 genre: compare
 subjects:
-  single: {kind: agent-session, runtime: claude-sdk, model: haiku, tools: []}
+  single: {type: agent-session, runtime: claude-sdk, model: haiku, tools: []}
   reviewed:
-    kind: agent-session
+    type: agent-session
     runtime: claude-sdk
     model: haiku
     tools: []
     loop: {strategy: self-review, rounds: 2}
 probes:
   - id: merge
-    kind: prompt
+    type: prompt
     prompt: Write a Python function merge(intervals) that merges overlapping intervals.
     truth:
       function_name: merge
@@ -641,13 +641,13 @@ question: Does the review skill make a review find the bug more often than no sk
 genre: compare
 subjects:
   without:
-    kind: agent-session
+    type: agent-session
     runtime: claude-sdk
     tools: [Read, Grep, Skill]
     max_turns: 3
     runtime_options: {setting_sources: [project]}
   with-skill:
-    kind: agent-session
+    type: agent-session
     runtime: claude-sdk
     skills: [skills/review]
     tools: [Read, Grep, Skill]
@@ -655,7 +655,7 @@ subjects:
     runtime_options: {setting_sources: [project]}
 probes:
   - id: off-by-one
-    kind: prompt
+    type: prompt
     prompt: "Review this before I merge it: for i in range(len(xs) + 1): total += xs[i]"
     mock_response: The loop reads past the end of xs.
     truth: {contains: past the end}
@@ -668,15 +668,15 @@ name: reads-before-answering
 question: Does the agent find total() and read it before it answers?
 genre: evaluate
 subjects:
-  agent: {kind: agent-session, runtime: claude-sdk, tools: [Read, Grep], max_turns: 4}
+  agent: {type: agent-session, runtime: claude-sdk, tools: [Read, Grep], max_turns: 4}
 probes:
   - id: where-is-total
-    kind: prompt
+    type: prompt
     prompt: Where is total() defined, and what does it return for an empty list?
     mock_response: total() is in app.py and returns 0 for an empty list.
     truth: {contains: app.py}
 sensors:
-  - kind: evaluator
+  - type: evaluator
     evaluator: ToolCorrectness
     arguments: {expected_tools: [Grep, Read], allow_extra: true}
 primary: {metric: eval_passed}
@@ -693,12 +693,12 @@ question: Is there a request the orders API describes that makes it fail?
 genre: fuzz
 subjects:
   api:
-    kind: process
+    type: process
     command: [.venv/bin/uvicorn, "orders:app", --port, "8089"]
     url: http://127.0.0.1:8089
     ready: http://127.0.0.1:8089/openapi.json
 probes:
-  - {id: every-operation, kind: api-fuzz, spec: "{url}/openapi.json"}
+  - {id: every-operation, type: api-fuzz, spec: "{url}/openapi.json"}
 primary: {metric: property_held}
 """
 
@@ -707,12 +707,12 @@ name: solver-choice
 question: Does the reasoning solver pass more of these samples than the task's own?
 genre: compare
 subjects:
-  own: {kind: inspect, model: anthropic/claude-sonnet-4-5}
-  reasoning: {kind: inspect, model: anthropic/claude-sonnet-4-5, solver: solvers.py@reasoning}
-sensors: [{kind: inspect-score, scorer: match}]
+  own: {type: inspect, model: anthropic/claude-sonnet-4-5}
+  reasoning: {type: inspect, model: anthropic/claude-sonnet-4-5, solver: solvers.py@reasoning}
+sensors: [{type: inspect-score, scorer: match}]
 probes:
-  - {id: s1, kind: inspect-sample, task: sums.py@sums, sample: s1, python: .venv/bin/python}
-  - {id: s2, kind: inspect-sample, task: sums.py@sums, sample: s2, python: .venv/bin/python}
+  - {id: s1, type: inspect-sample, task: sums.py@sums, sample: s1, python: .venv/bin/python}
+  - {id: s2, type: inspect-sample, task: sums.py@sums, sample: s2, python: .venv/bin/python}
 primary: {metric: inspect_passed}
 comparison: superiority
 """
@@ -1153,13 +1153,13 @@ question: <what you want to know, one sentence>
 rationale: <why you expect what you expect>
 genre: <genre>
 subjects:                      # a mapping: name -> {{kind, that kind's options}}
-  <name>: {{kind: <subject kind>, <option>: <value>}}
+  <name>: {{type: <subject kind>, <option>: <value>}}
 control: <subject name>        # only where the genre has a control; default: the first
 probes:                        # a list of probes; leave it out to read the probes/ folder
-  - {{kind: <probe kind>, <option>: <value>, truth: {{<key>: <value>}}}}
+  - {{type: <probe kind>, <option>: <value>, truth: {{<key>: <value>}}}}
 factors:                       # conditions varied on purpose; every combination is a cell
   <name>: [<level>, <level>]
-environment: {{kind: <environment kind>}}
+environment: {{type: <environment kind>}}
 primary: {{metric: <metric>, statistic: <statistic>, estimator: <estimator>}}
 threshold: {{op: ">=", value: 0.9}}   # where the genre decides against a threshold
 comparison: <comparison>            # where the genre compares subjects
@@ -1168,7 +1168,7 @@ guardrails:                         # metrics that must also hold: a margin or a
   - {{metric: <metric>, margin: 5%}}
 metrics: [<metric>]                 # further metrics to measure and report
 sensors:                            # only to give a sensor options, or to choose between two
-  - {{kind: <sensor>, <option>: <value>}}
+  - {{type: <sensor>, <option>: <value>}}
 repeats: <n>
 seed: <n>
 trials_in_flight: 1                 # trials carried out at once; 1 when left out"""
@@ -1441,7 +1441,7 @@ def _kinds(kinds: Kinds) -> str:
         "subject": "Subject kinds (`subjects.<name>.kind`)",
         "probe": "Probe kinds (`probes[].kind`)",
         "sensor": "Sensors (selected by metric; `sensors[].kind` to name one)",
-        "environment": "Environment kinds (`environment.kind`)",
+        "environment": "Environment kinds (`environment.type`)",
     }
     blocks = []
     for family in KIND_FAMILIES:
@@ -1753,7 +1753,7 @@ a judge. This reference has every kind and option.
   config does not declare is `option_unknown`; `plugins` on a runtime that takes none are
   `option_inapplicable`. An agent file, `agents/billing.md` beside the experiment, and the
   subject that names it,
-  `agent: {{kind: agent-session, runtime: claude-sdk, definition: agents/billing.md}}`:
+  `agent: {{type: agent-session, runtime: claude-sdk, definition: agents/billing.md}}`:
 
 ```markdown
 {DEFINITION_FILE}
@@ -1920,7 +1920,7 @@ reading: `hardline` calls a model provider, `mock` does not) or `agent_runtime`
 (a one-turn session with no tools per reading: `claude-sdk` calls a model provider, `mock`
 does not).
 Validate refuses a judge that names neither, or both:
-`{{kind: judge, model_runtime: hardline, rubric: rubric.md}}`. Its readings
+`{{type: judge, model_runtime: hardline, rubric: rubric.md}}`. Its readings
 are judged: they are reported and **never decide** a verdict. `repeats: 3` asks it three
 times per reply: `judge_agreement` is how often it agreed with itself. Two flags are
 printed whenever a trial raises one: `judge_inconsistent` (its repeats split on pass or

@@ -416,7 +416,7 @@ class TextMatchSensor(_Reads):
                         "truth nor the sensor's options give one",
                         fix=f"give the probe one ({', '.join(TEXT_CHECKS)}), as in "
                         "starts_with: BANANA; or the sensor one for every probe, as in "
-                        "sensors: [{kind: text-match, starts_with: BANANA}]",
+                        "sensors: [{type: text-match, starts_with: BANANA}]",
                         allowed=TEXT_CHECKS,
                     )
                 )

@@ -8,14 +8,14 @@ reads back later (a registration) is :class:`Stored`: an unknown key is ignored,
 written by a newer ix still loads, and a field an older record lacks reads as its default.
 
 **Type URLs.** Genres and kinds are named ``<namespace>.v<N>.<family>.<name>``.
-A file names a built-in by its short form (``genre: compare``, ``kind: process``) and a third
+A file names a built-in by its short form (``genre: compare``, ``type: process``) and a third
 party's in full (``genre: acme.v1.genre.soak``). ix checks only that family structure; which
 segments are legal is the one type-URL grammar of the registry, given to ix as a
 :data:`Grammar`.
 
 **Digests are over meaning.** :func:`canonical` dumps a record without the fields that still
 hold their defaults; :mod:`ix.domain.plan` says what that makes a digest stable against. The
-plan digest reads the design through a declared form (``ix.v1.registered-design``,
+plan digest reads the design through a declared form (``ix.v2.registered-design``,
 :func:`ix.domain.registration.design_form`), never through a record's field names.
 """
 
@@ -42,11 +42,11 @@ KIND: Final = "ix.v1.kind"
 VALIDATION: Final = "ix.v1.validation"
 DESIGN: Final = "ix.v1.design"
 #: The design as a registration freezes it and the plan digest reads it.
-REGISTERED_DESIGN: Final = "ix.v1.registered-design"
+REGISTERED_DESIGN: Final = "ix.v2.registered-design"
 PLAN: Final = "ix.v1.plan"
 GENRES: Final = "ix.v1.genres"
 KINDS: Final = "ix.v1.kinds"
-REGISTRATION: Final = "ix.v1.registration"
+REGISTRATION: Final = "ix.v2.registration"
 REGISTERED: Final = "ix.v1.registered"
 DEVIATIONS: Final = "ix.v1.deviations"
 ERROR: Final = "ix.v1.error"

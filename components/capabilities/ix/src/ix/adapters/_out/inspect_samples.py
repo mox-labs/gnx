@@ -216,11 +216,11 @@ class InspectSubject:
                 got=probe.options["sample"],
             )
             for at, probe in around.probes
-            if probe.kind == SAMPLE and not _ONE_ID.fullmatch(str(probe.options.get("sample", "-")))
+            if probe.type == SAMPLE and not _ONE_ID.fullmatch(str(probe.options.get("sample", "-")))
         ]
         for sensor in around.sensors:
             evaluator = str(sensor.options.get("evaluator", ""))
-            if sensor.kind == EVALUATOR and evaluator not in READS_NO_SPANS:
+            if sensor.type == EVALUATOR and evaluator not in READS_NO_SPANS:
                 found.append(
                     problem(
                         around.path,
@@ -676,7 +676,7 @@ class InspectScoreSensor:
                 got=metric,
             )
             for sensor in around.sensors
-            if sensor.kind == SCORE
+            if sensor.type == SCORE
             for metric in sensor.metrics
             if metric.removeprefix("judged_").startswith("inspect_")
             and metric not in (*given, "inspect_aggregated")

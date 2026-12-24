@@ -32,7 +32,7 @@ env/a.yaml]` the program and its config. A program found on PATH is not the expe
 - A kind's default is frozen with the design (`defaults`, by entry): one that a later ix
   declares otherwise is a deviation, as a genre's value is.
 - A comment, key order or a value the file's own schema defaults written out
-  (`environment: {kind: none}`) is not a deviation. A reworded `question` or
+  (`environment: {type: none}`) is not a deviation. A reworded `question` or
   `rationale` changes the experiment's digest and not the plan's.
 - `ix register` on a changed experiment is refused (exit 7, `conflict`) and the record is
   kept.

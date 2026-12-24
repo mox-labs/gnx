@@ -64,7 +64,7 @@ ix run examples/harness-integrity --exploratory
 many model calls it may start:
 
 ```
-harness-integrity  evaluate (ix.v1.genre.evaluate)  plan 6dd748c91fb1
+harness-integrity  evaluate (ix.v1.genre.evaluate)  plan 15748b74e627
 Question:     Do the function-test and outcome sensors grade answers of known worth as they should?
 Decides:      canned has tests_passed >= 0.5
 Verdict:      holds / fails / inconclusive
@@ -134,13 +134,13 @@ question: Does the agent write a correct merge(intervals) at least 80% of the ti
 genre: evaluate
 subjects:
   agent:
-    kind: agent-session
+    type: agent-session
     runtime: claude-sdk
     model: haiku
     tools: []
 probes:
   - id: merge
-    kind: prompt
+    type: prompt
     prompt: Write a Python function merge(intervals) that merges overlapping intervals.
     truth:
       function_name: merge

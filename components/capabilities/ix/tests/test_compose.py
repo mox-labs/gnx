@@ -188,7 +188,7 @@ class Scope:
 def _compose(tmp_path: Path, **options: Any) -> EnvironmentConfig:
     (tmp_path / "compose.yaml").write_text("services: {}\n")
     written = {"file": "compose.yaml", **options}
-    return EnvironmentConfig(kind="compose", options=carried("environment", "compose", written))
+    return EnvironmentConfig(type="compose", options=carried("environment", "compose", written))
 
 
 def _environment() -> ComposeEnvironment:
@@ -400,7 +400,7 @@ def _registry() -> Any:
 
 def _lab(write_experiment: Write, target: str = "{web.url}/x") -> Path:
     data = experiment(repeats=5)
-    data["environment"] = {"kind": "compose", "file": "compose.yaml"}
+    data["environment"] = {"type": "compose", "file": "compose.yaml"}
     data["probes"][0]["target"] = target
     file: Path = write_experiment(data)
     (file.parent / "compose.yaml").write_text(yaml.safe_dump({"services": {"web": {}}}))
@@ -517,7 +517,7 @@ class TestTracing:
         self._bring_up(Up(), scope)
         ((name, attributes),) = scope.spans
         assert name == "ix.environment"
-        assert attributes["ix.environment.kind"] == "none"
+        assert attributes["ix.environment.type"] == "none"
         assert attributes["ix.environment.services"] == ["web"]
 
     def test_a_bring_up_that_fails_marks_its_span_failed(self) -> None:
@@ -587,7 +587,7 @@ async def test_a_real_stack_comes_up_bound_is_watched_and_comes_down(tmp_path: P
     try:
         bindings = await provider.up(
             EnvironmentConfig(
-                kind="compose", options=carried("environment", "compose", {"file": "compose.yaml"})
+                type="compose", options=carried("environment", "compose", {"file": "compose.yaml"})
             ),
             base=str(tmp_path),
             scope=scope,

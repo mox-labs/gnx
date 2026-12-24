@@ -210,10 +210,10 @@ class TestTheDesign:
         assert design.defaults["subjects.buffered"] == {"cwd": ".", "startup_timeout": "30s"}
         assert "sensors.timing" not in design.defaults  # it takes no option
         sourced = _sourced(design)
-        assert sourced["probes.download.timeout"] == ("60s", "kind", "ix.v1.probe.http-load")
+        assert sourced["probes.download.timeout"] == ("60s", "type", "ix.v1.probe.http-load")
         assert sourced["subjects.streaming.startup_timeout"] == (
             "30s",
-            "kind",
+            "type",
             "ix.v1.subject.process",
         )
 
@@ -243,18 +243,18 @@ class TestTheDesign:
         plan, design, written = ix.plan(folder), ix.resolve(folder), ix.load(folder)
         kinds = ix.kinds().kinds
         entries = [
-            (f"subjects.{name}", kinds[f"ix.v1.subject.{subject.kind}"], subject.options)
+            (f"subjects.{name}", kinds[f"ix.v1.subject.{subject.type}"], subject.options)
             for name, subject in written.subjects.items()
         ]
-        entries += [(f"sensors.{s.label}", kinds[s.kind], s.options) for s in design.sensors]
+        entries += [(f"sensors.{s.label}", kinds[s.type], s.options) for s in design.sensors]
         entries += [
             (f"probes.{probe}", kinds["ix.v1.probe.prompt"], {}) for probe in plan.probes.ids
         ]
         expected: dict[str, str] = {}
         for key, kind, options in entries:
-            expected |= {f"{key}.{name}": "kind" for name in kind.defaults(options)}
+            expected |= {f"{key}.{name}": "type" for name in kind.defaults(options)}
             expected |= {f"{key}.{name}": "runtime" for name in kind.left_to_runtime(options)}
-            expected |= {f"{key}.{name}": "kind" for name in kind.left_out(options)}
+            expected |= {f"{key}.{name}": "type" for name in kind.left_out(options)}
         sourced = {value.path: value.origin for value in plan.provenance}
         assert "probes.correct-solution.timeout" in expected
         assert "subjects.canned.max_turns" in expected

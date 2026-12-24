@@ -579,7 +579,7 @@ def _unobservable(
     declaration) is assumed nothing of. ``answers`` is false for a stand-in, or a runtime
     not registered here: what it leaves unread is not the agent's."""
     path = around.path
-    sensors = {sensor.kind: sensor.options for sensor in around.sensors}
+    sensors = {sensor.type: sensor.options for sensor in around.sensors}
     activation = ACTIVATION in sensors
     tools, where = _tools(options, around.base)
     declared = does is not None
