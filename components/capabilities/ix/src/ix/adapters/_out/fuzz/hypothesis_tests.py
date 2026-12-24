@@ -6,9 +6,10 @@ nothing for the next one, under ix's pytest plugin (``plugin/ix_property_campaig
 makes the seed, the number of examples and the example database this campaign's and reports what
 Hypothesis saw through its observability interface, never its terminal text.
 
-Hypothesis shrinks what it finds. Each failing input is then run again alone, in a new process,
-by the blob ``@reproduce_failure`` takes: that is what the report tells a person to do, so what
-it tells has been done once.
+Hypothesis shrinks what it finds. Each failing input is then run again alone, several times,
+each in a new process, by the blob ``@reproduce_failure`` takes: that is what the report tells a
+person to do, so what it tells has been done. A failure Hypothesis itself calls flaky is not run
+again: it has already passed on the same input.
 
 Whose failure: a test that could not be collected, that is not a Hypothesis test, that was
 skipped, or that failed for a reason of Hypothesis's own (a health check) or in a fixture is the
@@ -33,6 +34,7 @@ from ix.adapters._out.fuzz.campaigns import (
     BACKSTOP_S,
     campaign_seed,
     clipped,
+    fails_again,
     limited,
     record,
     scratch,
@@ -139,9 +141,11 @@ class PropertyProbe:
                         "decorator": "",
                     }
                 ]
-            if not failing and seen["outcome"] == "unsound" and seen["last_failing"]:
+            flaky = seen["outcome"] == "unsound" and str(seen["error"]).startswith("Flaky")
+            once = failing or ([seen["last_failing"]] if seen["last_failing"] else [])
+            if once and (flaky or (not failing and seen["outcome"] == "unsound")):
                 # It failed while searching, and not when Hypothesis ran it again.
-                found = [_counterexample(seen["last_failing"], config, own, seed, repeated=False)]
+                found = [_counterexample(one, config, own, seed, repeated=False) for one in once]
             elif not failing and seen["outcome"] != "passed":
                 raise HarnessError(
                     "campaign_failed",
@@ -153,16 +157,18 @@ class PropertyProbe:
             else:
                 found = []
                 for one in failing:
-                    again = await self._pytest(config, own, env, seed, replay=_blob(one))
-                    if again["outcome"] not in ("passed", "failed", "unsound"):
-                        raise HarnessError(
-                            "replay_failed",
-                            f"a failing input could not be run again ({again['outcome']})",
-                        )
+
+                    async def replay(blob: Sequence[str] = _blob(one)) -> bool:
+                        again = await self._pytest(config, own, env, seed, replay=blob)
+                        if again["outcome"] not in ("passed", "failed", "unsound"):
+                            raise HarnessError(
+                                "replay_failed",
+                                f"a failing input could not be run again ({again['outcome']})",
+                            )
+                        return bool(again["outcome"] == "failed")
+
                     found.append(
-                        _counterexample(
-                            one, config, own, seed, repeated=again["outcome"] == "failed"
-                        )
+                        _counterexample(one, config, own, seed, repeated=await fails_again(replay))
                     )
         return record(
             tool="hypothesis",

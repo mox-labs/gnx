@@ -579,7 +579,7 @@ class TestWhoseFailure:
         failed = [row for row in _rows(report.location, schema.INTERACTION) if row["failure"]]
         assert [
             (row["subject"], row["failure"]["owner"], row["failure"]["reason"]) for row in failed
-        ] == [("candidate", "subject", "exited")]
+        ] == [("candidate", "subject", "died")]
         assert report.trials.subject_failures == 1 and report.trials.harness_failures == 0
         assert report.analysis.findings[0].outcome == "fails"
 
@@ -1617,7 +1617,7 @@ def test_a_started_program_that_exits_mid_probe_is_the_subjects_failure(
     rows = _rows(report.location, schema.INTERACTION)
     assert len(rows) == 5
     for row in rows:
-        assert (row["failure"]["owner"], row["failure"]["reason"]) == ("subject", "exited")
+        assert (row["failure"]["owner"], row["failure"]["reason"]) == ("subject", "died")
         assert "during the probe" in row["failure"]["message"]
 
 

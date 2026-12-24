@@ -73,7 +73,7 @@ like.
 
 - **`Campaign`**: `tool`, `version`, `seed`, `inputs_tried` (None when the tool did not say),
   `property_held`, `distinct_failures`, `counterexamples`, `notes`. `property_held` is what the
-  counterexamples say: true with none, false when one failed again, None when none did.
+  counterexamples say: true with none, false when one failed every time it was run again, None when none did.
 - **`Counterexample`**: `key` (what makes two the same failure), `input` as text, `failure`,
   `repeat` (the command), `repeated`, and `artifact`, the file that holds an input that is bytes.
 - **`InspectScores`**: `sample_digest`; `scorers`, each an `InspectScore` by name (`value`, `unscored`, `answer`,

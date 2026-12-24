@@ -123,7 +123,7 @@ from __future__ import annotations
 import math
 import statistics
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, Final, Literal
 
 from ix.domain import intervals
 from ix.domain.campaign import Counterexample
@@ -221,10 +221,11 @@ def limit_text(campaigns: int) -> str:
 #: The method of a search, in the words a report prints.
 FALSIFY_METHOD: tuple[str, ...] = (
     "Each trial is one campaign: a search from a seed of its own for an input that breaks the "
-    "property. falsified means a campaign found one that broke it again when it was run again, "
-    "in a process of its own; not falsified means every campaign was carried out and none found "
-    "one; inconclusive means a campaign could not be carried out, or what it found did not "
-    "break the property again.",
+    "property. falsified means a campaign found one that broke it every time it was run again, "
+    "each in a process of its own, or that the program under test died in two campaigns or more; "
+    "not falsified means every campaign was carried out and none found one; inconclusive means "
+    "a campaign could not be carried out, or what it found did not break the property every "
+    "time.",
     "not falsified is not evidence that no input breaks the property. Its limit is on what "
     "campaigns like these find: this generator, at this effort. It holds only where campaigns "
     "share nothing, is given for each probe alone, and is not corrected for how many probes "
@@ -1232,10 +1233,18 @@ def _unread(reading: Reading) -> str:
     return f"{reading.metric} could not be read ({why})"
 
 
+#: The reason of a subject whose program was up, and ended while a probe was applied to it. One
+#: that ended before it was up was never searched, and has another.
+DIED: Final = "died"
+
+
 def _searched(data: _Data, who: _SubjectInCell, metric: str, probe: str) -> Searched:
     """What the campaigns of ``probe`` on ``who`` showed. A campaign its sensor read false
-    counts only with the counterexample that failed again (its reading's detail)."""
+    counts only with the counterexample that failed again (its reading's detail). A program that
+    ended in two campaigns or more is broken by the search, whichever input did it: each campaign
+    started it afresh. Once is not enough, as for any failure that did not repeat."""
     clean = planned = 0
+    exits: list[str] = []
     found: list[Counterexample] = []
     unread: list[str] = []
     for trial in data.trials.values():
@@ -1247,6 +1256,8 @@ def _searched(data: _Data, who: _SubjectInCell, metric: str, probe: str) -> Sear
         if interaction is None:
             unread.append("a campaign was not carried out")
         elif (failure := interaction.failure) is not None:
+            if (failure.owner, failure.reason) == ("subject", DIED):
+                exits.append(failure.message)
             unread.append(
                 f"the {failure.owner} failed a campaign ({failure.message or failure.reason})"
             )
@@ -1268,6 +1279,14 @@ def _searched(data: _Data, who: _SubjectInCell, metric: str, probe: str) -> Sear
                 "reason": f"{len(found)} of {_campaigns(planned)} found a counterexample that "
                 "failed again",
                 "counterexample": min(found, key=lambda one: len(one.input)),
+            }
+        )
+    if len(exits) > 1:
+        return seen.model_copy(
+            update={
+                "outcome": "falsified",
+                "reason": f"the program under test ended in {len(exits)} of "
+                f"{_campaigns(planned)}: {exits[0]}",
             }
         )
     if unread:

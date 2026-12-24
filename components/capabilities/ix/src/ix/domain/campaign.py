@@ -5,8 +5,8 @@ whatever the tool. It is a published contract: any probe that offers ``campaign`
 shape, the run holds it to it, and a sensor, a genre and an analysis read it without knowing the
 tool.
 
-**A counterexample counts once it has failed twice.** The tool found it, and it failed again
-when it was run again in a process of its own (``repeated``). One that did not is kept, so a
+**A counterexample counts once it fails every time.** The tool found it, and it failed again each
+time it was run again in a process of its own (``repeated``). One that did not is kept, so a
 person can look at it, and decides nothing: ``property_held`` is then None.
 
 **A campaign that tried no input held nothing**, so a record that says the property held must
@@ -34,7 +34,7 @@ class Counterexample(Record):
     failure: str
     #: The command that repeats it.
     repeat: str
-    #: Whether it failed again when it was run again, in a process of its own.
+    #: Whether it failed again every time it was run again, each in a process of its own.
     repeated: bool
     #: The file that holds the input, for one that is bytes.
     artifact: str = ""

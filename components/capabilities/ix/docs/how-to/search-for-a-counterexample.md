@@ -122,8 +122,9 @@ What `examples/fuzz-api`, a service that divides `a` by `b`, reports:
   `curl` line shows `[Filtered]` in its place, and you put yours back to run it.
 - What Schemathesis warns of (every request refused for want of a login) is in the report's
   `Warrant`: a clean campaign of refused requests searched very little.
-- A service that dies on a request ends that campaign as the subject's failure (`exited`), and the
-  verdict is `inconclusive`, with the reason. Read it as a finding.
+- A service that dies on a request ends that campaign (`died`), and no input can be sent again to
+  it. When it dies in two campaigns or more, each on a service started afresh, the verdict is
+  `falsified`, and the finding says how it ended and what it wrote. Once is `inconclusive`.
 
 Search a service started for each campaign, as above. One that is already running (`http`), or an
 `environment` brought up once, carries what one campaign did into the next. The campaigns are then

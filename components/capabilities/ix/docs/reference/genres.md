@@ -48,9 +48,9 @@ seed of its own. Its analysis (`ix.v1.analysis.falsify`) decides each probe alon
 
 | outcome | when | what the report gives |
 |---|---|---|
-| `falsified` | a campaign found an input that broke the property, and broke it again when it was run again | the shortest such input, what failed, and the command that repeats it |
+| `falsified` | a campaign found an input that broke the property, and broke it each of the 5 times it was run again; or the program under test died in two campaigns or more | the shortest such input, what failed, and the command that repeats it |
 | `not falsified` | every campaign was carried out, and none found one | the upper confidence limit on the chance that one such campaign finds one |
-| `inconclusive` | a campaign could not be carried out, or what it found did not fail again | which, and why |
+| `inconclusive` | a campaign could not be carried out, or what it found did not fail every time | which, and why |
 
 The limit is one-sided, at 95%: after `n` clean campaigns, `1 - 0.05^(1/n)` (25.9% for 10, 14% for
 20, 5% for 59). Were the chance that high or higher, `n` clean campaigns in a row would happen less

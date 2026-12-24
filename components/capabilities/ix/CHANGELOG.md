@@ -6,7 +6,8 @@
 
 - **Fuzzing: the genre `fuzz`.** Each trial is one campaign, a search from a seed of its own for an
   input that breaks a property. Its verdicts are its own: `falsified` (exit 17, a new code), once an
-  input has broken the property twice; `not falsified` (exit 0), with the one-sided 95% upper limit
+  input breaks the property every one of the 5 times it is run again, or the program under test dies
+  in two campaigns; `not falsified` (exit 0), with the one-sided 95% upper limit
   on the chance that one such campaign finds something, for each probe alone; and `inconclusive`. It
   never says `holds`. `ix plan` says what a clean run could show before it runs.
   - Probes: `property` (a Hypothesis test, by the project's own pytest), `api-fuzz` (Schemathesis,
@@ -31,6 +32,8 @@
 
 ### Changed
 
+- **A subject whose program ends during a probe fails with the reason `died`**, not `exited`, which now
+  means only that it ended before it was up.
 - **`Outcome` and `VerdictForm` have new values** (`falsified`, `not falsified`; `falsify`), and
   `ix.v1.report` has `analysis.findings[].searches`, `ix.v1.design` `shared`. A reader that matches
   every outcome meets two it does not know, on a `fuzz` run alone.

@@ -28,7 +28,7 @@ from ix.adapters._out.fuzz import (
     FuzzTargetProbe,
     PropertyProbe,
 )
-from ix.adapters._out.fuzz.campaigns import campaign_seed
+from ix.adapters._out.fuzz.campaigns import REPLAYS, campaign_seed
 from ix.adapters._out.matrix_process import MatrixLauncher
 from ix.extension import Campaign, HarnessError, Interaction, Target
 
@@ -118,7 +118,10 @@ class TestTheProperty:
         assert broke.failure == "AssertionError at test_prop.py:10"  # not the copy's path
         assert "@reproduce_failure('6.177.1', b'AXic" in broke.repeat
         assert f"cd {tmp_path} && PYTHONHASHSEED={found.seed} .venv/bin/python" in broke.repeat
-        searched, replayed = (json.loads(env["IX_PROPERTY"]) for _, env, _ in programs.started)
+        asked = [json.loads(env["IX_PROPERTY"]) for _, env, _ in programs.started]
+        searched, *again = asked
+        assert len(again) == REPLAYS
+        replayed = again[-1]
         assert searched["replay"] is None and searched["seed"] == found.seed
         assert replayed["replay"] == ["6.177.1", "AXicY3RkYERBTIyOjAwAFdEB0g=="]
 
@@ -157,8 +160,16 @@ class TestTheProperty:
 
     @pytest.mark.parametrize(
         "seen",
-        [{}, {"outcome": "unsound", "failing": []}],
-        ids=["it passed when ix ran it again", "Hypothesis could not repeat it"],
+        [
+            {},
+            {"outcome": "unsound", "failing": [], "error": "Flaky"},
+            {"outcome": "unsound", "error": "FlakyFailure"},
+        ],
+        ids=[
+            "it passed when ix ran it again",
+            "Hypothesis could not repeat it",
+            "Hypothesis could not repeat it, and names the input",
+        ],
     )
     def test_a_failure_that_does_not_repeat_neither_holds_nor_falsifies(
         self, tmp_path: Path, seen: dict[str, Any]
@@ -166,6 +177,18 @@ class TestTheProperty:
         probe = PropertyProbe(Programs(_pytest({**RECORDED, **seen}, again="passed")))
         found = _apply(probe, "property", _project(tmp_path))
         assert found.property_held is None and not found.counterexamples[0].repeated
+
+    def test_an_input_that_fails_only_sometimes_neither_holds_nor_falsifies(
+        self, tmp_path: Path
+    ) -> None:
+        ends = iter(["failed", "failed", "passed"])
+
+        def program(argv: list[str], env: dict[str, str], cwd: Path) -> tuple[int, str, str]:
+            replay = json.loads(env["IX_PROPERTY"])["replay"] is not None
+            return _pytest(RECORDED, again=next(ends) if replay else "")(argv, env, cwd)
+
+        found = _apply(PropertyProbe(Programs(program)), "property", _project(tmp_path))
+        assert found.property_held is None and next(ends, None) is None
 
 
 # --- api-fuzz ---
@@ -203,7 +226,8 @@ class TestTheApi:
         assert broke is not None and broke.input == "GET /div?a=0&b=0"
         assert broke.key == "GET /div: not_a_server_error"
         assert broke.repeat == "curl -X GET 'http://127.0.0.1:8942/div?a=0&b=0'"
-        (search, _, _), (replay, _, _) = programs.started
+        (search, _, _), (replay, _, _), *_ = programs.started
+        assert len(programs.started) == 1 + REPLAYS
         assert replay[-5:-1] == ["replay", "--keep", "--url", URL]
         assert replay[-1].endswith("GET_div.json")
         for flag, value in [("--seed", str(found.seed)), ("--generation-database", "none")]:

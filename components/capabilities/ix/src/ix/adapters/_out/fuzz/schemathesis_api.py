@@ -33,6 +33,7 @@ from ix.adapters._out.fuzz.campaigns import (
     BACKSTOP_S,
     campaign_seed,
     clipped,
+    fails_again,
     limited,
     record,
     scratch,
@@ -147,13 +148,18 @@ class ApiFuzzProbe:
                 if crash.name == "manifest.json":
                     continue
                 held = json.loads(crash.read_text(encoding="utf-8"))
-                again = await schemathesis("replay", "--keep", "--url", _base(held), str(crash))
-                if again.code not in (0, FAILED):
-                    said = without_secrets(again.stdout.strip()[-600:], hidden)
-                    raise HarnessError(
-                        "replay_failed", f"a failure could not be sent again: {said}"
-                    )
-                found.append(_counterexample(held, hidden, repeated=again.code == FAILED))
+                sent = ("replay", "--keep", "--url", _base(held), str(crash))
+
+                async def replay(sent: tuple[str, ...] = sent) -> bool:
+                    again = await schemathesis(*sent)
+                    if again.code not in (0, FAILED):
+                        said = without_secrets(again.stdout.strip()[-600:], hidden)
+                        raise HarnessError(
+                            "replay_failed", f"a failure could not be sent again: {said}"
+                        )
+                    return again.code == FAILED
+
+                found.append(_counterexample(held, hidden, repeated=await fails_again(replay)))
         return record(
             tool="schemathesis",
             version=str(seen.get("schemathesis_version", "")),

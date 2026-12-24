@@ -433,6 +433,8 @@ def shows(design: Design, findings: Sequence[Finding]) -> tuple[str, ...]:
             if search.counterexample is not None:
                 broke = search.counterexample
                 found.append(f"{where}{search.probe}: {broke.failure}, on {broke.input}")
+            elif search.outcome == "falsified":
+                found.append(f"{where}{search.probe}: {search.reason}")
             elif search.outcome == "not falsified":
                 limit = f": {limit_text(search.clean)}" if search.limit is not None else ""
                 found.append(f"{where}{search.probe}: {search.reason}{limit}")

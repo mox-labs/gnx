@@ -26,13 +26,18 @@ from ix.adapters._out.processes import without_secrets
 from ix.extension import Campaign, Counterexample, HarnessError, Requirement, Sensed, Target
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncIterator, Iterator, Mapping, Sequence
+    from collections.abc import AsyncIterator, Awaitable, Callable, Iterator, Mapping, Sequence
 
     from ix.extension import Interaction, SubjectConfig
 
 #: How long past a campaign's ``timeout`` the run waits for the probe to give up, before it
 #: records a harness timeout of its own.
 BACKSTOP_S = 30.0
+
+#: How many times what a tool found is run again, each time in a process of its own; it counts
+#: only when it fails every time. Once is not enough: a property that fails one time in three,
+#: whatever the input, would pass for a counterexample in a third of the campaigns.
+REPLAYS = 5
 
 #: The most of an input or of what a tool said a record keeps, in characters.
 KEPT = 4000
@@ -47,6 +52,15 @@ def campaign_seed(seed: int) -> int:
 def clipped(text: str, limit: int = KEPT) -> str:
     text = without_secrets(text.strip())
     return text if len(text) <= limit else f"{text[:limit]}... ({len(text)} characters)"
+
+
+async def fails_again(replay: Callable[[], Awaitable[bool]]) -> bool:
+    """Whether what was found fails each of :data:`REPLAYS` times ``replay`` runs it again; the
+    first time it does not is enough to say no."""
+    for _ in range(REPLAYS):
+        if not await replay():
+            return False
+    return True
 
 
 @asynccontextmanager

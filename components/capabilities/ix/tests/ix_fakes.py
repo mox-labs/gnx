@@ -118,7 +118,7 @@ class FakeSubject:
         finally:
             LOG.append(f"release {name}")
         if _fails(env, "dies", seq):
-            raise SubjectError("exited", f"{name} exited during the probe")
+            raise SubjectError("died", f"{name} exited during the probe")
 
 
 def _fails(env: Mapping[str, str], what: str, seq: int) -> bool:

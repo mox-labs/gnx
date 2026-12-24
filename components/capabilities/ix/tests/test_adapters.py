@@ -293,7 +293,7 @@ class TestProcessSubject:
                 while _alive(target.facets["pid"]) and await accepts(target.facets["url"]):
                     await asyncio.sleep(0.01)
                 await asyncio.sleep(0.05)  # let the loop see the child exit
-        assert failed.value.reason == "exited" and "during the probe" in str(failed.value)
+        assert failed.value.reason == "died" and "during the probe" in str(failed.value)
 
 
 class TestHttpSubject:

@@ -14,7 +14,7 @@ design:
   estimator: mean
   # A campaign that shares the machine, a port or a file with another is not independent of it.
   overlap: forbidden
-  note: "each trial is one campaign, a search from a seed of its own; a counterexample that fails again falsifies, and clean campaigns put an upper confidence limit on the chance that one such campaign finds one, for each probe alone (ix design record, 2026-12-24, §2)"
+  note: "each trial is one campaign, a search from a seed of its own; a counterexample that fails every time it is run again falsifies, and clean campaigns put an upper confidence limit on the chance that one such campaign finds one, for each probe alone (ix design record, 2026-12-24, §2)"
 analysis: {id: ix.v1.analysis.falsify}
 verdict_form: falsify
 report: [question, design, failures, warrant, raw]
@@ -22,8 +22,9 @@ guidance: |
   Use fuzz to look for an input that breaks a property of a function, an API or a parser. The
   primary is property_held. Each repeat is one campaign: a whole search by a tool, from a
   seed of its own, for the effort the probe sets.
-  falsified means a campaign found an input that broke the property, and broke it again when
-  it was run again: the report gives the shortest one and the command that repeats it. not
+  falsified means a campaign found an input that broke the property, and broke it every time
+  it was run again: the report gives the shortest one and the command that repeats it. It also
+  means the program under test died in two campaigns or more. not
   falsified means no campaign found one. It never says the property holds: it puts an upper
   limit on the chance that one campaign like these finds something, for each probe alone. Were
   that chance 26% or more, ten clean campaigns in a row would happen less than one time in

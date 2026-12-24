@@ -148,7 +148,7 @@ class ProcessSubject:
                 await self._launcher.stop(process)
             if died is not None:
                 raise SubjectError(
-                    "exited", f"{name} exited with code {died} during the probe" + _said(errors)
+                    "died", f"{name} exited with code {died} during the probe" + _said(errors)
                 )
 
 

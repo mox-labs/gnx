@@ -154,6 +154,19 @@ class TestTheVerdict:
         assert order.limit is None and f"the {owner} failed" in order.reason
         assert "ran past 1s" in order.reason
 
+    def test_a_program_that_ends_in_two_campaigns_is_broken_by_the_search(
+        self, vocabulary: Vocabulary
+    ) -> None:
+        ended = Failure(owner="subject", reason="died", message="exited with code 139")
+        once = _analyze(vocabulary, {0: ended})
+        assert once.outcome == "inconclusive"
+        # One that never came up was never searched, however often.
+        down = ended.model_copy(update={"reason": "exited"})
+        assert _analyze(vocabulary, {0: down, 2: down}).outcome == "inconclusive"
+        order = _analyze(vocabulary, {0: ended, 2: ended}).findings[0].searches[0]
+        assert order.outcome == "falsified" and order.counterexample is None
+        assert "ended in 2 of 3 campaigns" in order.reason and "139" in order.reason
+
     def test_an_input_that_did_not_fail_again_is_inconclusive_and_shown(
         self, vocabulary: Vocabulary
     ) -> None:

@@ -2272,14 +2272,15 @@ search by a tool, from a seed of its own, for a set effort. The primary is `prop
 (the `counterexample` sensor), and the verdict is one of three:
 
 - `falsified` (exit {EXIT_CODES["falsified"]}): a campaign found an input that broke the
-  property, and broke it again when it was run again in a new process. The finding gives the
-  shortest such input, what failed, and the command that repeats it.
+  property, and broke it each of the 5 times it was run again in a new process. The finding
+  gives the shortest such input, what failed, and the command that repeats it. Or the program
+  under test died in two campaigns or more, and the finding gives how it ended.
 - `not falsified` (exit {EXIT_CODES["ok"]}): every campaign was carried out and none found one.
   Never tell the person that the property holds, or that the code is correct. What it shows is
   a limit, for each probe alone: "if one such campaign had a 26% chance or more of finding
   something, ten clean ones in a row would happen less than one time in twenty".
 - `inconclusive` (exit {EXIT_CODES["inconclusive"]}): a campaign could not be carried out (a
-  tool missing, a timeout, no input tried), or what it found did not break the property again.
+  tool missing, a timeout, no input tried), or what it found did not break the property every time.
   The reason names it; an input that failed once is worth reading.
 
 `ix plan` says under `Sensitivity` what a clean run could show, before it runs. More `repeats`

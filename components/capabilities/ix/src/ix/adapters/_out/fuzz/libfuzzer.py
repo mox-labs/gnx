@@ -33,6 +33,7 @@ from ix.adapters._out.fuzz.campaigns import (
     BACKSTOP_S,
     campaign_seed,
     clipped,
+    fails_again,
     limited,
     record,
     scratch,
@@ -154,14 +155,19 @@ class FuzzTargetProbe:
                 )
             found = []
             for file in inputs:
-                again = await run_to_end(
-                    self._launcher,
-                    config.on(file),
-                    cwd=str(own),
-                    env=env,
-                    timeout_s=config.timeout,
-                )
-                found.append(_counterexample(file, ended.stderr, config, repeated=again.code != 0))
+
+                async def replay(file: Path = file) -> bool:
+                    again = await run_to_end(
+                        self._launcher,
+                        config.on(file),
+                        cwd=str(own),
+                        env=env,
+                        timeout_s=config.timeout,
+                    )
+                    return again.code != 0
+
+                broken = await fails_again(replay)
+                found.append(_counterexample(file, ended.stderr, config, repeated=broken))
         return record(
             tool="libfuzzer",
             version="",
