@@ -458,18 +458,18 @@ class Experiment(Record):
                 data.pop(field, None)
             for subject in data.get("subjects", {}).values():
                 subject.pop("description", None)
-            data["subjects"] = {k: _unnoted(entry) for k, entry in data["subjects"].items()}
-            for key in ("probes", "sensors"):
-                data[key] = [_unnoted(entry) for entry in data.get(key, ())]
-            data["environment"] = _unnoted(data.get("environment", {}))
+            _drop_notes(*data["subjects"].values(), *data.get("probes", ()))
+            _drop_notes(*data.get("sensors", ()), data.get("environment", {}))
         return schema.digest(data)
 
 
-def _unnoted(entry: dict[str, Any]) -> dict[str, Any]:
-    """``entry`` without the notes (``x-``) beside its options. One deeper stays: whether it is
-    a note or data (a header ``x-mode``) only the adapter's config says."""
-    options = {k: v for k, v in entry.get("options", {}).items() if not str(k).startswith("x-")}
-    return {**entry, "options": options}
+def _drop_notes(*entries: dict[str, Any]) -> None:
+    """Take out of each entry the notes (``x-``) beside its options. One deeper stays: whether
+    it is a note or data (a header ``x-mode``) only the adapter's config says."""
+    for entry in entries:
+        options = entry.pop("options", {})
+        if kept := {k: v for k, v in options.items() if not str(k).startswith("x-")}:
+            entry["options"] = kept
 
 
 def cells(factors: dict[str, tuple[Level, ...]]) -> tuple[dict[str, Level], ...]:
@@ -501,5 +501,6 @@ def probe_set(probes: tuple[ProbeConfig, ...]) -> ProbeSet:
         probe if probe.id else probe.model_copy(update={"id": f"probe-{index}"})
         for index, probe in enumerate(probes, start=1)
     )
-    pinned = [_unnoted(canonical(probe)) for probe in named]
+    pinned = [canonical(probe) for probe in named]
+    _drop_notes(*pinned)
     return ProbeSet(probes=named, digest=schema.digest(pinned))
