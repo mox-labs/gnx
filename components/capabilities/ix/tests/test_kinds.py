@@ -31,13 +31,12 @@ from ix.domain.kind import (
     SubjectKind,
     arrivals,
     check_options,
-    fill,
     kind_of,
     kinds,
     per_cell,
-    placeholders,
     seconds,
 )
+from ix.domain.placeholders import fill, placeholders
 from ix.domain.schema import DeclarationFile
 from ix.domain.validation import check, parse
 

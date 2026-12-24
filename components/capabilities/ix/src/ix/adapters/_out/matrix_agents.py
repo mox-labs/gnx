@@ -79,7 +79,8 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_valida
 from ix.adapters._out.processes import startable
 from ix.adapters._out.python_checks import code_in, run_cases
 from ix.domain.errors import IxError
-from ix.domain.kind import duration_of, fill, placeholders, seconds
+from ix.domain.kind import duration_of, seconds
+from ix.domain.placeholders import fill, placeholders
 from ix.domain.ports import Requirement, StoodIn
 from ix.domain.problem import problem
 from ix.domain.run import HarnessError, SubjectError, Target

@@ -33,7 +33,8 @@ from ix.domain.design import (
 from ix.domain.experiment import ESTIMATORS, STATISTICS, Experiment, default_estimator
 from ix.domain.genre import CONTROL
 from ix.domain.intervals import MEDIAN_MIN
-from ix.domain.kind import NOTE_PREFIX, binding_names, escapes, placeholders
+from ix.domain.kind import NOTE_PREFIX, binding_names
+from ix.domain.placeholders import escapes, placeholders
 from ix.domain.problem import Validation, from_validation_error, problem
 
 if TYPE_CHECKING:

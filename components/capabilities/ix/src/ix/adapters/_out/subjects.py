@@ -15,7 +15,8 @@ from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
 
 from ix.adapters._out.processes import is_up, startable, wait_ready
-from ix.domain.kind import duration_of, placeholders
+from ix.domain.kind import duration_of
+from ix.domain.placeholders import placeholders
 from ix.domain.ports import Requirement
 from ix.domain.problem import problem
 from ix.domain.run import HarnessError, SubjectError, Target

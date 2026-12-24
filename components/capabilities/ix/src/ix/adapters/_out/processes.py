@@ -26,7 +26,7 @@ from urllib.parse import urlsplit
 
 import httpx2
 
-from ix.domain.kind import placeholders
+from ix.domain.placeholders import placeholders
 from ix.domain.ports import Requirement
 from ix.domain.run import HarnessError
 

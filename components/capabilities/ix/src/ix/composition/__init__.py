@@ -82,7 +82,8 @@ from ix.domain.design import entries_in_use, sensor_entry
 from ix.domain.errors import ConfigError, IxError, NotFoundError, UsageError
 from ix.domain.experiment import Experiment, cells
 from ix.domain.genre import Genres, genres
-from ix.domain.kind import KIND_FAMILIES, Kinds, fill, kinds, merged, per_cell
+from ix.domain.kind import KIND_FAMILIES, Kinds, kinds, merged, per_cell
+from ix.domain.placeholders import fill
 from ix.domain.plan import Work, required, work
 from ix.domain.ports import ModelCalls, Preflight, Requirement, SpanReader, Traced
 from ix.domain.problem import InvalidExperimentError

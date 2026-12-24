@@ -59,7 +59,7 @@ from ix.adapters._out.matrix_agents import (
     runtime_requirement,
 )
 from ix.domain.errors import IxError
-from ix.domain.kind import placeholders
+from ix.domain.placeholders import placeholders
 from ix.domain.ports import Requirement, StoodIn
 from ix.domain.problem import problem
 from ix.domain.run import HarnessError, Target

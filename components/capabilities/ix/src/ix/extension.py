@@ -91,7 +91,8 @@ from pydantic import Field
 from ix.domain.campaign import Campaign, Counterexample
 from ix.domain.design import SelectedSensor
 from ix.domain.experiment import EnvironmentConfig, ProbeConfig, SubjectConfig
-from ix.domain.kind import arrivals, duration_of, placeholders, seconds
+from ix.domain.kind import arrivals, duration_of, seconds
+from ix.domain.placeholders import placeholders
 from ix.domain.ports import (
     Attribution,
     Environment,

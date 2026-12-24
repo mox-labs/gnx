@@ -34,7 +34,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 from ix.domain.experiment import cells
-from ix.domain.kind import fill, placeholders
+from ix.domain.placeholders import fill, placeholders
 from ix.domain.schema import Stored
 
 if TYPE_CHECKING:

@@ -41,7 +41,8 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from ix.adapters._out.processes import startable
-from ix.domain.kind import duration_of, placeholders
+from ix.domain.kind import duration_of
+from ix.domain.placeholders import placeholders
 from ix.domain.ports import Requirement
 from ix.domain.run import HarnessError
 

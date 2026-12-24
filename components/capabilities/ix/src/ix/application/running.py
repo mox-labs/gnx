@@ -40,7 +40,8 @@ from ix.domain.analysis import ANALYSES, analysis_unsupported
 from ix.domain.design import Design, carried_out, kinds_in_use, missing_adapters
 from ix.domain.errors import ConfigError, UnregisteredError, UsageError
 from ix.domain.experiment import Experiment, ProbeConfig, SubjectConfig
-from ix.domain.kind import EnvironmentKind, fill_options, placed, placeholders
+from ix.domain.kind import EnvironmentKind, fill_options, placed
+from ix.domain.placeholders import placeholders
 from ix.domain.ports import Liveness, Recorded, Sensed, StandIn, Traced
 from ix.domain.registration import deviations
 from ix.domain.run import (

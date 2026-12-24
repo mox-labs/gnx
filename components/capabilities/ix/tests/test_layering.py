@@ -57,6 +57,7 @@ PURE_STDLIB = frozenset(
         "contextlib",
         "dataclasses",
         "difflib",
+        "functools",
         "hashlib",
         "itertools",
         "json",
@@ -77,7 +78,7 @@ LAYER_STDLIB = {"domain": frozenset(), "application": frozenset({"asyncio"})}
 THIRD_PARTY = frozenset({"pydantic", "pydantic_core"})
 
 #: What gnx gives an inner layer: the one problem record and error base every component shares.
-KERNEL = frozenset({"gnx.errors", "gnx.problems"})
+KERNEL = frozenset({"gnx.config", "gnx.errors", "gnx.problems"})
 
 #: ix packages an inner layer may import, by layer.
 INNER = {"domain": ("ix.domain",), "application": ("ix.domain", "ix.application")}
