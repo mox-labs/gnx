@@ -11,7 +11,7 @@
 # analysis.py beside it, with k6-control.yaml as the negative control.
 #
 # The file writes no trials_in_flight: S and P are the same file, the width given on the
-# command line, so the two arms differ in nothing else. Every kind here allows overlap and
+# command line, so the two arms differ in nothing else. Every type here allows overlap and
 # no metric is contended, so ix accepts the width; `ix plan` shows it as 1, from ix. Its
 # genre is the slice's own (genres/ beside this file): runs of two repeats, estimates only.
 name: trials-in-flight

@@ -19,7 +19,7 @@ It writes nothing until every step has succeeded, and refuses an experiment whos
 already holds a file: a sample is a registered population, replaced only on purpose.
 
 ``ix mutants map`` (:func:`map_suites`) is step 3 and the maps of step 4 alone: probe files of
-kind ``mutant`` that another tool wrote need a selection map and no mutant source.
+type ``mutant`` that another tool wrote need a selection map and no mutant source.
 """
 
 from __future__ import annotations

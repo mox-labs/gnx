@@ -386,7 +386,7 @@ class TestPlanCommand:
     ) -> None:
         """Ruling Q2: an agent session's ``tools`` left out is every tool its runtime offers
         (the semantics stay), and the plan says so, in the document and on the terminal, as
-        its kind's default; written, the subject's own value is shown instead."""
+        its config's default; written, the subject's own value is shown instead."""
         file: Path = write_experiment(evaluate_data)
         document = _json(_run("plan", str(file), "--json"))
         found = {value["path"]: value for value in document["provenance"]}
@@ -440,7 +440,7 @@ class TestPlanCommand:
         }
         for value in document["provenance"]:
             assert set(value) == {"path", "value", "origin", "note"}
-            # Changed requirement: an option's default comes from its kind, and a value
+            # Changed requirement: an option's default comes from its config, and a value
             # left to the runtime is said to be the runtime's.
             assert value["origin"] in ("experiment", "genre", "ix", "type", "runtime")
         for required in document["requirements"]:

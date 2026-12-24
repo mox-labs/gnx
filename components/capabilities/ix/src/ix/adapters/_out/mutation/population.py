@@ -40,7 +40,7 @@ if TYPE_CHECKING:
 
     from ix.extension import Mutation, Mutations
 
-#: The kind a probe file of a mutant names.
+#: The type a probe file of a mutant names.
 MUTANT = "mutant"
 
 #: The comment that keeps a line from being mutated.

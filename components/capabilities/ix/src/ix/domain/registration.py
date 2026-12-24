@@ -1,7 +1,7 @@
 """Registration: an experiment's design, frozen before anything runs.
 
 A registration stores the resolved design (what the author chose, what the genre supplied
-and what each kind defaults) in its declared form (:func:`design_form`), the digests of the
+and what each config defaults) in its declared form (:func:`design_form`), the digests of the
 probe set, the experiment and the reviewed plan, and the digest of each file and folder the
 subjects and sensors name (``contents``, see :mod:`ix.domain.provenance`). Whatever differs
 later is a **deviation**: recorded and printed in the report, so a decision cannot move after

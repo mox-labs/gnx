@@ -112,7 +112,7 @@ smoke_ix-cosmic-ray() {
   printf '%s\n' 'from calc.core import small' '' '' 'def test_small():' \
     '    assert small(2) and not small(3)' > tree/tests/test_core.py
   printf '%s\n' 'name: calc' 'question: Do the tests catch a wrong comparison?' \
-    'genre: mutation-score' 'subjects:' '  suite:' '    kind: test-suite' '    root: ../tree' \
+    'genre: mutation-score' 'subjects:' '  suite:' '    type: test-suite' '    root: ../tree' \
     "    command: [\"$PWD/venv/bin/python\", -m, pytest, tests, -q, -p, no:cacheprovider]" \
     '    tests: [../tree/tests]' '    scope: [../tree/src/calc/core.py]' \
     '    map: mutation/suite.map.json' 'primary: {metric: killed}' > experiment/experiment.yaml

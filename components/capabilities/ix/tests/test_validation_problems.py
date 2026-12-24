@@ -318,7 +318,7 @@ def _probe_duplicate_id(c: Any, e: Any, v: Vocabulary, write: Write) -> Pairs:
 
 
 def _sensor_listed_twice(c: Any, e: Any, v: Vocabulary, write: Write) -> Pairs:
-    """Regression: a run keeps one entry per sensor kind, so the second silently replaced
+    """Regression: a run keeps one entry per sensor type, so the second silently replaced
     the first one's options."""
     twice = [{"type": "text-match", "contains": "a"}, {"type": "text-match", "contains": "b"}]
     return _found({**e, "sensors": twice, "metrics": ["text_matched"]}, v)
@@ -812,7 +812,7 @@ class TestPlaceholders:
         self, evaluate_data: dict[str, Any], vocabulary: Vocabulary
     ) -> None:
         """A loop's ``prompt`` is filled by the loop each round (``{prompt}``,
-        ``{response}``); the kind declares them, so they are not unbound. A loop is prompt
+        ``{response}``); the config declares them, so they are not unbound. A loop is prompt
         text, so ``{oops}``, which nothing fills, is a warning and sent as written."""
         evaluate_data["subjects"]["catalog"]["loop"] = {
             "strategy": "self-review", "rounds": 2, "prompt": "{prompt} / {response} / {oops}",
