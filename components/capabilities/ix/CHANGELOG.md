@@ -107,6 +107,9 @@ adapter. The option language of the kind files is gone, and with it the files.
 - The judge in `docs/how-to/evaluate-an-agent.md` is YAML that parses: its rubric ends in a question
   mark, which a plain value inside braces may not.
 - `ix mutants sample` puts a space between a census and the source it came from.
+- **A header named `x-...` is in the probes' digest and the plan's.** Every key starting with `x-` was
+  left out as a note, at any depth, so changing the header `x-mode` a probe sends moved neither. A
+  note is now one that sits beside an entry's options; one inside an option is digested.
 
 ## 0.12.0 — 2026-12-18
 

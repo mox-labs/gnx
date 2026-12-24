@@ -315,6 +315,18 @@ class TestPlanDigest:
         assert after.digest == before.digest
         assert after.experiment_digest != before.experiment_digest
 
+    def test_a_header_that_reads_like_a_note_is_in_the_digests(
+        self, compare_data: dict[str, Any], vocabulary: Vocabulary
+    ) -> None:
+        """Regression: ``x-`` keys were left out at every depth, so changing the header
+        ``x-mode`` a probe sends moved neither the probes' digest nor the plan's."""
+        compare_data["probes"][0]["headers"] = {"x-mode": "fast"}
+        before = _plan(compare_data, vocabulary)
+        compare_data["probes"][0]["headers"] = {"x-mode": "slow"}
+        after = _plan(compare_data, vocabulary)
+        assert after.probes.digest != before.probes.digest
+        assert after.digest != before.digest
+
     def test_a_field_added_to_the_plan_document_changes_no_digest(
         self, compare_data: dict[str, Any], vocabulary: Vocabulary
     ) -> None:

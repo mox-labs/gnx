@@ -395,8 +395,8 @@ class Experiment(Record):
                 held += [((key, index), entry) for index, entry in enumerate(listed)]
         said = [(at, entry["kind"]) for at, entry in held if _says_kind(entry)]
         if said:
-            (at, kind), others = said[0], len(said) - 1
-            more = f"; so do {others} more entries here" if others else ""
+            at, kind = said[0]
+            more = f" (this file says it {len(said)} times)" if len(said) > 1 else ""
             raise _renamed((*at, "kind"), kind, more)
         return data
 
@@ -458,17 +458,18 @@ class Experiment(Record):
                 data.pop(field, None)
             for subject in data.get("subjects", {}).values():
                 subject.pop("description", None)
-            data = _unnoted(data)
+            data["subjects"] = {k: _unnoted(entry) for k, entry in data["subjects"].items()}
+            for key in ("probes", "sensors"):
+                data[key] = [_unnoted(entry) for entry in data.get(key, ())]
+            data["environment"] = _unnoted(data.get("environment", {}))
         return schema.digest(data)
 
 
-def _unnoted(value: Any) -> Any:
-    """``value`` without any key that is a note (``x-``), at any depth."""
-    if isinstance(value, dict):
-        return {k: _unnoted(v) for k, v in value.items() if not str(k).startswith("x-")}
-    if isinstance(value, list):
-        return [_unnoted(item) for item in value]
-    return value
+def _unnoted(entry: dict[str, Any]) -> dict[str, Any]:
+    """``entry`` without the notes (``x-``) beside its options. One deeper stays: whether it is
+    a note or data (a header ``x-mode``) only the adapter's config says."""
+    options = {k: v for k, v in entry.get("options", {}).items() if not str(k).startswith("x-")}
+    return {**entry, "options": options}
 
 
 def cells(factors: dict[str, tuple[Level, ...]]) -> tuple[dict[str, Level], ...]:

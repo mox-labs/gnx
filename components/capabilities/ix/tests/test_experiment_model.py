@@ -287,7 +287,7 @@ class TestFileProblems:
         ):
             (only,) = problems
             assert only.path == "subjects.buffered.kind"
-            assert "write type: process; so do 2 more entries here" in only.message
+            assert "write type: process (this file says it 3 times)" in only.message
 
     def test_a_folder_of_probe_files_that_say_kind_is_told_once(
         self, evaluate_data: dict[str, Any], write_experiment: Any
