@@ -31,7 +31,9 @@ its own means, not through what ix hands it, is outside what ix can tell.
 `plan`, and `run` before its first trial, ask each adapter in use what it needs of this host:
 that builds the runtimes the subjects and sensors name (no session starts and no model is
 called), looks for programs on `PATH`, and starts `docker info` and `docker compose version`
-for a `compose` environment.
+for a `compose` environment. For a `property` probe it starts the project's Python to import pytest
+and Hypothesis. For an `inspect-sample` probe it starts the task's Python to load the task, once for
+a task: **that runs the task file's own code**, and downloads its dataset if the task does.
 
 `run` also **starts**: `git -c core.fsmonitor=false -C <experiment directory>` three times
 (`rev-parse --is-inside-work-tree`, `rev-parse --verify HEAD`, `status --porcelain
@@ -47,7 +49,12 @@ through the Claude Agent SDK), a model call for each trial of a `model-call` sub
 command, `docker` for a `compose` environment (`info` and `compose version` from `ix plan`
 too; `compose ls`, `up`, `ps` and `down` from `ix run`), and a Python child process for
 each `function-test` reading, each `outcome` reading and each round of a `test-feedback`
-loop. And it **sends**: HTTP requests from k6 to each probe's `target`; readiness checks to
+loop. A `property` probe starts the project's Python on a copy of the project; an `api-fuzz` probe
+`schemathesis`; a `fuzz-target` probe its `command`; an `inspect-sample` probe `inspect eval` in the
+task's environment, which starts what the task's sandbox needs. And it **sends**: HTTP requests from k6 to each probe's `target`; requests Schemathesis makes up to an `api-fuzz`
+subject's `url`, whatever they do there (a `DELETE` the specification describes is sent), so point
+it at a service you can lose; whatever Inspect sends to the model providers a task, a solver or a
+scorer names; readiness checks to
 `ready` and `url`; each prompt, and what the session does, to the model provider of the
 session's or the call's runtime; each reply and its rubric to the judge's model provider;
 for a pydantic-evals judge evaluator (`LLMJudge`, `GEval`), each reply and its rubric or
@@ -124,6 +131,12 @@ experiment names. **Running an experiment you did not write is running its autho
 commands.** Nothing is sandboxed. `ix plan` shows the programs a run would start
 (`Requires:`) without starting them; read the plan, and the file, before running someone
 else's.
+
+**A search runs code on inputs nobody chose.** A property or a fuzz target that writes files,
+deletes them or calls out does so on this machine, thousands of times. **An Inspect task is a
+program**: its solvers and scorers run here. Inspect's `local` sandbox runs what the model wrote here
+too, and ix refuses a sample that would use it unless the subject says `sandbox: local`; that is a
+check on what the task declares, not a sandbox.
 
 What ix does to bound it:
 

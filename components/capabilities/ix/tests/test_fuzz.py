@@ -8,6 +8,7 @@ between any tool and that verdict, so the last test brings a tool ix has never h
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import matrix
@@ -26,7 +27,6 @@ from ix.extension import POINTS, Campaign, Counterexample
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
-    from pathlib import Path
 
     from ix.application.experiments import Vocabulary
     from ix.extension import Target
@@ -297,6 +297,12 @@ class TestAFourthTool:
         assert report.indication == "inconclusive"
         (failure,) = report.analysis.failures
         assert (failure.owner, failure.reason, failure.count) == ("harness", "facet", 2)
+
+
+@pytest.mark.parametrize("example", ["fuzz-function", "fuzz-api", "inspect-solvers"])
+def test_the_examples_validate(example: str) -> None:
+    found = ix.validate(Path(__file__).parents[1] / "examples" / example)
+    assert found.valid and found.warnings == ()
 
 
 def test_a_falsified_run_exits_with_a_code_of_its_own_and_a_clean_one_passes(

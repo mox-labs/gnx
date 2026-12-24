@@ -12,7 +12,7 @@ skills shipped as Claude Code plugins. Stewarded by yzavyas, built mostly by Cla
 
 | The person wants to | Tool | Its guide, for the installed version |
 |---|---|---|
-| decide a question about an agent or a service by experiment (evals, A/B, regressions, load, mutation testing) | `ix` | `ix --skill`, then `ix --skill -r <name>` |
+| decide a question about an agent or a service by experiment (evals, Inspect AI tasks, A/B, regressions, load, mutation testing, fuzzing) | `ix` | `ix --skill`, then `ix --skill -r <name>` |
 | collect from APIs, CLIs, web pages, documents or MCP servers, and query it with SQL | `recon` | `recon --skill` |
 | compose components and agents, with every row recorded | `matrix` | `matrix --skill` |
 | make one model call to any model family | `hardline` | `hardline --skill` |
