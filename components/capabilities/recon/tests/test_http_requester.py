@@ -11,9 +11,13 @@ import gzip
 import http.server
 import math
 import re
+import socket
 import threading
 import time
 from collections.abc import Callable, Iterator
+from concurrent.futures import ThreadPoolExecutor
+from contextvars import ContextVar
+from pathlib import Path
 from typing import Any
 
 import httpx2
@@ -609,3 +613,228 @@ def test_a_wait_past_the_deadline_is_not_waited() -> None:
         with pytest.raises(CollectionError, match="the survey's deadline"):
             quick.request(slow, "GET", "https://api.example.test/x")  # the next token: 100 s
         assert clock.slept == []
+
+
+# --- a source that answers a byte at a time ----------------------------------------------
+
+
+class _Raw:
+    """A raw server on loopback. ``/start`` is redirected to ``/slow``; ``/slow`` is answered by
+    headers a byte every 50 ms that never end; ``/late`` is answered whole after 0.8 s; and
+    ``/lines`` at once, its body a line every 0.3 s. Records each path asked for, and each
+    connection hung up on."""
+
+    def __init__(self) -> None:
+        self.asked: list[str] = []
+        self.connections = 0
+        self.hung_up = 0
+        self.server = socket.create_server(("127.0.0.1", 0))
+        self.url = f"http://127.0.0.1:{self.server.getsockname()[1]}"
+        threading.Thread(target=self._accept, daemon=True).start()
+
+    def _accept(self) -> None:
+        with contextlib.suppress(OSError):
+            while True:
+                connection, _ = self.server.accept()
+                self.connections += 1
+                threading.Thread(target=self._answer, args=(connection,), daemon=True).start()
+
+    def _answer(self, connection: socket.socket) -> None:
+        with connection:
+            with contextlib.suppress(OSError):
+                while asked := connection.recv(65536):
+                    path = asked.split(b" ", 2)[1].decode()
+                    self.asked.append(path)
+                    if path == "/start":
+                        connection.sendall(b"HTTP/1.1 302 Found\r\nLocation: /slow\r\n"
+                                           b"Content-Length: 0\r\n\r\n")  # fmt: skip
+                    elif path == "/slow":
+                        connection.sendall(b"HTTP/1.1 200 OK\r\nX-Slow: ")
+                        while True:
+                            connection.sendall(b"a")
+                            time.sleep(0.05)
+                    elif path == "/late":
+                        time.sleep(0.8)
+                        connection.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}")
+                    else:
+                        connection.sendall(b"HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n")
+                        for n in range(5):
+                            time.sleep(0.3)
+                            connection.sendall(f"line {n}\n".encode())
+                        return
+            self.hung_up += 1
+
+
+@pytest.fixture
+def raw() -> Iterator[_Raw]:
+    server = _Raw()
+    yield server
+    server.server.close()
+
+
+def _sending() -> list[str]:
+    return [t.name for t in threading.enumerate() if t.name == "recon-http"]
+
+
+def _until(holds: Callable[[], bool]) -> bool:
+    end = time.monotonic() + 2
+    while not holds() and time.monotonic() < end:
+        time.sleep(0.01)
+    return holds()
+
+
+@pytest.mark.parametrize("path", ["/slow", "/start"])
+def test_headers_sent_a_byte_at_a_time_are_cut_at_the_timeout(raw: _Raw, path: str) -> None:
+    """Regression: the timeout was httpx2's, which each byte of the headers began again, so a
+    source held a send for as long as its headers came: 16 s for ``timeout: 0.5`` and headers
+    of 4 s, and without end for headers that have none. After a redirect too."""
+    clock = HurriedClock()  # retries' backoff is skipped, the sends' wall time is real
+    requester = HttpRequester(RateLimiter(clock), clock)
+    source = SourceEntry(name="s", url=raw.url, timeout=0.5)
+    started = time.monotonic()
+    with pytest.raises(CollectionError) as excinfo:
+        requester.get(source, raw.url + path)
+    assert time.monotonic() - started < 3 * 0.5 + 0.7, "three sends of 0.5 s each"
+    assert excinfo.value.kind == "transient" and "timeout" in (excinfo.value.fix or "")
+    assert raw.asked.count("/slow") == 3, "a send cut so is retried, as a timeout is"
+    assert _until(lambda: raw.hung_up == 3), "each send's connection went with it"
+    assert _until(lambda: _sending() == []), "and its thread"
+    requester.close()
+
+
+def test_a_deadline_cuts_headers_sent_a_byte_at_a_time(raw: _Raw) -> None:
+    clock = SystemClock()
+    deadline = Deadline(clock)
+    requester = HttpRequester(RateLimiter(clock), clock, deadline=deadline)
+    source = SourceEntry(name="s", url=raw.url, timeout=60)
+    started = time.monotonic()
+    with (
+        deadline.bound(0.5, "table t's deadline", "raise deadline:"),
+        pytest.raises(CollectionError, match="table t's deadline passed"),
+    ):
+        requester.get(source, f"{raw.url}/slow")
+    assert time.monotonic() - started < 1
+
+
+def test_cutting_one_request_leaves_another_under_way_alone(raw: _Raw) -> None:
+    clock = HurriedClock()
+    requester = HttpRequester(RateLimiter(clock), clock)
+    late = SourceEntry(name="late", url=raw.url, timeout=30)
+    slow = SourceEntry(name="slow", url=raw.url, timeout=0.2)
+    with ThreadPoolExecutor() as pool:
+        answered = pool.submit(requester.get, late, f"{raw.url}/late")
+        assert _until(lambda: raw.asked == ["/late"])
+        with pytest.raises(CollectionError):
+            requester.get(slow, f"{raw.url}/slow")
+        assert not answered.done(), "the other was cut while this one was under way"
+        assert answered.result(timeout=5).body == b"{}"
+    assert raw.asked.count("/late") == 1, "it was sent once, not cut and retried"
+    requester.close()
+    assert _sending() == []
+
+
+def test_a_followed_body_is_bounded_to_its_headers_and_then_by_each_silence(raw: _Raw) -> None:
+    """A stream's source has its timeout to answer in; how long the stream then lasts is not
+    bounded, only how long it stays quiet."""
+    clock = SystemClock()
+    requester = HttpRequester(RateLimiter(clock), clock)
+    source = SourceEntry(name="s", url=raw.url, timeout=0.5, rate_limit=RateLimitConfig(rps=100))
+    started = time.monotonic()
+    with (
+        pytest.raises(CollectionError) as excinfo,
+        requester.follow(source, f"{raw.url}/slow"),
+    ):
+        pass
+    assert time.monotonic() - started < 1 and excinfo.value.kind == "transient"
+    with requester.follow(source, f"{raw.url}/lines") as body:
+        assert list(body) == [f"line {n}" for n in range(5)], "1.5 s of a line every 0.3 s"
+    requester.close()
+    assert _sending() == []
+
+
+def test_closing_the_requester_ends_a_request_under_way(raw: _Raw) -> None:
+    clock = SystemClock()
+    requester = HttpRequester(RateLimiter(clock), clock)
+    source = SourceEntry(name="s", url=raw.url, timeout=30)
+    with ThreadPoolExecutor() as pool, contextlib.suppress(CollectionError):
+        following = pool.submit(requester.follow(source, f"{raw.url}/slow").__enter__)
+        assert _until(lambda: raw.asked == ["/slow"])
+        requester.close()
+        with pytest.raises(CollectionError):
+            following.result(timeout=2)
+    assert _until(lambda: raw.hung_up == 1 and _sending() == [])
+
+
+def test_a_name_slow_to_look_up_is_the_source_s_time_and_nothing_is_sent_after(
+    raw: _Raw, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A lookup cannot be ended, so its thread outlives the send, but not the requester; and
+    what it then connects to is asked for nothing."""
+    look_up = socket.getaddrinfo
+
+    def slowly(*args: Any, **kw: Any) -> Any:
+        time.sleep(0.6)
+        return look_up(*args, **kw)
+
+    monkeypatch.setattr(socket, "getaddrinfo", slowly)
+    clock = SystemClock()
+    requester = HttpRequester(RateLimiter(clock), clock)
+    url = raw.url.replace("127.0.0.1", "localhost")
+    source = SourceEntry(name="s", url=url, timeout=0.2)
+    started = time.monotonic()
+    with pytest.raises(CollectionError), requester.follow(source, f"{url}/late"):
+        pass
+    assert time.monotonic() - started < 0.5
+    requester.close()
+    assert _sending() == [] and raw.asked == []
+
+
+def test_a_wait_for_a_redirect_s_token_is_not_the_source_s_time() -> None:
+    def answer(request: httpx2.Request) -> httpx2.Response:
+        if request.url.path == "/a":
+            return httpx2.Response(302, headers={"location": "/b"})
+        return httpx2.Response(200, json={})
+
+    clock = SystemClock()
+    requester = HttpRequester(RateLimiter(clock), clock, transport=httpx2.MockTransport(answer))
+    source = SourceEntry(name="s", url="https://api.example.test", timeout=0.2,
+                         rate_limit=RateLimitConfig(rps=2, burst=1))  # fmt: skip
+    started = time.monotonic()
+    assert requester.get(source, "https://api.example.test/a").status_code == 200
+    assert time.monotonic() - started >= 0.4, "the redirect waited for its token"
+
+
+def test_a_send_sees_its_caller_s_context() -> None:
+    """A tracer's current span is a context variable, and a send runs on a thread of its own."""
+    current: ContextVar[str] = ContextVar("current", default="none")
+    seen = []
+
+    def answer(request: httpx2.Request) -> httpx2.Response:
+        seen.append(current.get())
+        return httpx2.Response(200)
+
+    requester = _answered_by(answer)
+    current.set("the caller's")
+    requester.get(SourceEntry(name="s", url="https://a.test"), "https://a.test/x")
+    assert seen == ["the caller's"]
+
+
+def test_a_netrc_file_s_credential_is_not_sent(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The credential a source is sent is the mission's to name, never one a file of the
+    person's holds for its host."""
+    netrc = tmp_path / ".netrc"
+    netrc.write_text("default login someone password SENTINEL\n")
+    netrc.chmod(0o600)
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("NETRC", str(netrc))
+    sent = []
+
+    def answer(request: httpx2.Request) -> httpx2.Response:
+        sent.append(request.headers.get("authorization"))
+        return httpx2.Response(200)
+
+    requester = _answered_by(answer)
+    requester.get(SourceEntry(name="s", url="https://a.test"), "https://a.test/x")
+    assert sent == [None]

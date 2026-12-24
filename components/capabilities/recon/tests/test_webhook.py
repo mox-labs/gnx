@@ -13,6 +13,7 @@ import socket
 import sys
 import threading
 import time
+from functools import partial
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
@@ -22,7 +23,8 @@ import pytest
 import yaml
 
 import recon as recon_package
-from recon.adapters._out.http_requester import post
+from recon.adapters._out.http_requester import post as send
+from recon.adapters._out.system_clock import SystemClock
 from recon.composition import load_plugins, root
 from recon.core.application.plan import build_plan
 from recon.core.domain.errors import CollectionError
@@ -36,6 +38,7 @@ if TYPE_CHECKING:
 
     from recon.composition import Recon
 
+post = partial(send, clock=SystemClock())
 KEY = bytes(range(32))
 SECRET = "whsec_" + base64.b64encode(KEY).decode()
 
@@ -376,4 +379,4 @@ class TestAReceiverIsBounded:
 
 
 def _posting() -> list[str]:
-    return [t.name for t in threading.enumerate() if t.name == "recon-post"]
+    return [t.name for t in threading.enumerate() if t.name == "recon-http"]

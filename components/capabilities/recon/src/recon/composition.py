@@ -349,10 +349,12 @@ def _http_requester(
 
 
 def _post(url: str, body: bytes, headers: Mapping[str, str], *, timeout_s: float) -> Reply:
-    """The Post port over httpx2, imported only when one is sent, under recon's User-Agent."""
+    """The Post port over httpx2, imported only when one is sent, under recon's User-Agent, and
+    timed by the system's clock, as a command's run is, whatever clock the session was given."""
     from recon.adapters._out.http_requester import post
 
-    return post(url, body, {"user-agent": default_user_agent(), **headers}, timeout_s=timeout_s)
+    named = {"user-agent": default_user_agent(), **headers}
+    return post(url, body, named, timeout_s=timeout_s, clock=SystemClock())
 
 
 def configure_telemetry(env: Mapping[str, str] | None = None) -> list[Problem]:

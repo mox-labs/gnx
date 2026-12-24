@@ -29,6 +29,15 @@
 - A config type may give a refusal's `fix` in its `PydanticCustomError`'s context, and the plan's
   problem carries it.
 
+### Fixed
+
+- **A source's `timeout:` bounds a send whose headers come a byte at a time.** Each byte began
+  the read timeout again until the headers ended, so a source could hold each of a request's
+  three sends for as long as it liked: 16 s for `timeout: 0.5` and headers that took 4 s, now
+  4.5 s, 3 s of it the waits between the sends. The bound is now on the whole send, looking the
+  host up and every redirect included, for every collector that asks over HTTP, and for an `sse`
+  stream until its headers have come.
+
 ## 0.23.0 — 2026-12-24
 
 ### Changed

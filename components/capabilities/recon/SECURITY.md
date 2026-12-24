@@ -738,6 +738,18 @@ SQL is refused whatever it names, and the archive's other files are recon's.
 Regression: `recon/tests/test_query.py::TestConfinement`,
 `recon/tests/test_skill.py::test_the_skill_teaches_no_archive_file_path`.
 
+### R-20 — a source could hold a survey by sending its headers a byte at a time (fixed, 0.24.0)
+
+A source's `timeout` was checked before each redirect and as a body was read, and between them
+stood the HTTP client's own, which began again at each byte of the headers. A hostile source
+could so hold each send for as long as its headers came, and a survey, or a scheduled tick, with
+it. Fixed: the wait for the whole send is what is bounded, from looking the host up to the body's
+last byte, and past it the send's connections are shut. A followed body (`sse`) is held to it
+until its headers have come. A webhook's receiver is held to it too (boundary 12).
+
+Regression: `test_headers_sent_a_byte_at_a_time_are_cut_at_the_timeout` and the tests after it in
+`recon/tests/test_http_requester.py`.
+
 ## Not covered
 
 - No sandboxing of collector commands, of the MCP servers a config starts, or of a
