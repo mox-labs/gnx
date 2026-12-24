@@ -196,6 +196,15 @@ class TestTheDigest:
     ) -> None:
         assert digest_of(one) != digest_of(other)
 
+    def test_an_address_stands_for_the_data_read_from_it_and_for_no_other_address(self) -> None:
+        """Regression: the address the task gave was put over whatever the log held, so a log of
+        a sample with another image had the digest of this one."""
+        asked, given = "https://a/1.png", _said(type="image", image="https://a/1.png")
+        read = _said(type="image", image="data:image/png;base64,AA==")
+        other = _said(type="image", image="https://a/2.png")
+        assert digest_of(read, addresses=[asked]) == digest_of(given)
+        assert digest_of(other, addresses=[asked]) != digest_of(given)
+
     def test_what_inspect_makes_for_each_load_is_not_in_it(self) -> None:
         one, other = _said(), _said()
         one["input"][0]["id"], other["input"][0]["id"] = "Vg2CoMkm", "AayTXaRU"

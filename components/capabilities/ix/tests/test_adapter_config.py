@@ -264,6 +264,21 @@ class TestWhatWaitsForATrial:
         found = _read(LoadConfig, {**LOAD, "model": "open", "rate": "{pace}"})
         assert found.problems == () and found.waits == ("rate",)
 
+    def test_a_list_for_an_option_that_takes_none_is_no_value_that_waits(self) -> None:
+        """Whatever fills the placeholder in it, it is a list still."""
+        assert _found(LoadConfig, {**LOAD, "length": ["{db.wait}"]}) == {
+            ("length", "option_invalid")
+        }
+
+    def test_a_placeholder_waits_in_the_branch_of_a_union_that_holds_it(self) -> None:
+        """The other branch refuses the list whole, which is no mistake of the author's."""
+
+        class Ports(Config):
+            ports: tuple[int, ...] | int = 1
+
+        assert _read(Ports, {"ports": ["{db.port}", 80]}).problems == ()
+        assert _found(Ports, {"ports": ["{db.port}", "http"]}) == {("ports.1", "option_invalid")}
+
     def test_what_is_known_is_handed_over_as_its_type(self) -> None:
         """An adapter asked about the entry before the run (a preflight) reads the rest."""
         options = {"runtime": "mock", "turns": "{db.n}", "loop": {"strategy": "review"}}

@@ -67,7 +67,8 @@ def digest_of(
         held = part[part["type"]]
         # Inspect works out what kind of data it is once it has read it.
         part.pop("mime_type", None)
-        part[part["type"]] = given.get(at) or (held.partition(",")[2] if _is_data(held) else held)
+        if _is_data(held):
+            part[part["type"]] = given.get(at) or held.partition(",")[2]
     if not isinstance(asked, str):  # each load gives a message another id
         asked = [{**message, "id": None} for message in asked]
     said = json.dumps([asked, asks, sorted(sample.get("files") or ())], sort_keys=True)

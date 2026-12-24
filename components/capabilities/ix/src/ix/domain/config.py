@@ -523,13 +523,15 @@ _ABSENT = {"missing", "option_missing"}
 _ANY_TEXT = {"literal_error", "enum", "none_required", "too_short", "too_long"}
 
 
-def _waiting(item: ErrorDetails) -> bool:
+def _waiting(model: type[BaseModel], keys: tuple[str, ...], item: ErrorDetails) -> bool:
     """Whether a value failed only as one that waits for its trial: it is a placeholder, or it
     holds one and what refused it is a validator that read the text."""
     kind, value = item["type"], item["input"]
     if kind in ("missing", "extra_forbidden"):
         return False
     read = kind not in _ANY_TEXT and not kind.endswith("_type")
+    if len(keys) == 1 and not isinstance(value, str):  # a list, for an option that takes none
+        read &= bool(json_types(shapes(model)[keys[0]]) & {"array", "object", "any"})
     return is_one(value) or (read and bool(placeholders(value)))
 
 
@@ -564,8 +566,14 @@ def read(
     )
     loose = frozenset(within)
     config, failed = _tried(_one_by_one(model, loose), given)
-    aside = {keys for keys, item in failed if not whole and _waiting(item)}
-    failed = [one for one in failed if one[0] not in aside]
+    aside = {keys for keys, item in failed if not whole and _waiting(model, keys, item)}
+    # A type that refused what holds one of them is another branch of a union.
+    held = {keys[:n] for keys in aside for n in range(1, len(keys))}
+    failed = [
+        (keys, item)
+        for keys, item in failed
+        if keys not in aside and not (keys in held and item["type"].endswith("_type"))
+    ]
     if aside and not failed:  # again, so that the rest is of its type
         loose |= {keys[0] for keys in aside}
         config, failed = _tried(_one_by_one(model, loose), given)
