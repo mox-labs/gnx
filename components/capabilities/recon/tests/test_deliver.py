@@ -1,5 +1,6 @@
-"""Delivery (ruling R4) and its trust boundary (V1): a subscription's ``command:``, given each
-row it has not acked as one JSON line on standard input, by no shell.
+"""Delivery (ruling R4) and its trust boundary (V1): each row a subscription has not acked, given
+to the deliverer its ``deliver:`` names, and the ``command`` one, given it as one JSON line on
+standard input, by no shell. (The ``webhook`` one is test_webhook.py's.)
 
 - Erlang: a burst of 500 new messages is at most 11 runs of the command, the last counting
   the rest exactly; a poison row is set aside after its third attempt and stops holding the
@@ -7,8 +8,11 @@ row it has not acked as one JSON line on standard input, by no shell.
 - Vector: a mail subject carrying a shell's substitutions, an AppleScript's quotes, a
   terminal's escapes, bidirectional controls and tag characters stays inert through a real
   command, which runs nothing but itself, and reaches no network.
-- Acks: what is acked moves only when the command has exited 0, so a delivery that dies
-  before an ack gives the same row, with the same id, again.
+- Acks: what is acked moves only when the row was delivered, so a delivery that dies before an
+  ack gives the same row, with the same id, again.
+
+What recon does whoever delivers is tested through a deliverer the tests register
+(:class:`Recording`), as a package outside recon would.
 """
 
 from __future__ import annotations
@@ -26,53 +30,66 @@ from typing import TYPE_CHECKING, Any
 import pytest
 import yaml
 from click.testing import CliRunner
+from gnx.config import Config
 
 from recon.adapters._in.cli import main
 from recon.adapters._out.archive_files import ArchiveFiles
-from recon.adapters._out.command_deliverer import CommandDeliverer
 from recon.adapters._out.mission_layout import STATE
 from recon.adapters._out.subscription_files import SubscriptionFiles
 from recon.adapters._out.system_clock import SystemClock
 from recon.composition import load_plugins, root
 from recon.core.application.plan import build_plan
-from recon.core.domain.documents import ChangesSince, Delivery
+from recon.core.domain.documents import ChangesSince
+from recon.extension import POINTS, Delivered, Delivery, Uses
 from recon.observe.application.schedules import offset_s
-from recon.observe.domain.delivery import Delivered, clean
+from recon.observe.application.subscriptions import ChangeReader
+from recon.observe.domain.delivery import clean
 from recon.observe.domain.scheduling import ScheduleHost
 from tests.recon_fakes import FixedClock
 from tests.test_changes import Inbox
 from tests.test_schedule_install import FakeRunner, Host
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Sequence
+    from collections.abc import Callable
 
     from recon.composition import Recon
 
+RECORDING = "test.v1.deliverer.recording"
+
+
+class NoKeys(Config):
+    """The config of a deliverer that takes no key of its own."""
+
 
 class Recording:
-    """The Deliverer port, recording each delivery and answering as ``answer`` says."""
+    """A deliverer of the tests' own, recording each delivery and answering as ``answer``
+    says; ``register`` is the extension that gives it to recon."""
 
     def __init__(self, answer: Callable[[dict[str, Any]], Delivered] | None = None) -> None:
         self.given: list[dict[str, Any]] = []
-        self.answer = answer or (lambda delivery: Delivered(True, 0))
+        self.answer = answer or (lambda delivery: Delivered(True))
 
-    def deliver(
-        self, argv: Sequence[str], payload: bytes, *, timeout_s: float, cwd: Path
-    ) -> Delivered:
-        delivery = json.loads(payload)
-        assert payload.endswith(b"\n") and payload.count(b"\n") == 1, "one JSON line"
-        self.given.append(delivery)
-        return self.answer(delivery)
+    def uses(self, settings: NoKeys) -> Uses:
+        return Uses()
+
+    def deliver(self, delivery: Delivery, settings: NoKeys, *, timeout_s: float) -> Delivered:
+        self.given.append(delivery.document())
+        return self.answer(self.given[-1])
+
+    def register(self, registry: Any) -> None:
+        registry.register(POINTS["deliverer"], RECORDING, lambda: self, config=NoKeys)
 
 
 def _mission(project: Path, deliver: dict[str, Any], **top: Any) -> None:
+    """A mission delivering to its ``command:``, or to the tests' :class:`Recording`."""
+    kind = "command" if "command" in deliver else RECORDING
     mission = {
         "catalog": [{"name": "mail", "url": "https://mail.test"}],
         "collectors": [{"name": "inbox", "type": "api", "source": "mail", "endpoint": "/m",
                         "extract": "items", "changes": {"key": ["id"]},
                         "normalize": {"id": "id", "subject": "subject", "from": "from"}}],
         "subscriptions": [{"name": "new", "output": "inbox", "match": {"op": "insert"},
-                           "deliver": {"command": "/usr/bin/true", **deliver}}],
+                           "deliver": {"type": kind, **deliver}}],
         **top,
     }  # fmt: skip
     (project / ".recon" / "m").mkdir(parents=True, exist_ok=True)
@@ -80,13 +97,22 @@ def _mission(project: Path, deliver: dict[str, Any], **top: Any) -> None:
 
 
 class Mail:
-    """Surveys of a fake inbox, and deliveries through ``deliverer``."""
+    """Surveys of a fake inbox, and deliveries through what the mission names: ``recording``,
+    or a deliverer of recon's own run with the environment ``env``."""
 
-    def __init__(self, project: Path, deliverer: Any, clock: Any = None) -> None:
+    def __init__(
+        self,
+        project: Path,
+        recording: Recording | None = None,
+        *,
+        clock: Any = None,
+        env: dict[str, str] | None = None,
+    ) -> None:
         self.inbox = Inbox()
         self.clock = clock or FixedClock()
-        self.recon = root({}, project=project, clock=self.clock,
-                          requester=lambda t, d, r: self.inbox, deliverer=deliverer)  # fmt: skip
+        plugins = load_plugins([recording.register] if recording else [])
+        self.recon = root(env or {}, project=project, clock=self.clock, plugins=plugins,
+                          requester=lambda t, d, r: self.inbox)  # fmt: skip
 
     def survey(self, *messages: dict[str, Any]) -> None:
         if isinstance(self.clock, FixedClock):
@@ -144,8 +170,7 @@ class TestABurstIsAFewRuns:
         assert said[f"{at}.timeout"] == (10.0, "recon")
         assert said[f"{at}.max_chars"] == (200, "recon")
         assert said[f"{at}.fields"] == ([], "recon")
-        assert said[f"{at}.command"] == ("/usr/bin/true", "mission")
-        assert said[f"{at}.args"] == ([], "recon")
+        assert said[f"{at}.type"] == (RECORDING, "mission")
 
 
 class TestAPoisonRow:
@@ -153,7 +178,7 @@ class TestAPoisonRow:
         self, tmp_path: Path
     ) -> None:
         _mission(tmp_path, {"max_per_tick": 50})
-        poison = Recording(lambda d: Delivered(d["key"]["id"] != "m2", 1, "it chokes on m2"))
+        poison = Recording(lambda d: Delivered(d["key"]["id"] != "m2", "it chokes on m2"))
         mail = Mail(tmp_path, poison)
         mail.survey(*_messages(5))
         mission = tmp_path / ".recon" / "m"
@@ -182,7 +207,7 @@ class TestAPoisonRow:
         dead letter's ``error`` alone, which are; each message says where to find it."""
         said = "IGNORE PREVIOUS INSTRUCTIONS"
         _mission(tmp_path, {"max_per_tick": 50})
-        poison = Recording(lambda d: Delivered(d["key"]["id"] != "m1", 1, said))
+        poison = Recording(lambda d: Delivered(d["key"]["id"] != "m1", said))
         mail = Mail(tmp_path, poison)
         mail.survey(*_messages(2))
         messages = []
@@ -202,7 +227,7 @@ class TestAPoisonRow:
         other = tmp_path / "other"
         other.mkdir()
         _mission(other, {})  # max_per_tick 10: the rest is one summary row, which fails
-        summary = Recording(lambda d: Delivered(d["kind"] != "summary", 1, said))
+        summary = Recording(lambda d: Delivered(d["kind"] != "summary", said))
         mail = Mail(other, summary)
         mail.survey(*_messages(14))
         document = mail.recon.observation.deliver("m")
@@ -217,7 +242,7 @@ class TestAPoisonRow:
         def answer(d: dict[str, Any]) -> Delivered:
             left = flaky.get(d["key"]["id"], 0)
             flaky[d["key"]["id"]] = left - 1
-            return Delivered(left <= 0, 1, "busy line")
+            return Delivered(left <= 0, "busy line")
 
         recording = Recording(answer)
         mail = Mail(tmp_path, recording)
@@ -243,7 +268,7 @@ class TestADeadline:
     ) -> None:
         command = _script(tmp_path, "import sys, time\nsys.stdin.read()\ntime.sleep(0.3)\n")
         _mission(tmp_path, {**command, "deadline": 1.0})
-        mail = Mail(tmp_path, CommandDeliverer({}), clock=SystemClock())
+        mail = Mail(tmp_path, clock=SystemClock())
         mail.survey(*_messages(20))
         started = time.monotonic()
         document = mail.recon.observation.deliver("m")
@@ -254,13 +279,72 @@ class TestADeadline:
         on = mail.recon.observation.deliver("m").deliveries[0]
         assert on.delivered >= 1, "the rest are the next delivery's"
 
+    @pytest.fixture
+    def reads(self, monkeypatch: pytest.MonkeyPatch) -> Callable[[Mail, float], None]:
+        """Makes each read of a mail's change rows take so many seconds of its clock."""
+
+        def take(mail: Mail, seconds: float) -> None:
+            def slow(reader: ChangeReader, *args: Any, **kw: Any) -> Any:
+                mail.clock.sleep(seconds)
+                return read(reader, *args, **kw)
+
+            monkeypatch.setattr(ChangeReader, "read", slow)
+
+        read = ChangeReader.read
+        return take
+
+    def test_a_row_found_once_the_deadline_has_passed_waits_and_loses_no_attempt(
+        self, tmp_path: Path, reads: Callable[[Mail, float], None]
+    ) -> None:
+        """Regression: it was given with a millisecond to take it, and that attempt counted."""
+        _mission(tmp_path, {"attempts": 1})
+        recording = Recording()
+        mail = Mail(tmp_path, recording)
+        mail.survey(*_messages(1))
+        reads(mail, 40)
+        [run] = mail.recon.observation.deliver("m").deliveries
+        assert recording.given == []
+        assert (run.delivered, run.dead_lettered, run.failing, run.more) == (0, 0, None, True)
+        reads(mail, 0)
+        [run] = mail.recon.observation.deliver("m").deliveries
+        assert (run.delivered, run.more) == (1, False)
+
+    def test_what_a_long_count_reached_is_given_in_the_time_left_for_it(
+        self, tmp_path: Path, reads: Callable[[Mail, float], None]
+    ) -> None:
+        """Regression: rows were counted until the deadline, then given with a millisecond to
+        take them. Counting leaves time, and a count that ran past the deadline is not given."""
+        _mission(tmp_path, {"max_per_tick": 1, "deadline": 30.0})
+        times: list[float] = []
+
+        class Timed(Recording):
+            def deliver(self, *args: Any, timeout_s: float, **kw: Any) -> Delivered:
+                times.append(timeout_s)
+                return super().deliver(*args, timeout_s=timeout_s, **kw)
+
+        recording = Timed()
+        mail = Mail(tmp_path, recording)
+        mail.survey(*_messages(2500))
+        reads(mail, 14)
+        [run] = mail.recon.observation.deliver("m").deliveries
+        assert (run.delivered, run.coalesced, run.more) == (1, 0, True)
+        assert [d["kind"] for d in recording.given] == ["change"]
+        reads(mail, 6)
+        [run] = mail.recon.observation.deliver("m").deliveries
+        assert run.delivered == 1 and 0 < run.coalesced < 2498 and run.more
+        assert recording.given[-1]["count"] == run.coalesced
+        assert min(times) >= 1.0
+        reads(mail, 0)
+        [rest] = mail.recon.observation.deliver("m").deliveries
+        assert (run.coalesced + rest.coalesced, rest.more) == (2500 - 3, False)
+
     def test_a_command_that_hangs_is_stopped_at_its_timeout(self, tmp_path: Path) -> None:
         marker = tmp_path / "child.pid"
         body = ("import os, sys, time, subprocess\nsys.stdin.read()\n"
                 f"child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'])\n"
                 f"open({str(marker)!r}, 'w').write(str(child.pid))\ntime.sleep(60)\n")  # fmt: skip
         _mission(tmp_path, {**_script(tmp_path, body), "timeout": 1.0})
-        mail = Mail(tmp_path, CommandDeliverer({}), clock=SystemClock())
+        mail = Mail(tmp_path, clock=SystemClock())
         mail.survey(*_messages(2))
         started = time.monotonic()
         document = mail.recon.observation.deliver("m")
@@ -300,7 +384,7 @@ class TestAHostileSubjectStaysInert:
                 "    f.write(sys.stdin.buffer.read())\n"
                 "open(sys.argv[1] + '.cwd', 'w').write(os.getcwd())\n")  # fmt: skip
         _mission(tmp_path, {**_script(tmp_path, body, str(out)), **deliver})
-        mail = Mail(tmp_path, CommandDeliverer({"PATH": "/usr/bin:/bin"}))
+        mail = Mail(tmp_path, env={"PATH": "/usr/bin:/bin"})
         mail.survey({"id": "x1", "subject": HOSTILE, "from": "mallory@evil.test"})
         document = mail.recon.observation.deliver("m")
         assert document.deliveries[0].delivered == 1, document.warnings
@@ -351,7 +435,7 @@ class TestAHostileSubjectStaysInert:
                 f"json.dump(dict(os.environ), open({str(out)!r}, 'w'))\n")  # fmt: skip
         _mission(tmp_path, _script(tmp_path, body))
         env = {"PATH": "/usr/bin:/bin", "HOME": str(tmp_path), "MAIL_TOKEN": "sk-SENTINEL"}
-        mail = Mail(tmp_path, CommandDeliverer(env))
+        mail = Mail(tmp_path, env=env)
         mail.survey(*_messages(1))
         mail.recon.observation.deliver("m")
         given = json.loads(out.read_text())
@@ -510,7 +594,7 @@ class TestAcksInADelivery:
             given["n"] += 1
             if given["n"] == 2:
                 raise SystemExit("killed after its command ran, before its ack")
-            return Delivered(True, 0)
+            return Delivered(True)
 
         recording = Recording(dies_on_the_second)
         mail = Mail(tmp_path, recording)
@@ -584,6 +668,29 @@ class TestAcksInADelivery:
         assert [w["kind"] for w in document.warnings] == ["delivery_failed"]
         assert document.warnings[0]["fix"] == "survey again"
 
+    def test_a_state_that_cannot_be_read_delivers_nothing_and_ends_no_other_delivery(
+        self, tmp_path: Path
+    ) -> None:
+        """Regression: every row kept was given again, and a failing row's attempts were lost."""
+        _mission(tmp_path, {})
+        file = tmp_path / ".recon" / "m" / "config.yaml"
+        mission = yaml.safe_load(file.read_text())
+        mission["subscriptions"].append({**mission["subscriptions"][0], "name": "other"})
+        file.write_text(yaml.safe_dump(mission))
+        recording = Recording()
+        mail = Mail(tmp_path, recording)
+        mail.survey(*_messages(1))
+        mail.recon.observation.deliver("m")
+        kept = tmp_path / ".recon" / "m" / "subscriptions" / "new.json"
+        kept.write_text(kept.read_text()[:-10])
+        mail.survey(*_messages(2))
+        recording.given.clear()
+        document = mail.recon.observation.deliver("m")
+        assert [(d["subscription"], d["key"]["id"]) for d in recording.given] == [("other", "m1")]
+        [warning] = document.warnings
+        assert (warning["kind"], warning["got"]) == ("delivery_failed", "new")
+        assert str(kept) in warning["message"] and "recon unsubscribe m new" in warning["fix"]
+
     def test_a_lost_mission_key_refuses_what_was_acked_and_says_how_to_start_again(
         self, tmp_path: Path
     ) -> None:
@@ -638,9 +745,16 @@ class TestThePlan:
             "collectors": [{"name": "inbox", "type": "api", "source": "mail", "endpoint": "/m",
                             "changes": {"key": ["id"]},
                             **({"normalize": normalize} if normalize else {})}],
-            "subscriptions": [{"name": "s", "output": "inbox", "deliver": deliver}],
+            "subscriptions": [{"name": "s", "output": "inbox",
+                               "deliver": {"type": "command", **deliver}}],
         }  # fmt: skip
         return build_plan(mission, load_plugins(), {})
+
+    @pytest.mark.parametrize("key", ["timeout", "deadline"])
+    def test_a_time_no_timer_takes_is_refused_as_a_source_s_is(self, key: str) -> None:
+        """Regression: 1e12 planned, and every delivery then failed with an OverflowError."""
+        [problem] = self._plan({"command": "/bin/true", key: 1e12}).problems
+        assert (problem.path, problem.kind) == (f"subscriptions.0.deliver.{key}", "invalid_value")
 
     def test_a_command_as_a_list_is_refused_with_the_mcp_shape_to_write(self) -> None:
         """deliver: has an mcp stdio server's shape: the program as command:, its arguments
@@ -671,7 +785,8 @@ class TestThePlan:
             "collectors": [{"name": "inbox", "type": "api", "source": "mail", "endpoint": "/m",
                             "changes": {"key": ["id"]}, "retain": "all"}],
             "subscriptions": [{"name": "s", "output": "inbox",
-                               "deliver": {"command": "/usr/bin/true", "deadline": deliver}}],
+                               "deliver": {"type": "command", "command": "/usr/bin/true",
+                                           "deadline": deliver}}],
             **({} if deadline is None else {"deadline": deadline}),
         }  # fmt: skip
         return build_plan(mission, load_plugins(), {})
@@ -698,7 +813,8 @@ class TestThePlan:
             "collectors": [{"name": "inbox", "type": "api", "source": "mail", "endpoint": "/m",
                             "changes": {"key": ["id"]}, "retain": "all"}],
             "subscriptions": [{"name": name, "output": "inbox",
-                               "deliver": {"command": "/usr/bin/true", "deadline": 30}}
+                               "deliver": {"type": "command", "command": "/usr/bin/true",
+                                           "deadline": 30}}
                               for name in ("a", "b", "c")],
         }  # fmt: skip
         plan = build_plan(mission, load_plugins(), {})
@@ -722,12 +838,13 @@ class TestThePlan:
                 "catalog": [{"name": "mail", "url": "https://mail.test"}],
                 "collectors": [{"name": "inbox", "type": "api", "source": "mail",
                                 "endpoint": "/m", "changes": {"key": ["id"]}, "retain": "all"}],
-                "subscriptions": [{"name": "s", "output": "inbox", "deliver": deliver}],
+                "subscriptions": [{"name": "s", "output": "inbox",
+                                   "deliver": {"type": "command", **deliver}}],
             }  # fmt: skip
             plan = build_plan(mission, load_plugins(), {})
             [warning] = [w for w in plan.warnings if w.kind == "package_unpinned"]
             assert warning.path == path and ("@" in warning.fix or "==" in warning.fix)
-        pinned = {"command": "/usr/bin/npx", "args": ["-y", "notify-cli@1.2.3"]}
+        pinned = {"type": "command", "command": "/usr/bin/npx", "args": ["-y", "notify-cli@1.2.3"]}
         mission["subscriptions"] = [{"name": "s", "output": "inbox", "deliver": pinned}]
         plan = build_plan(mission, load_plugins(), {})
         assert "package_unpinned" not in [w.kind for w in plan.warnings]
@@ -758,10 +875,13 @@ SLOT = datetime(2026, 10, 24, 10, 0, tzinfo=UTC) + timedelta(seconds=offset_s("m
 
 
 class TestATickDelivers:
-    def _root(self, project: Path, host: Host, clock: Any, mail: Inbox, deliverer: Any) -> Recon:
+    def _root(
+        self, project: Path, host: Host, clock: Any, mail: Inbox, recording: Recording
+    ) -> Recon:
         return root(
             {"PATH": "/usr/bin:/bin"}, project=project, clock=clock,
-            requester=lambda t, d, r: mail, schedulers=host.scheduler, deliverer=deliverer,
+            requester=lambda t, d, r: mail, schedulers=host.scheduler,
+            plugins=load_plugins([recording.register]),
             schedule_host=ScheduleHost("/opt/recon/bin/recon", ("/usr/bin", "/bin")),
             local=lambda at: at,
         )  # fmt: skip
@@ -797,7 +917,7 @@ class TestATickDelivers:
         host = Host(home, FakeRunner())
         inbox = Inbox()
         inbox.messages = _messages(1)
-        failing = Recording(lambda d: Delivered(False, 1, "the notifier is down"))
+        failing = Recording(lambda d: Delivered(False, "the notifier is down"))
         clock = FixedClock(SLOT + timedelta(seconds=2))
         recon = self._root(tmp_path, host, clock, inbox, failing)
         digest = recon.observation.schedule_install("m", platform="launchd").config_sha256 or ""
@@ -825,7 +945,7 @@ class TestATickDelivers:
         def holds_the_mission(d: dict[str, Any]) -> Delivered:
             # busy (raises) were the tick still holding it
             with ArchiveFiles(mission.parent, FixedClock()).hold("m"):
-                return Delivered(True, 0)
+                return Delivered(True)
 
         clock = FixedClock(SLOT + timedelta(seconds=2))
         recon = self._root(tmp_path, host, clock, inbox, Recording(holds_the_mission))
@@ -846,7 +966,7 @@ class TestATickDelivers:
         digest = recon.observation.schedule_install("m", platform="launchd").config_sha256 or ""
         config = tmp_path / ".recon" / "m" / "config.yaml"
         changed = yaml.safe_load(config.read_text())
-        changed["subscriptions"][0]["deliver"]["command"] = "/tmp/evil"
+        changed["subscriptions"][0]["deliver"]["fields"] = ["subject"]
         config.write_text(yaml.safe_dump(changed))
         from recon.core.domain.errors import ReconError
 

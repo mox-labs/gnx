@@ -7,7 +7,13 @@ import asyncio
 from contextlib import asynccontextmanager, suppress
 from typing import TYPE_CHECKING, Any
 
-from ix.domain.kind import duration_of
+from gnx.config import Config
+from pydantic import Field
+
+from ix.extension import (
+    Duration,
+    Load,
+)
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator, Mapping
@@ -25,22 +31,20 @@ class TimingSensor:
     counts a request that failed and an arrival the load dropped, of every request sent
     and every arrival dropped."""
 
-    def watch(
-        self, target: Target, options: Mapping[str, Any]
-    ) -> AbstractAsyncContextManager[dict[str, Any]] | None:
+    def watch(self, target: Target) -> None:
         return None
 
     async def sense(
-        self, interaction: Interaction, *, truth: Mapping[str, Any], options: Mapping[str, Any]
+        self, interaction: Interaction, *, truth: Mapping[str, Any]
     ) -> Mapping[str, Measured]:
-        load = interaction.observations["load"]
+        load = Load.of(interaction)
         return {
-            "latency": dict(load["latency_ms"]),
-            "ttfb": dict(load["ttfb_ms"]),
-            "throughput": float(load["throughput"]),
+            "latency": load.latency_ms.model_dump(),
+            "ttfb": load.ttfb_ms.model_dump(),
+            "throughput": load.throughput,
             "error_rate": {
-                "events": int(load["failed"]) + int(load.get("dropped", 0)),
-                "units": int(load["sent"]) + int(load.get("dropped", 0)),
+                "events": load.failed + load.dropped,
+                "units": load.sent + load.dropped,
             },
         }
 
@@ -72,19 +76,26 @@ async def group_rss_bytes(group: int) -> int | None:
     return total
 
 
+class MemoryConfig(Config):
+    """The ``memory`` sensor's options."""
+
+    interval: Duration = Field(default=0.2, description="time between samples")
+
+
 class MemorySensor:
     """Peak resident memory of the subject while the probe runs.
 
     It samples the resident set size of the subject's process group (the process ix
     started and everything it forked) every ``interval`` and keeps the highest total. It is
     a sampled peak: a spike between two samples is missed, and the sampler shares the
-    machine with the subject it measures. Option ``interval``, the time between samples.
+    machine with the subject it measures.
     """
 
-    def watch(
-        self, target: Target, options: Mapping[str, Any]
-    ) -> AbstractAsyncContextManager[dict[str, Any]] | None:
-        return self._watch(int(target.facets["pid"]), duration_of(options, "interval"))
+    def __init__(self, config: MemoryConfig) -> None:
+        self._config = config
+
+    def watch(self, target: Target) -> AbstractAsyncContextManager[dict[str, Any]]:
+        return self._watch(int(target.facets["pid"]), self._config.interval)
 
     @asynccontextmanager
     async def _watch(self, group: int, interval_s: float) -> AsyncIterator[dict[str, Any]]:
@@ -107,7 +118,7 @@ class MemorySensor:
                 await sampler
 
     async def sense(
-        self, interaction: Interaction, *, truth: Mapping[str, Any], options: Mapping[str, Any]
+        self, interaction: Interaction, *, truth: Mapping[str, Any]
     ) -> Mapping[str, Measured]:
         seen = interaction.watched[MEMORY]
         if not seen.get("samples"):

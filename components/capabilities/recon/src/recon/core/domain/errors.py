@@ -1,4 +1,4 @@
-"""recon's errors, the problems a plan finds, and the one exit-code table.
+"""recon's errors, over gnx's base, the kinds of problem a plan finds, and the one exit-code table.
 
 Every error has a ``kind`` that says what the caller should do next, a message that names
 what is wrong, a ``fix`` (the next command to run or the config line to change), and
@@ -13,8 +13,14 @@ to both. recon's own kinds take codes from 10 up, one kind per code.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
+
+from gnx.errors import GnxError
+
+if TYPE_CHECKING:
+    from collections.abc import Sequence
+
+    from gnx.problems import Problem
 
 ErrorKind = Literal[
     "unknown",
@@ -198,7 +204,7 @@ PROBLEM_KINDS: tuple[str, ...] = (
     "env_unscheduled",
     # a scheduled mission's npx or uvx package with no exact version: fetched anew every tick
     "package_unpinned",
-    # a subscription's delivery: a row its command failed, given again at the next; a row set
+    # a subscription's delivery: a row that failed, given again at the next; a row set
     # aside after its last attempt, so the rows after it go on; the subscription held by
     # another consumer; archives retain: removed before their rows were delivered
     "delivery_failed",
@@ -207,6 +213,8 @@ PROBLEM_KINDS: tuple[str, ...] = (
     "changes_retired",
     # a subscription whose unacked change rows hold back archives retain: would remove
     "subscription_behind",
+    # a subscription of which what is kept (its acked cursor) cannot be read
+    "subscription_unreadable",
     # a range's backlog past one run, nothing new past settle, a fixed range collected to its
     # end, a --range over source time already committed
     "range_behind",
@@ -216,44 +224,8 @@ PROBLEM_KINDS: tuple[str, ...] = (
 )
 
 
-@dataclass(frozen=True)
-class Problem:
-    """One finding in a mission config, located by a path dotted from its root
-    (``collectors.2.type``), or a warning about the run it describes.
-
-    ``allowed`` lists the legal values where the set is closed; ``got`` is the value that was
-    written, when it is a scalar worth quoting back; ``source`` names the file the problem is
-    in when it is not the config the command was given.
-    """
-
-    path: str
-    message: str
-    kind: str = "invalid_value"
-    fix: str = ""
-    got: str | int | float | bool | None = None
-    allowed: tuple[str, ...] = ()
-    source: str = ""
-
-    def __str__(self) -> str:
-        return f"{self.path}: {self.message}" if self.path else self.message
-
-    def document(self) -> dict[str, Any]:
-        return {
-            "path": self.path,
-            "kind": self.kind,
-            "message": self.message,
-            "fix": self.fix,
-            "allowed": list(self.allowed),
-            "got": self.got,
-            "source": self.source,
-        }
-
-
-class ReconError(Exception):
-    """Base for every error recon raises on purpose.
-
-    ``complete`` is false when checking stopped before every problem was found.
-    """
+class ReconError(GnxError):
+    """Base for every error recon raises on purpose. A class may name a ``fix`` of its own."""
 
     kind: ErrorKind = "unknown"
     fix: str | None = None
@@ -265,19 +237,13 @@ class ReconError(Exception):
         kind: ErrorKind | None = None,
         fix: str | None = None,
         details: dict[str, Any] | None = None,
+        problems: Sequence[Problem] = (),
+        complete: bool = True,
     ) -> None:
-        super().__init__(message)
+        super().__init__(message, fix=fix or self.fix, problems=problems, complete=complete)
         if kind is not None:
             self.kind = kind
-        if fix is not None:
-            self.fix = fix
-        self.details: dict[str, Any] = dict(details or {})
-        self.problems: list[Problem] = []
-        self.complete = True
-
-    @property
-    def message(self) -> str:
-        return str(self.args[0]) if self.args else type(self).__name__
+        self.details = dict(details or {})
 
     def __str__(self) -> str:
         return self.message
@@ -302,14 +268,12 @@ class ConfigError(ReconError, ValueError):
     def __init__(
         self,
         message: str,
-        problems: list[Problem] | None = None,
+        problems: Sequence[Problem] = (),
         *,
         fix: str | None = None,
         complete: bool = True,
     ) -> None:
-        super().__init__(message, fix=fix)
-        self.problems = list(problems or [])
-        self.complete = complete
+        super().__init__(message, fix=fix, problems=problems, complete=complete)
 
 
 class NotFoundError(ReconError, KeyError):

@@ -1,5 +1,73 @@
 # Changelog — recon
 
+## 0.24.0 — 2026-12-24
+
+### Changed (breaking)
+
+- **A subscription's `deliver:` names its deliverer.** `deliver: {command: ...}` is now
+  `deliver: {type: command, command: ...}`; one with no `type:` is a plan problem
+  (`missing_key`) whose fix is the form to write. The other keys are unchanged.
+- `recon.composition.root` takes no `deliverer=`: a test registers a deliverer of its own, as any
+  package does (`recon.open(extensions=[register])`).
+
+### Added
+
+- **`recon.deliverer`, an extension point.** What a changed row is given to is registered through
+  `gnx.extensions`, as a collector type is, with a config type of its own; recon keeps for every
+  deliverer the matching, the cleaning and cutting, the cursor, the attempts, the dead letters
+  and the lock (`docs/reference/extending.md`, CONTRACT.md). `recon types` lists them.
+- **`type: webhook`**: each row is one HTTP POST of its `recon.v1.delivery` document to `url`, to
+  `https` or this machine alone, no redirect followed, bounded in time whatever the receiver
+  does. `secret:` names the key that signs it, `env:NAME` or `file:PATH`, by the Standard
+  Webhooks scheme (`webhook-id`, `webhook-timestamp`, `webhook-signature`). The id is the
+  delivery's, the same when a row is given again.
+- The plan warns `env_unset` and `env_unscheduled` for a variable a `deliver:` names.
+
+### Changed
+
+- A plan whose `subscriptions:` holds an entry that does not parse says `complete: false`.
+- A config type may give a refusal's `fix` in its `PydanticCustomError`'s context, and the plan's
+  problem carries it.
+- **`type_url:` is any versioned type URL of gnx's grammar**: a namespace with a hyphen
+  (`acme-tools.v1.records`), a version such as `v1beta1` and a resource of several segments are taken.
+  Refused, where they were not: version `v0`, and a segment that is a component kind's name
+  (`capability`, `skill`, `flow`, `agent`).
+- An extension that registers a `config` which lets unknown keys through is refused whole, by the
+  registry, where that one entry was left out.
+
+### Fixed
+
+- **A source's `timeout:` bounds a send whose headers come a byte at a time.** Each byte began
+  the read timeout again until the headers ended, so a source could hold each of a request's
+  three sends for as long as it liked: 16 s for `timeout: 0.5` and headers that took 4 s, now
+  4.5 s, 3 s of it the waits between the sends. The bound is now on the whole send, looking the
+  host up and every redirect included, for every collector that asks over HTTP, and for an `sse`
+  stream until its headers have come.
+- **What is kept of a subscription that cannot be read is an error**, naming the file and the way out.
+  A state file cut short was read as nothing acked, so every row kept was given again and the failing
+  row's attempts began again. `recon status` warns of one (`subscription_unreadable`), and a delivery
+  goes on to the next subscription.
+- **Nothing is given once `deliver.deadline` has passed.** A row found after it was given with a
+  millisecond to take it, which cost a healthy row an attempt, and so was the summary of a count the
+  deadline had ended. Counting the rest now takes at most half the time left, so what it counted can
+  be given.
+- **`deliver.timeout` and `deliver.deadline` are bounded as a source's `timeout` is**: `1e12` planned,
+  and then failed every delivery with an `OverflowError`.
+
+## 0.23.0 — 2026-12-24
+
+### Changed
+
+- **recon no longer depends on matrix.** Its extension points are on gnx's registry, so installing a
+  collector installs no agent runtime. The three flow members (`recon.v1.component.plan`, `collect`,
+  `changes`) still register at matrix's points, from a module that only a matrix session loads.
+- **An extension imports `Problem` from `gnx.problems`**, not from `recon.extension` or `recon`: it is
+  the one record every component shares, a pydantic model built by keyword
+  (`Problem(path=..., kind=..., message=...)`), its `kind` required.
+- **`ReconError` is a `gnx.errors.GnxError`.** Its `problems` is a tuple.
+- **A session's registry is closed once its extensions have registered**: one that kept the registry
+  and registers later is refused.
+
 ## 0.22.0 — 2026-12-18
 
 ### Changed

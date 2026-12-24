@@ -5,13 +5,13 @@
    imports only what its layer allows, relative imports resolved. The core reaches pydantic,
    a named set of the standard library and itself, and never the filesystem, a process, a
    socket or a builtin ``open``; a port reaches domain types and no other port; an adapter
-   reaches the domain and no other adapter; the Claude Agent SDK, hardline, YAML and
+   reaches the domain and no other adapter; the Claude Agent SDK, hardline and
    rich-click are each named by one file, and OpenTelemetry by the otel observer and the
    root's telemetry module alone. Each rule has a planted violation below, so a rule that
    stopped biting fails here.
-2. **Type URLs** are dot-separated, and their grammar has one owner, ``matrix.domain.ids``:
+2. **Type URLs** are dot-separated, and their grammar has one owner, ``gnx.type_urls``:
    no source text holds a type URL in the retired slash form (``<namespace>.v<N>/``, any
-   version), and nothing outside ``ids`` splits a string on ``/``.
+   version), and nothing here splits a string on ``/``.
 3. **The command line** reaches matrix through ``import matrix`` and the names in
    ``matrix.__all__`` alone, so what it can do, a program can do with the declared names.
 4. The API reference, and the names CONTRACT.md promises, agree with ``matrix.__all__``.
@@ -161,14 +161,12 @@ def test_a_layer_whose_file_moved_leaves_the_tree_unjudged(tree: Path) -> None:
 
 
 def _type_url_surgery(src: Path) -> list[str]:
-    """Each slash-form type URL in the source text, and each split on ``/`` outside ids."""
+    """Each slash-form type URL in the source text, and each split on ``/``."""
     found: list[str] = []
     for path in sorted(src.rglob("*.py")):
         rel = path.relative_to(src).as_posix()
         text = path.read_text(encoding="utf-8")
         found.extend(f"{rel}: {m.group(0)!r}" for m in SLASH_TYPE_URL.finditer(text))
-        if rel == "domain/ids.py":
-            continue
         for node in ast.walk(ast.parse(text)):
             if (
                 isinstance(node, ast.Call)
@@ -190,7 +188,7 @@ def test_no_type_url_is_written_or_split_by_slash() -> None:
     ("rel", "line"),
     [
         # Ids of any version, and slashes split off by hand: not only the literal ".v1/".
-        ("domain/ids.py", 'LEGACY = "matrix.v2/agent-step"'),
+        ("domain/points.py", 'LEGACY = "matrix.v2/agent-step"'),
         ("adapters/_in/skill.py", '# see acme.v1beta2/review'),
         ("composition/builtins.py", 'namespace, _, rest = "a/b".partition("/")'),
         ("adapters/_out/runtime/mock.py", 'PARTS = "a/b".rsplit("/", 1)'),
@@ -252,6 +250,6 @@ def test_the_names_the_contract_promises_are_exported() -> None:
     section = text[start : text.index("\n## ", start + 1)]
     named = {
         name.split(".")[0] for name in re.findall(r"^\| `([A-Za-z_.]+)` \|", section, re.M)
-    } - {"gnx"}  # `gnx.extensions`, the entry-point group, is no name
-    assert {"Component", "Context", "Inputs", "Registry", "NEEDS"} <= named, named
+    } - {"gnx"}  # `gnx.registry` and the `gnx.extensions` group are gnx's, not matrix's names
+    assert {"Component", "Context", "Inputs", "NEEDS"} <= named, named
     assert named <= set(matrix.__all__), named - set(matrix.__all__)

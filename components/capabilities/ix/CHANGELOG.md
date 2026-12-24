@@ -1,5 +1,124 @@
 # Changelog — ix
 
+## 0.13.0 — 2026-12-24
+
+### Added
+
+- **Fuzzing: the genre `fuzz`.** Each trial is one campaign, a search from a seed of its own for an
+  input that breaks a property. Its verdicts are its own: `falsified` (exit 17, a new code), once an
+  input breaks the property every one of the 5 times it is run again alone, or the program under test
+  dies in two campaigns; `not falsified` (exit 0), with the one-sided 95% upper limit
+  on the chance that one such campaign finds something, for each probe alone; and `inconclusive`. It
+  never says `holds`. `ix plan` says what a clean run could show before it runs.
+  - Probes: `property` (a Hypothesis test, by the project's own pytest), `api-fuzz` (Schemathesis,
+    against a subject that offers `url`), `fuzz-target` (a program that keeps libFuzzer's protocol).
+    The last has been run only against a small program that keeps the protocol, not against a target
+    built with libFuzzer, Atheris or cargo-fuzz.
+  - Sensor `counterexample` (`property_held`, `distinct_failures`, `inputs_tried`) and subject
+    `code`, for code that nothing has to start.
+- **Inspect AI's tasks as trials**: subject `inspect`, probe `inspect-sample`, sensor
+  `inspect-score`. One trial is one sample, run once by Inspect in the task's own environment. A
+  scorer not known to call no model is read as judged, and never decides; the model under test never
+  grades itself; a `local` sandbox is refused unless the subject names it. ix depends on none of
+  Inspect, Hypothesis and Schemathesis.
+- **A command's wall time**: the `command` probe keeps `duration_s` in its `output`, and the new
+  sensor `wall-time` reads it as `wall_time`, in ms. `timing` still reads a load probe alone.
+- **Every facet is a closed, versioned record** (`ix.extension.Facet`; `FACETS`: `load`, `output`,
+  `response`, `usage`, `campaign`, `inspect_scores`), and the run holds what a probe returns to those
+  its registration offers. What does not fit is the harness's failure (`facet`).
+- **`ix plan` lists what waits for a trial** (`Waits`, `waits` in `--json`): each entry with an option
+  that holds what only a trial fills. Everything else about the entry is checked at `validate`, for
+  every combination of the factors' levels.
+- `ix --skill -r types` and `ix types --json` give each type's options as its config has them, in the
+  document as a JSON schema.
+- A subject or an environment may say `fresh`, that a trial leaves nothing in it for the next.
+- `ix --skill -r fuzzing` and `ix --skill -r inspect`, a how-to for each, and three examples with
+  something to find: `examples/fuzz-function`, `examples/fuzz-api`, `examples/inspect-solvers`.
+
+### Changed (breaking)
+
+An adapter's options are a pydantic model, and one registration says everything ix knows of an
+adapter. The option language of the kind files is gone, and with it the files.
+
+- **An entry says `type:`, where it said `kind:`.** `type: process`, in every subject, probe, sensor
+  and environment, and in a probe file's frontmatter. An experiment that still says `kind:` gets one
+  error that shows the new form.
+- **Every experiment registered before must be registered again.** The design is frozen under another
+  form (`ix.v2.registered-design`), so an older registration cannot be compared: `plan`, `register`,
+  `deviations` and `run` refuse it, saying so. Move the old `*.registration.json` away and
+  `ix register` the experiment. A run recorded before is listed by `ix runs`; `report` and
+  whatever else reads its design refuse it, and it is read with the ix that wrote it.
+- **`ix kinds` is `ix types`, and `ix.kinds()` is `ix.types()`.** `--json` prints `ix.v1.types`:
+  `types`, `unusable` (with why) and `quarantined`. It takes no `--lab`. `ix --skill -r kinds` is
+  `-r types`. `ix.Kind`, `ix.Kinds` and the records of `ix.domain` for each family are gone;
+  `ix.Types` and the specs (`SubjectSpec`, `ProbeSpec`, `SensorSpec`, `EnvironmentSpec`) are what
+  there is.
+- **An adapter is built with its config** (`Adapter(config, **needs)`), and no member of a port takes
+  options any more: `reach(name, *, base)`, `apply(target, *, seed)`, `budget_s()`, `watch(target)`,
+  `sense(interaction, *, truth)`, `up(*, base, scope)`, `requirements(*, base)`, `review(around)`,
+  `model_calls()`, `stand_in()`, `reads_spans()`. A subject and a probe are built for each trial, so
+  what one keeps does not outlive it. `ix.extension`'s docstring holds a whole sensor to copy.
+- **A problem or a warning inside an option is at its own path**: `subjects.agent.loop.prompt`,
+  `environment.services.db.command`, where a placeholder in either was said of the whole `loop` or
+  `services`. Of a loop, `prompt` and `until` alone are prompt text: a `{name}` nothing fills in its
+  `rounds` is refused, as in any other option.
+- **The registration is the declaration**: `config=` is the closed model (`gnx.config.Config`), and
+  `declares=` the spec of the port. The entry-point group `ix.kind` is gone; so is a lab's `kinds/`
+  folder, where a type could be declared with no adapter.
+- **A genre is registered at `ix.genre`**, a point like the others, as what gives its YAML file; the
+  entry-point group `ix.genre` is gone. A lab's `genres/` folder is read as it was.
+- **Options are held to their types more strictly.** `"8"` and `8.0` are no integers, and `true` in a
+  command is no text. A value a factor fills is checked at `validate` for every cell, where a wrong
+  one used to fail its trials; so are an Inspect `sample` that names several, a judge with no rubric,
+  and a `mutant` probe beside a subject that is no `test-suite`.
+- **A default time is shown in seconds**, whatever unit it is written in: the `memory` sensor's
+  `interval` is `0.2s` in a plan and a registration.
+- **Problem kinds**: `kind_unfit` is `type_unfit`, `kind_unimplemented` is `adapter_unbuildable`, and
+  `kind_rejected` is `extension_refused`, an extension that could not be loaded. `kind_invalid` is
+  gone. A judge that names two runtimes is one problem, at `agent_runtime`. In the plan,
+  `unimplemented` is `unbuildable`.
+- An event and a span name the environment's `type` (`ix.environment.type`), and a run's record keeps
+  a sensor's files under its type (`sensors.outcome.graders`).
+- **`Respondent.answer` takes one `Asked`** (the prompt, the canned reply, the `Feedback` tests, the
+  files to collect), and returns facets.
+- `ix.extension` no longer has `SubjectConfig`, `ProbeConfig`, `EnvironmentConfig`, `SelectedSensor`,
+  `seconds`, `duration_of` and `arrivals`: a config's field has the type (`Duration`, `Rate`).
+
+### Changed
+
+- **A subject whose program ends during a probe fails with the reason `died`**, not `exited`, which now
+  means only that it ended before it was up.
+- **`Outcome` and `VerdictForm` have new values** (`falsified`, `not falsified`; `falsify`), and
+  `ix.v1.report` has `analysis.findings[].searches`, `ix.v1.design` `shared`. A reader that matches
+  every outcome meets two it does not know, on a `fuzz` run alone.
+- **`ix.Problem` and `ix.extension.Problem` are `gnx.problems.Problem`**, the one record every
+  component shares. `ix.extension.problem` still makes one, and refuses a kind ix does not have.
+- **`IxError` is a `gnx.errors.GnxError`.** An adapter that builds a runtime catches `GnxError` where
+  it caught `matrix.MatrixError`.
+- **An agent runtime's config type says what its sessions do** (`capabilities()`), and a runtime
+  declares itself a stand-in with `declares=matrix.RuntimeSpec(stand_in=True)`, as matrix 0.14 asks.
+  `Runtimes` answers as it did.
+- **`Root(registry=...)` closes the registry it is given.** Register your adapters first.
+- Requires matrix 0.14 and gnx 0.4.
+
+### Removed
+
+- **The probe `inspect-task`**, which was declared and never had an adapter. An experiment that
+  named it could be planned and never run; `inspect-sample` is what runs.
+
+### Fixed
+
+- **An edit to what a registered run reads is a deviation** where it was not: the script of a
+  `process` environment's service, and the first file a `*` matches when it matched none before.
+- **A prompt that asks nothing is refused**: a probe file with no text after its frontmatter was valid,
+  and put an empty prompt.
+- The judge in `docs/how-to/evaluate-an-agent.md` is YAML that parses: its rubric ends in a question
+  mark, which a plain value inside braces may not.
+- `ix mutants sample` puts a space between a census and the source it came from.
+- **A header named `x-...` is in the probes' digest and the plan's.** Every key starting with `x-` was
+  left out as a note, at any depth, so changing the header `x-mode` a probe sends moved neither. A
+  note is now one that sits beside an entry's options; one inside an option is digested.
+
 ## 0.12.0 — 2026-12-18
 
 ### Changed

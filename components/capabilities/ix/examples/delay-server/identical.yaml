@@ -11,19 +11,19 @@ genre: compare
 
 subjects:
   baseline:
-    kind: process
+    type: process
     command: [python3, server.py, --port, "18473", --delay-ms, "40"]
     url: "http://127.0.0.1:18473"
     ready: "http://127.0.0.1:18473/healthz"
   candidate:
-    kind: process
+    type: process
     command: [python3, server.py, --port, "18473", --delay-ms, "40"]
     url: "http://127.0.0.1:18473"
     ready: "http://127.0.0.1:18473/healthz"
 
 probes:
   - id: get
-    kind: http-load
+    type: http-load
     target: "{url}/work"
     load_model: closed
     concurrency: 4

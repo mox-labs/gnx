@@ -420,11 +420,11 @@ class StreamStatus(Document):
 
 
 class SubscriptionFailing(Document):
-    """The row a subscription's command failed last, by its ``id``: how many times, and why
-    (what the command said, cleaned). It is given again at the next delivery, and set aside as
-    a dead letter once it has failed ``deliver.attempts`` times. ``error`` is what the
-    command said (its stderr, cleaned), which may quote the row it was given: **untrusted**,
-    as the row is (Vector, review N2)."""
+    """The row a subscription failed to give last, by its ``id``: how many times, and why. It
+    is given again at the next delivery, and set aside as a dead letter once it has failed
+    ``deliver.attempts`` times. ``error`` is what was said of the failure, cleaned (a command's
+    stderr, a receiver's answer), which may quote the row given: **untrusted**, as the row is
+    (Vector, review N2)."""
 
     id: str
     attempts: int
@@ -434,8 +434,9 @@ class SubscriptionFailing(Document):
 class SubscriptionStatus(Document):
     """A subscription of a mission: the ``output`` it reads, whether the config declares it
     (one it no longer does is listed while something is kept of it, which ``recon unsubscribe``
-    removes), the cursor it acked last (null: nothing yet, so it reads from the first archive)
-    and when, the row its command failed last, and how many dead letters it keeps."""
+    removes), the cursor it acked last (null: nothing yet, so it reads from the first archive, or
+    a ``subscription_unreadable`` warning says what is kept cannot be read) and when, the row that
+    failed last, and how many dead letters it keeps."""
 
     name: str
     output: str | None
@@ -468,18 +469,18 @@ class SubscriptionDocument(Document):
     dead_letters: int = 0
 
 
-#: What a delivery gives a command: one change row, or one row counting the rows past
+#: What a delivery gives: one change row, or one row counting the rows past
 #: ``deliver.max_per_tick`` that it gives together.
 DeliveryKind = Literal["change", "summary"]
 
 
 class Delivery(Document):
-    """What a subscription's command is given on its standard input, as one JSON line: one
-    change row (``kind: change``), or one row that counts the rest of a delivery's rows
-    (``kind: summary``), so a burst of changes is a few runs of the command, never one a
-    change.
+    """What a subscription's deliverer is given (a command on its standard input, as one JSON
+    line; a webhook as its request's body): one change row (``kind: change``), or one row that
+    counts the rest of a delivery's rows (``kind: summary``), so a burst of changes is a few
+    deliveries, never one a change.
 
-    ``id`` names it: a change's is its row's (``recon.v1.changes-since``), so a command given
+    ``id`` names it: a change's is its row's (``recon.v1.changes-since``), so a receiver given
     it twice (delivery is at least once) drops it by its ``id``; a summary's is a digest of the
     first and last row it counts. ``key`` and ``fields`` are the source's content, **untrusted**
     (their schema says so), each string cleaned of a terminal's escapes, bidirectional
@@ -512,8 +513,8 @@ class DeliveryRun(Document):
     """One delivery of one subscription: how many rows it gave one at a time and acked
     (``delivered``), how many it gave as one counted row (``coalesced``), how many it set aside
     after their last attempt (``dead_lettered``), the cursor acked after it, and whether rows
-    are left for the next delivery (``more``: its deadline, or a row its command failed,
-    stopped it). ``skipped_by: busy`` when another consumer held the subscription."""
+    are left for the next delivery (``more``: its deadline, or a row that failed, stopped
+    it). ``skipped_by: busy`` when another consumer held the subscription."""
 
     subscription: str
     output: str
@@ -523,14 +524,14 @@ class DeliveryRun(Document):
     skipped_by: Literal["busy"] | None = None
     cursor: str | None = None
     more: bool = False
-    #: The row its command failed this time, to be given again at the next delivery.
+    #: The row that failed this time, to be given again at the next delivery.
     failing: SubscriptionFailing | None = None
     retired_range: WindowRange | None = None
 
 
 class DeliverDocument(Document):
     """A delivery of a mission's subscriptions that have ``deliver:``: one run each, in config
-    order. A row a command failed is a warning (``delivery_failed``, or
+    order. A row that failed is a warning (``delivery_failed``, or
     ``delivery_dead_lettered`` once set aside), never the delivery's failure: the rest go on."""
 
     schema_: Literal["recon.v1.deliver"] = Field(default="recon.v1.deliver", alias="schema")
@@ -813,23 +814,35 @@ class ConverterInfo(Document):
     media_types: list[str]
 
 
+class DelivererInfo(Document):
+    """One deliverer a subscription's ``deliver:`` may name as ``type:``: whose it is
+    (``origin``), what it does, and the JSON Schema of the keys it takes there beyond recon's
+    own (``config``)."""
+
+    type: str
+    origin: str
+    summary: str = ""
+    config: dict[str, Any]
+
+
 class TypesDocument(Document):
     """What a mission may name: every collector type installed or given, every source kind,
     every transform (as a normalize spec names it, ``$name``), every converter a body's media
-    type picks, and what failed to load."""
+    type picks, every deliverer, and what failed to load."""
 
     schema_: Literal["recon.v1.types"] = Field(default="recon.v1.types", alias="schema")
     collectors: list[TypeInfo]
     sources: list[SourceKindInfo]
     transforms: list[str]
     converters: list[ConverterInfo] = []
+    deliverers: list[DelivererInfo] = []
     broken: list[BrokenPluginInfo] = []
 
 
 class SchemaDocument(Document):
     """The JSON Schema of a mission's config, ``recon.v1.mission-config``: the keys recon reads
-    in every mission. A collector entry's and a source's own keys are their type's
-    (``recon types --json`` gives each one's schema), so they are open here."""
+    in every mission. A collector entry's, a source's and a ``deliver:``'s own keys are their
+    type's (``recon types --json`` gives each one's schema), so they are open here."""
 
     schema_: Literal["recon.v1.mission-config"] = Field(
         default="recon.v1.mission-config", alias="schema"

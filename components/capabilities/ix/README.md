@@ -7,15 +7,16 @@ or `inconclusive`. The exit code is the verdict, so a run can gate a merge.
 
 Questions it answers: does the right skill fire for a real ask and stay quiet for a decoy;
 does an extra review round make an agent's code pass its tests more often; is the new build
-no slower than the old one; do my tests fail when the code is wrong.
+no slower than the old one; do my tests fail when the code is wrong; can any input break this
+function.
 
 ## Install
 
 ```bash
 # the ix command
-uv tool install "git+https://github.com/mox-labs/gnx@ix-v0.12.0#subdirectory=components/capabilities/ix"
+uv tool install "git+https://github.com/mox-labs/gnx@ix-v0.13.0#subdirectory=components/capabilities/ix"
 # the library, in a project
-uv add "ix @ git+https://github.com/mox-labs/gnx@ix-v0.12.0#subdirectory=components/capabilities/ix"
+uv add "ix @ git+https://github.com/mox-labs/gnx@ix-v0.13.0#subdirectory=components/capabilities/ix"
 ```
 
 ix is installed from this repository at its release's tag. It is on no package index, and
@@ -41,6 +42,8 @@ What runs where:
 | The first run below, a dry run of your own experiment | nothing: no model is called |
 | Testing a test suite (mutation) | the suite's pytest and pytest-cov, and [ix-cosmic-ray](../ix-cosmic-ray/README.md) |
 | Comparing two builds of a service | `k6` on `PATH` |
+| Searching for an input that breaks code (`fuzz`) | the tool, in the code's own environment: Hypothesis, Schemathesis, or a target that keeps libFuzzer's protocol |
+| Running an Inspect AI task's samples | Inspect, in the task's own environment, with what its model provider needs |
 | Evaluating a real agent | a runtime that calls a model: `claude-sdk` needs the Claude Code CLI and its credentials, and each session costs what the provider charges |
 
 ## A first run, offline
@@ -61,7 +64,7 @@ ix run examples/harness-integrity --exploratory
 many model calls it may start:
 
 ```
-harness-integrity  evaluate (ix.v1.genre.evaluate)  plan 6dd748c91fb1
+harness-integrity  evaluate (ix.v1.genre.evaluate)  plan 2d65f52d17bd
 Question:     Do the function-test and outcome sensors grade answers of known worth as they should?
 Decides:      canned has tests_passed >= 0.5
 Verdict:      holds / fails / inconclusive
@@ -74,7 +77,7 @@ Model calls:  none: each entry that calls one is on a stand-in
 ```
 
 Below it, a `Design` table lists every value the run will use and where it came from: the
-experiment, the genre, the kind, or ix. `--exploratory` runs an experiment that is not
+experiment, the genre, the entry's type, or ix. `--exploratory` runs an experiment that is not
 registered and gives no verdict. The run takes a second, and its record lands beside the
 experiment, in `examples/harness-integrity/.ix/runs/<run id>/` (every run of an experiment
 goes to its `.ix/runs/`):
@@ -105,7 +108,7 @@ is what a dry run is for: checking the grading before a model is paid for.
 | Line | What it says |
 |---|---|
 | `Decides` | the claim, in the experiment's words |
-| `Verdict` | `holds`, `fails` or `inconclusive`; or `none` and why (a dry run, an exploratory run, a genre that gives estimates) |
+| `Verdict` | `holds`, `fails` or `inconclusive`; for a search, `falsified`, `not falsified` or `inconclusive`; or `none` and why (a dry run, an exploratory run, a genre that gives estimates) |
 | `Shows` | what the evidence shows in plain words, in the direction it points |
 | `Findings` | each decision: the estimate or difference, its 95% interval, the method, `n`, and the level it was decided at |
 | `Estimates`, `Calibration` | every metric per subject; the control compared with itself, as a check that the machine held still |
@@ -114,7 +117,8 @@ is what a dry run is for: checking the grading before a model is paid for.
 | `Record` | the run's directory: every trial, reading and model session, one JSON line each |
 | `Exit`, `Next` | the exit code, what it means, and what to do next for this run |
 
-A gated run exits 0 when the verdict holds, 10 when it fails and 11 when it is inconclusive.
+A gated run exits 0 when the verdict holds, 10 when it fails and 11 when it is inconclusive; a
+search exits 17 when it falsified, and 0 when it did not.
 An unregistered run is refused (15) unless it is exploratory; a registered run that a mock
 answered exits 16, never 0. [Output and exit codes](docs/reference/output.md) has every code.
 
@@ -130,13 +134,13 @@ question: Does the agent write a correct merge(intervals) at least 80% of the ti
 genre: evaluate
 subjects:
   agent:
-    kind: agent-session
+    type: agent-session
     runtime: claude-sdk
     model: haiku
     tools: []
 probes:
   - id: merge
-    kind: prompt
+    type: prompt
     prompt: Write a Python function merge(intervals) that merges overlapping intervals.
     truth:
       function_name: merge
@@ -183,6 +187,8 @@ whether a skill fires, tool use, your own graders and a judge.
 | [Evaluating an agent](docs/how-to/evaluate-an-agent.md) | an agent evaluation end to end |
 | [Comparing two builds of a service](docs/how-to/compare-two-services.md) | latency under load, and gating a release with `regress` |
 | [Testing a test suite](docs/how-to/test-a-test-suite.md) | mutation testing: do the tests fail when the code is wrong |
-| [Documentation index](docs/index.md) | every reference page: terms and commands, genres, kinds, runs and the record, the verdict's method, settings, the library, output |
+| [Searching for a counterexample](docs/how-to/search-for-a-counterexample.md) | fuzzing a function, an API or a parser, and what a clean search shows |
+| [Running Inspect AI's tasks](docs/how-to/run-inspect-tasks.md) | an Inspect task's samples as trials, under a design |
+| [Documentation index](docs/index.md) | every reference page: terms and commands, genres, types, runs and the record, the verdict's method, settings, the library, output |
 | `ix --skill` | the guide an agent reads, for the installed version; `-r NAME` prints one of its references |
 | [CHANGELOG.md](CHANGELOG.md), [SECURITY.md](SECURITY.md), [CONTRACT.md](CONTRACT.md) | what changed; what ix reads, writes, starts and sends; what each published surface promises |

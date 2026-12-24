@@ -4,21 +4,28 @@ Each hides a decision that changes: how a subject is started and stopped (:class
 which tool applies a stimulus (:class:`Probe`), how a measurement is taken
 (:class:`Sensor`), and what is brought up around the subjects (:class:`Environment`).
 :class:`Scope` is all ix assumes of whatever runs its work. The rest are optional, so an
-adapter need not answer what it cannot tell: a subject or a sensor may also be a
-:class:`Review` and a :class:`StandIn`, any adapter a :class:`Preflight` and a
-:class:`ModelCalls`, an environment a :class:`Liveness`, and a scope :class:`Traced` and
-:class:`Recorded`. Without one there is
-nothing to check, to stand in, to trace or to name, and the run proceeds. A sensor may also be
-a :class:`SpanReader`, so a run keeps the spans it reads. A kind's options,
-facets and metrics are data (:mod:`ix.domain.kind`), not part of these ports.
+adapter need not answer what it cannot tell: any adapter may also be a :class:`Review`, a
+:class:`Preflight`, a :class:`StandIn` and a :class:`ModelCalls`, a sensor a
+:class:`SpanReader`, an environment a :class:`Liveness`, and a scope :class:`Traced` and
+:class:`Recorded`. Without one there is nothing to check, to stand in, to trace or to name, and
+the run proceeds.
 
-The four kind ports are runtime-checkable: each is the port of its family's extension point,
-so a class registered there that lacks one of its members is refused when it is registered,
-and whatever a factory builds is held to it when it is built.
+**An adapter is built with its config**, the options of one entry as its own model
+(:mod:`ix.domain.config`), so none of its members is given an option. An environment and a
+sensor are built once for a run; a subject and a probe for each trial, since a cell, or what the
+subject offers, may fill their options: what one of these keeps does not outlive its trial.
 
-Each port is named for what it is to a run; what an experiment writes for one is its config
-(:class:`~ix.domain.experiment.SubjectConfig`, ``ProbeConfig``, ``SensorConfig``,
-``EnvironmentConfig``): the kind, a registered type, and that kind's options.
+**An adapter is asked about an entry before any trial** (a review, a preflight, a count of model
+calls), once for each cell that fills its options differently. Its config is then as its trials
+will have it, but for what only a trial fills, a service's address or a process's id: an option
+that waits for one holds the text that was written (``{db.url}``), and every other brace in the
+config is doubled, so that a :func:`~ix.domain.placeholders.placeholders` it finds is always one
+that waits. What an adapter cannot tell yet it leaves out. If it raises on such a config, the
+entry is one of those the plan says wait.
+
+The four ports are runtime-checkable: each is the port of its extension point, so a class
+registered there that lacks one of its members is refused when it is registered, and whatever a
+factory builds is held to it when it is built.
 
 **Contracts the signatures do not show.**
 
@@ -40,9 +47,9 @@ if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable, Mapping, Sequence
     from contextlib import AbstractAsyncContextManager, AbstractContextManager
 
-    from ix.domain.design import SelectedSensor
-    from ix.domain.experiment import EnvironmentConfig, ProbeConfig, SubjectConfig
-    from ix.domain.problem import Problem
+    from gnx.problems import Problem
+
+    from ix.domain.facets import Facet
     from ix.domain.run import Bindings, Interaction, Target
 
 #: What a sensor returns for one metric of one trial: a boolean, a number, each statistic
@@ -150,14 +157,9 @@ class Traced(Protocol):
 class Subject(Protocol):
     """Brings one subject up for one trial and takes it down again."""
 
-    def reach(
-        self, name: str, subject: SubjectConfig, *, base: str
-    ) -> AbstractAsyncContextManager[Target]:
-        """Bring the subject up and yield how to address it; release it on exit.
-
-        ``subject`` has its options as carried out, each default its kind declares for one
-        left out among them, filled in for the trial's cell.
-        """
+    def reach(self, name: str, *, base: str) -> AbstractAsyncContextManager[Target]:
+        """Bring the subject the experiment calls ``name`` up and yield how to address it;
+        release it on exit. ``base`` is the directory its relative paths resolve against."""
         ...
 
 
@@ -181,13 +183,10 @@ class Preflight(Protocol):
     this host, each checked before anything starts. ``ix plan`` lists them with whether each
     holds, and ``ix run`` refuses to start while one does not."""
 
-    def requirements(self, options: Mapping[str, Any], *, base: str) -> Sequence[Requirement]:
-        """What carrying out an entry whose options are ``options`` needs of this host, each
-        checked now. ``base`` is the directory the experiment's relative paths resolve
-        against. It is asked once for each cell's options, as carried out (each default
-        its kind declares for one left out among them), a factor's ``{name}`` filled in;
-        a requirement that depends on a placeholder only a trial fills (an environment's
-        binding, ``{db.url}``) is left out: it is told when the trial starts."""
+    def requirements(self, *, base: str) -> Sequence[Requirement]:
+        """What carrying the entry out needs of this host, each checked now. ``base`` is the
+        directory the experiment's relative paths resolve against. A requirement that depends
+        on an option that waits is left out: it is told when the trial starts."""
         ...
 
 
@@ -198,106 +197,114 @@ class ModelCalls(Protocol):
     An adapter that may call a model (one that needs ``runtimes`` or ``judge_models``) and is
     not a ``ModelCalls`` is listed as not counted."""
 
-    def model_calls(self, options: Mapping[str, Any]) -> int:
-        """The most model calls one trial of an entry whose options are ``options`` starts:
-        each agent session, model call or judge's agent run once, however many model
-        requests it makes inside; 0 on a stand-in, which calls no model. ``options`` are as a
-        preflight's are, for one cell. Asks nothing of the host; raises for options it cannot
+    def model_calls(self) -> int:
+        """The most model calls one trial of the entry starts: each agent session, model call
+        or judge's agent run once, however many model requests it makes inside; 0 on a
+        stand-in, which calls no model. Asks nothing of the host; raises for options it cannot
         count, which leaves the entry not counted."""
         ...
 
 
 @dataclass(frozen=True)
+class Beside:
+    """Another entry of the experiment, as a :class:`Review` sees it."""
+
+    #: Where it is written: ``probes.0``, ``sensors.1``.
+    where: str
+    #: Its type URL.
+    type: str
+    #: Its config; None when its options are not one, which is reported where they are written.
+    config: Any = None
+    #: The metrics the experiment reads from it, for a sensor.
+    metrics: tuple[str, ...] = ()
+    #: Whether it reads the spans a trial leaves in this process, for a sensor: a subject that
+    #: runs in another leaves none.
+    reads_spans: bool = False
+    #: Its id and the truth it is measured against, for a probe.
+    id: str = ""
+    truth: Mapping[str, Any] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
 class Surroundings:
-    """An entry of the experiment as a :class:`Review` sees it: where it is written
+    """What is around an entry a :class:`Review` reads: where the entry is written
     (``subjects.agent``, ``sensors.0``), the directory its relative paths resolve against,
-    every sensor a run would use with its options, and every probe with where it is
-    written (``probes.0``, or ``probes.<id>`` for a probe read from a file)."""
+    every sensor a run would use and every probe."""
 
     path: str
     base: str
-    sensors: tuple[SelectedSensor, ...] = ()
-    probes: tuple[tuple[str, ProbeConfig], ...] = ()
+    sensors: tuple[Beside, ...] = ()
+    probes: tuple[Beside, ...] = ()
 
 
 @runtime_checkable
 class Review(Protocol):
-    """Optional for a :class:`Subject` or a :class:`Sensor`: what is wrong with how an entry
-    is written that only its adapter can tell, from the experiment alone: an option the
-    runtime it names would refuse, a setting that leaves a sensor nothing to observe. It
-    asks nothing of the host (that is a :class:`Preflight`'s), so what it finds is a problem
-    with the experiment, and ``validate`` reports it."""
+    """Optional for any adapter: what is wrong with how an entry is written that only its
+    adapter can tell, from the experiment alone: an option the runtime it names would refuse, a
+    setting that leaves a sensor nothing to observe. It asks nothing of the host (that is a
+    :class:`Preflight`'s), so what it finds is a problem with the experiment, and ``validate``
+    reports it."""
 
-    def review(self, options: Mapping[str, Any], around: Surroundings) -> Sequence[Problem]:
-        """Every problem with the entry whose options are ``options`` (as carried out, each
-        default its kind declares filled in), each ``path`` dotted from the experiment's
-        root; none when its options are of the wrong shape, which the kind's declaration
-        reports."""
+    def review(self, around: Surroundings) -> Sequence[Problem]:
+        """Every problem with the entry, each ``path`` dotted from the experiment's root."""
         ...
 
 
 @dataclass(frozen=True)
 class StoodIn:
-    """An entry's options rewritten to run on a stand-in, and a note for each thing changed
-    or set aside on the way."""
+    """What puts an entry on a stand-in: the options written in place of its own, those taken
+    away, and a note for each thing changed or set aside on the way."""
 
-    options: Mapping[str, Any]
+    options: Mapping[str, Any] = field(default_factory=dict)
+    without: tuple[str, ...] = ()
     notes: tuple[str, ...] = ()
 
 
 @runtime_checkable
 class StandIn(Protocol):
-    """Optional for a :class:`Subject`, :class:`Probe` or :class:`Sensor`: the same entry
-    on a stand-in that touches no model, for a dry run, which checks the harness and never
-    the subject. A subject without one cannot be dry run."""
+    """Optional for any adapter: the same entry on a stand-in that touches no model, for a dry
+    run, which checks the harness and never the subject. A subject without one cannot be dry
+    run."""
 
-    def stand_in(self, options: Mapping[str, Any]) -> StoodIn: ...
+    def stand_in(self) -> StoodIn: ...
 
 
 @runtime_checkable
 class Probe(Protocol):
     """Applies one stimulus to a target."""
 
-    def budget_s(self, options: Mapping[str, Any]) -> float | None:
+    def budget_s(self) -> float | None:
         """The longest one application may take before it is a harness timeout; None for
         no bound."""
         ...
 
-    async def apply(
-        self, options: Mapping[str, Any], target: Target, *, seed: int
-    ) -> Mapping[str, Mapping[str, Any]]:
-        """Apply the stimulus and return what it left behind, by the facet the probe kind
-        offers. ``options`` are the probe's as carried out (each default its kind declares
-        for one left out among them), with every placeholder filled in for this trial, and
-        each option its kind declares a ``path``, and each directory a ``command`` is
-        ``within``, resolved against the experiment's directory. ``seed`` is the trial's own,
-        drawn from the registered seed: a probe kind that makes a random choice (a sampled
-        payload, a jittered arrival) draws it from ``seed``, so a rerun of the plan applies
-        the same stimulus. One that chooses nothing ignores it."""
+    async def apply(self, target: Target, *, seed: int) -> Mapping[str, Facet]:
+        """Apply the stimulus and return what it left behind, each facet its registration
+        offers by name. Every path :class:`~ix.domain.config.Files` marks in its config, and
+        every directory another option is within, is resolved against the experiment's.
+        ``seed`` is the trial's own, drawn from the registered seed: a probe that makes a
+        random choice (a sampled payload, a jittered arrival) draws it from ``seed``, so a
+        rerun of the plan applies the same stimulus. One that chooses nothing ignores it."""
         ...
 
 
 @runtime_checkable
 class Sensor(Protocol):
-    """Measures: during the probe when it must (``watch``), from the interaction after."""
+    """Measures: during the probe when it must (``watch``), from the interaction after. The
+    paths in its config are resolved as a probe's are."""
 
-    def watch(
-        self, target: Target, options: Mapping[str, Any]
-    ) -> AbstractAsyncContextManager[dict[str, Any]] | None:
+    def watch(self, target: Target) -> AbstractAsyncContextManager[dict[str, Any]] | None:
         """Watch the target while the probe runs, or return None when there is nothing to
         watch. What the context yields is complete once the context has exited, and is
-        stored in the interaction under this sensor's kind."""
+        stored in the interaction under this sensor's type."""
         ...
 
     async def sense(
-        self, interaction: Interaction, *, truth: Mapping[str, Any], options: Mapping[str, Any]
+        self, interaction: Interaction, *, truth: Mapping[str, Any]
     ) -> Mapping[str, Measured] | Sensed:
         """This sensor's metrics for one interaction, by metric name, or a :class:`Sensed`
         that holds them with what more it has to say. A metric it cannot give is left out;
-        raising gives every metric a ``sensor`` failure. ``options`` are the sensor's as
-        carried out (each default its kind declares for one left out among them), each
-        option its kind declares a ``path`` already resolved against the experiment's
-        directory."""
+        raising gives every metric a ``sensor`` failure. ``truth`` is the probe's."""
         ...
 
 
@@ -308,7 +315,7 @@ class SpanReader(Protocol):
     whose sensors read them keeps them in the process, exporting none unless export was
     asked for."""
 
-    def reads_spans(self, options: Mapping[str, Any]) -> bool: ...
+    def reads_spans(self) -> bool: ...
 
 
 @runtime_checkable
@@ -316,7 +323,7 @@ class Environment(Protocol):
     """Brings up what the subjects need around them, once per run. May also be a
     :class:`Liveness`."""
 
-    async def up(self, environment: EnvironmentConfig, *, base: str, scope: Scope) -> Bindings:
+    async def up(self, *, base: str, scope: Scope) -> Bindings:
         """Bring the environment up and return each service by name with how to reach it.
         Whatever is started is released through ``scope.defer``, so it comes down when the
         run ends however that happens."""

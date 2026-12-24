@@ -33,6 +33,8 @@ from _testing.installed import (
     versions_as,
 )
 from click.testing import CliRunner
+from gnx.errors import ConfigError
+from gnx.problems import Problem
 from matrix.adapters._out.observers.otel import OtelObserver
 from matrix.testing import AgentRuntimeConformance
 from opentelemetry.sdk.trace import TracerProvider
@@ -42,14 +44,17 @@ from pydantic import BaseModel, ConfigDict, ValidationError
 
 import ix
 from ix.adapters._in.cli import main
-from ix.adapters._out.matrix_agents import Loop
+from ix.adapters._out.matrix_agents import LoopConfig
 from ix.adapters._out.otel_tracing import OtelTracer
 from ix.composition import Root, using
 from ix.composition.entry_point import register
 from ix.composition.settings import IxSettings
+from ix.extension import EnvironmentSpec
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
+
+    from gnx.registry import Registry
 
 PACKAGE = Path(__file__).resolve().parents[1]
 EXAMPLE = PACKAGE / "examples" / "harness-integrity"
@@ -98,7 +103,7 @@ class ScriptedConfig(BaseModel):
         return matrix.AgentCapabilities(skill_tool="Skill", skills_dir="acme/skills")
 
 
-def _registry(answer: Callable[[str], matrix.AgentResponse]) -> matrix.Registry:
+def _registry(answer: Callable[[str], matrix.AgentResponse]) -> Registry:
     """ix's adapters, matrix's built-ins, and ``acme.v1.agent-runtime.scripted``: an agent
     runtime that is no stand-in, so its trials are measured, not simulated."""
     registry = matrix.default_registry(discover=False)
@@ -114,7 +119,6 @@ def _registry(answer: Callable[[str], matrix.AgentResponse]) -> matrix.Registry:
         SCRIPTED,
         build,
         config=ScriptedConfig,
-        capabilities=ScriptedConfig.capabilities,
     )
     return registry
 
@@ -128,7 +132,7 @@ def _routing(tmp_path: Path, **changes: Any) -> Path:
         "name": "routing",
         "question": "Does the right skill fire?",
         "genre": "evaluate",
-        "subjects": {"catalog": {"kind": "agent-session", "runtime": SCRIPTED}},
+        "subjects": {"catalog": {"type": "agent-session", "runtime": SCRIPTED}},
         "primary": {"metric": "activated_correctly"},
         "threshold": {"op": ">=", "value": 0.5},
         "metrics": ["cost"],
@@ -327,7 +331,7 @@ def _skill_lab(tmp_path: Path, **subject: Any) -> Path:
         "genre": "evaluate",
         "subjects": {
             "agent": {
-                "kind": "agent-session",
+                "type": "agent-session",
                 "runtime": "claude-sdk",
                 "skills": ["skills/review"],
                 **subject,
@@ -336,7 +340,7 @@ def _skill_lab(tmp_path: Path, **subject: Any) -> Path:
         "probes": [
             {
                 "id": "ask",
-                "kind": "prompt",
+                "type": "prompt",
                 "prompt": "Review this diff before I merge it.",
                 "mock_response": "I would review it with the review skill.",
                 "truth": {"expectation": "must_trigger", "expected_skill": "review"},
@@ -408,7 +412,7 @@ class MountingConfig(BaseModel):
         return matrix.AgentCapabilities(skill_tool="Skill", skills_dir="acme/skills")
 
 
-def _mounting() -> matrix.Registry:
+def _mounting() -> Registry:
     registry = _registry(_fires())
 
     def build(config: MountingConfig) -> Scripted:
@@ -421,7 +425,6 @@ def _mounting() -> matrix.Registry:
         MOUNTING,
         build,
         config=MountingConfig,
-        capabilities=MountingConfig.capabilities,
     )
     return registry
 
@@ -562,7 +565,7 @@ class TestAVerdictIsTiedToWhatItJudged:
             file.write("\n# graded more kindly\n")
         (deviation,) = root.deviations(lab).deviations
         assert (deviation.field, deviation.message) == (
-            "sensors.0.graders[graders.py]", "graders graders.py changed after registration",
+            "sensors.outcome.graders[graders.py]", "graders graders.py changed after registration",
         )  # fmt: skip
 
     def test_the_run_records_its_commit_and_the_versions_that_ran_it(self, tmp_path: Path) -> None:
@@ -612,7 +615,7 @@ class TestAVerdictIsTiedToWhatItJudged:
         # The extensions are still the workspace's, each declared by its own distribution:
         # only the versions are read from the shape.
         monkeypatch.setattr(
-            "matrix.composition.container.installers",
+            "gnx.extensions.installers",
             lambda package: frozenset({package.replace("_", "-")}),
         )
         provenance = Root(settings=_settings()).run(lab, exploratory=True).provenance
@@ -641,11 +644,10 @@ class TestAVerdictIsTiedToWhatItJudged:
             driving,
             build,
             config=ScriptedConfig,
-            capabilities=ScriptedConfig.capabilities,
             drives=("pydantic", "acme-gone"),
         )
         lab = _routing(
-            tmp_path, subjects={"catalog": {"kind": "agent-session", "runtime": driving}}
+            tmp_path, subjects={"catalog": {"type": "agent-session", "runtime": driving}}
         )
         report = Root(registry=registry, settings=_settings()).run(lab, exploratory=True)
         sessions = _session_rows(report)
@@ -689,7 +691,7 @@ class Oneshot:
 
     def check(self, model: str | None, *, uses: frozenset[str] = frozenset()) -> None:
         if model not in (None, "one-1"):
-            raise matrix.ConfigError(f"oneshot has no model {model!r}", fix="model: one-1")
+            raise ConfigError(f"oneshot has no model {model!r}", fix="model: one-1")
 
     async def call(self, request: matrix.ModelRequest) -> matrix.ModelCall:
         return matrix.ModelCall(
@@ -702,7 +704,7 @@ class Oneshot:
 ONESHOT = "acme.v1.model-runtime.oneshot"
 
 
-def _third_parties() -> matrix.Registry:
+def _third_parties() -> Registry:
     """ix's adapters, matrix's built-ins, an agent runtime and a model runtime registered
     under ``acme``, as a third party registers them: neither name means anything to ix."""
     fires = _fires()
@@ -740,9 +742,9 @@ def _either(
         "genre": "evaluate",
         "subjects": {"it": subject},
         "probes": [
-            {"id": "fruit", "kind": "prompt", "prompt": "Name a fruit.",
+            {"id": "fruit", "type": "prompt", "prompt": "Name a fruit.",
              "truth": {"starts_with": "BANANA", **fired}},
-            {"id": "other", "kind": "prompt", "prompt": "Name a colour.",
+            {"id": "other", "type": "prompt", "prompt": "Name a colour.",
              "truth": {"starts_with": "BANANA", **quiet}},
         ],
         "primary": {"metric": "text_matched"},
@@ -767,10 +769,10 @@ class TestThirdPartyRuntimes:
         self, tmp_path: Path
     ) -> None:
         root = Root(registry=_third_parties(), settings=_settings())
-        call = {"kind": "model-call", "runtime": ONESHOT}
-        lab = _either(tmp_path / "tools", call, routing=True, sensors=[{"kind": "activation"}])
+        call = {"type": "model-call", "runtime": ONESHOT}
+        lab = _either(tmp_path / "tools", call, routing=True, sensors=[{"type": "activation"}])
         found = root.validate(lab)
-        assert {(p.path, p.kind) for p in found.problems} == {("subjects.it.kind", "unobservable")}
+        assert {(p.path, p.kind) for p in found.problems} == {("subjects.it.type", "unobservable")}
         assert "agent-session" in (found.problems[0].fix or "")
         # A runtime option its config does not declare: it declares none.
         lab = _either(tmp_path / "options", {**call, "runtime_options": {"temperature": 0}})
@@ -780,7 +782,7 @@ class TestThirdPartyRuntimes:
 
     def test_a_model_call_runs_one_call_per_trial_and_keeps_its_facts(self, tmp_path: Path) -> None:
         root = Root(registry=_third_parties(), settings=_settings())
-        lab = _either(tmp_path, {"kind": "model-call", "runtime": ONESHOT, "model": "one-1"})
+        lab = _either(tmp_path, {"type": "model-call", "runtime": ONESHOT, "model": "one-1"})
         assert root.validate(lab).valid and root.plan(lab).runnable
         report = root.run(lab, exploratory=True)
         assert report.status == "completed" and report.simulated == "none"
@@ -791,9 +793,9 @@ class TestThirdPartyRuntimes:
         assert {(row["request_id"], row["tokens_total"], row["family"]) for row in usage} == {
             ("r-1", 15, "acme")
         }
-        assert not any("turns" in row for row in usage)
+        assert all(row["turns"] is None for row in usage)
         # The model is resolved before anything starts: an unknown one cannot start.
-        unknown = _either(tmp_path / "unknown", {"kind": "model-call", "runtime": ONESHOT,
+        unknown = _either(tmp_path / "unknown", {"type": "model-call", "runtime": ONESHOT,
                                                  "model": "two-2"})  # fmt: skip
         assert any("oneshot has no model 'two-2'" in r.why for r in root.plan(unknown).unmet)
 
@@ -814,8 +816,8 @@ class TestThirdPartyRuntimes:
             client=IxSettings(), matrix=matrix.MatrixConfig(observers=(spans,))
         )
         lab = _either(
-            tmp_path, {"kind": "model-call", "runtime": ONESHOT, "model": "one-1"},
-            sensors=[{"kind": "judge", "rubric": "Helpful.", "model_runtime": ONESHOT}],
+            tmp_path, {"type": "model-call", "runtime": ONESHOT, "model": "one-1"},
+            sensors=[{"type": "judge", "rubric": "Helpful.", "model_runtime": ONESHOT}],
             metrics=["judged_score"],
         )  # fmt: skip
         report = Root(registry=registry, settings=settings).run(lab, exploratory=True)
@@ -834,29 +836,29 @@ class TestThirdPartyRuntimes:
     def test_an_agent_runtime_gets_the_session_reviews(self, tmp_path: Path) -> None:
         root = Root(registry=_third_parties(), settings=_settings())
         (tmp_path / "skills" / "review").mkdir(parents=True)
-        session = {"kind": "agent-session", "runtime": SCRIPTED, "skills": ["skills/review"]}
+        session = {"type": "agent-session", "runtime": SCRIPTED, "skills": ["skills/review"]}
         lab = _either(tmp_path, {**session, "tools": []}, routing=True,
-                      sensors=[{"kind": "activation"}])  # fmt: skip
+                      sensors=[{"type": "activation"}])  # fmt: skip
         assert {(p.path, p.kind) for p in root.validate(lab).problems} == {
             ("subjects.it.tools", "unobservable"),
         }
         # An option its config refuses: a config refused has no capabilities to ask of.
         planning = {**session, "runtime_options": {"permission_mode": "plan"}}
         lab = _either(tmp_path / "options", planning, routing=True,
-                      sensors=[{"kind": "activation"}])  # fmt: skip
+                      sensors=[{"type": "activation"}])  # fmt: skip
         assert {(p.path, p.kind) for p in root.validate(lab).problems} == {
             ("subjects.it.runtime_options.permission_mode", "option_unknown"),
         }
-        fixed = _either(tmp_path, session, routing=True, sensors=[{"kind": "activation"}])
+        fixed = _either(tmp_path, session, routing=True, sensors=[{"type": "activation"}])
         assert root.validate(fixed).valid
 
     def test_each_subject_takes_runtimes_of_its_own_port_only(self, tmp_path: Path) -> None:
         root = Root(registry=_third_parties(), settings=_settings())
-        on_a_model = _either(tmp_path / "a", {"kind": "agent-session", "runtime": ONESHOT})
+        on_a_model = _either(tmp_path / "a", {"type": "agent-session", "runtime": ONESHOT})
         (said,) = root.plan(on_a_model).unmet
         assert said.needed_by == ("subjects.it",)
         assert said.why.startswith(f"no agent runtime {ONESHOT!r}")
-        on_an_agent = _either(tmp_path / "m", {"kind": "model-call", "runtime": SCRIPTED})
+        on_an_agent = _either(tmp_path / "m", {"type": "model-call", "runtime": SCRIPTED})
         (said,) = root.plan(on_an_agent).unmet
         assert said.why.startswith(f"no model runtime {SCRIPTED!r}")
 
@@ -865,8 +867,8 @@ class TestThirdPartyRuntimes:
 
         def judged(**judge: str) -> list[dict[str, Any]]:
             lab = _either(
-                tmp_path / "-".join(judge), {"kind": "model-call", "runtime": ONESHOT},
-                sensors=[{"kind": "judge", "rubric": "Helpful.", **judge}],
+                tmp_path / "-".join(judge), {"type": "model-call", "runtime": ONESHOT},
+                sensors=[{"type": "judge", "rubric": "Helpful.", **judge}],
                 metrics=["judged_score"],
             )  # fmt: skip
             report = root.run(lab, exploratory=True)
@@ -913,7 +915,7 @@ POOLED_MODEL = "acme.v1.model-runtime.pooled"
 POOLED_AGENT = "acme.v1.agent-runtime.pooled"
 
 
-def _pooled(log: list[list[tuple[str, object]]]) -> matrix.Registry:
+def _pooled(log: list[list[tuple[str, object]]]) -> Registry:
     registry = _third_parties()
 
     def model() -> PooledModel:
@@ -936,7 +938,6 @@ def _pooled(log: list[list[tuple[str, object]]]) -> matrix.Registry:
         POOLED_AGENT,
         agent,
         config=ScriptedConfig,
-        capabilities=ScriptedConfig.capabilities,
     )
     return registry
 
@@ -950,8 +951,8 @@ class TestEachRuntimeIsClosedInTheLoopThatUsedIt:
     @pytest.mark.parametrize(
         ("subject", "judge"),
         [
-            ({"kind": "model-call", "runtime": POOLED_MODEL}, {"model_runtime": POOLED_MODEL}),
-            ({"kind": "agent-session", "runtime": POOLED_AGENT}, {"agent_runtime": POOLED_AGENT}),
+            ({"type": "model-call", "runtime": POOLED_MODEL}, {"model_runtime": POOLED_MODEL}),
+            ({"type": "agent-session", "runtime": POOLED_AGENT}, {"agent_runtime": POOLED_AGENT}),
         ],
     )
     def test_each_built_runtime_is_closed_after_its_calls_in_their_loop(
@@ -959,7 +960,7 @@ class TestEachRuntimeIsClosedInTheLoopThatUsedIt:
     ) -> None:
         log: list[list[tuple[str, object]]] = []
         lab = _either(
-            tmp_path, subject, sensors=[{"kind": "judge", "rubric": "Helpful.", **judge}],
+            tmp_path, subject, sensors=[{"type": "judge", "rubric": "Helpful.", **judge}],
             metrics=["judged_score"],
         )  # fmt: skip
         report = Root(registry=_pooled(log), settings=_settings()).run(lab, exploratory=True)
@@ -996,7 +997,7 @@ class SandboxConfig(BaseModel):
 SANDBOXED = "acme.v1.agent-runtime.sandboxed"
 
 
-def _sandboxed() -> matrix.Registry:
+def _sandboxed() -> Registry:
     """The third parties, and ``acme``'s sandboxed agent runtime, scripted as the rest."""
     registry = _third_parties()
 
@@ -1010,7 +1011,6 @@ def _sandboxed() -> matrix.Registry:
         SANDBOXED,
         build,
         config=SandboxConfig,
-        capabilities=SandboxConfig.capabilities,
     )
     return registry
 
@@ -1026,7 +1026,7 @@ class TestCapabilitiesAreAsked:
         self, tmp_path: Path, subject: dict[str, Any], **changes: Any
     ) -> set[tuple[str, str]]:
         (tmp_path / "skills" / "review").mkdir(parents=True, exist_ok=True)
-        routing = any(sensor["kind"] == "activation" for sensor in changes.get("sensors", ()))
+        routing = any(sensor["type"] == "activation" for sensor in changes.get("sensors", ()))
         lab = _either(tmp_path, subject, routing=routing, **changes)
         root = Root(registry=_sandboxed(), settings=_settings())
         return {(p.path, p.kind) for p in root.validate(lab).problems}
@@ -1037,20 +1037,20 @@ class TestCapabilitiesAreAsked:
         """``acme``'s ``setting_sources: []`` means something of its own, and it says its
         sessions load their skills: nothing is wrong. Read by name, as before, it was
         "skills that can never fire"."""
-        session = {"kind": "agent-session", "runtime": SANDBOXED, "skills": ["skills/review"],
+        session = {"type": "agent-session", "runtime": SANDBOXED, "skills": ["skills/review"],
                    "runtime_options": {"setting_sources": []}}  # fmt: skip
-        assert self._validated(tmp_path, session, sensors=[{"kind": "activation"}]) == set()
-        bare = {"kind": "agent-session", "runtime": SANDBOXED,
+        assert self._validated(tmp_path, session, sensors=[{"type": "activation"}]) == set()
+        bare = {"type": "agent-session", "runtime": SANDBOXED,
                 "runtime_options": {"setting_sources": []}}  # fmt: skip
-        assert self._validated(tmp_path, bare, sensors=[{"kind": "activation"}]) == set()
+        assert self._validated(tmp_path, bare, sensors=[{"type": "activation"}]) == set()
 
     def test_a_runtime_that_writes_nothing_leaves_nothing_to_collect(self, tmp_path: Path) -> None:
         """``acme`` says a ``read_only`` session writes no file, and which option decides
         it: files to collect from one are a problem at that option. Before, only claude-sdk's
         ``permission_mode: plan`` was known to write nothing."""
-        collecting = [{"id": "fix", "kind": "prompt", "prompt": "Fix it.", "collect": ["a.py"],
+        collecting = [{"id": "fix", "type": "prompt", "prompt": "Fix it.", "collect": ["a.py"],
                        "truth": {"starts_with": "BANANA"}}]  # fmt: skip
-        session = {"kind": "agent-session", "runtime": SANDBOXED,
+        session = {"type": "agent-session", "runtime": SANDBOXED,
                    "runtime_options": {"read_only": True}}  # fmt: skip
         assert self._validated(tmp_path, session, probes=collecting) == {
             ("subjects.it.runtime_options.read_only", "unobservable")
@@ -1061,11 +1061,11 @@ class TestCapabilitiesAreAsked:
     def test_the_pydantic_ai_runtime_loads_no_skills_and_says_so(self, tmp_path: Path) -> None:
         """pydantic-ai has no skills: skills given to a session on it can never fire, and an
         activation sensor on it has none to see, whatever its options are called."""
-        session = {"kind": "agent-session", "runtime": "pydantic-ai",
+        session = {"type": "agent-session", "runtime": "pydantic-ai",
                    "runtime_options": {"model_runtime": "m"}}  # fmt: skip
         skilled = {**session, "skills": ["skills/review"]}
         assert self._validated(tmp_path / "a", skilled) == {("subjects.it.skills", "unobservable")}
-        assert self._validated(tmp_path / "b", session, sensors=[{"kind": "activation"}]) == {
+        assert self._validated(tmp_path / "b", session, sensors=[{"type": "activation"}]) == {
             ("subjects.it.runtime", "unobservable")
         }
 
@@ -1091,15 +1091,11 @@ class TestASkillToolNobodyNames:
     skill fires read every ``must_trigger`` probe as not fired, a confident ``fails`` and a
     perfect score on the decoys, and validate said nothing."""
 
-    @pytest.mark.parametrize(
-        ("config", "capabilities"),
-        [(SilentConfig, None), (ToollessConfig, ToollessConfig.capabilities)],
-    )
+    @pytest.mark.parametrize("config", [SilentConfig, ToollessConfig])
     def test_activation_is_unobservable_until_the_tool_is_named(
         self,
         tmp_path: Path,
         config: type[BaseModel],
-        capabilities: Callable[[Any], matrix.AgentCapabilities] | None,
     ) -> None:
         registry = _third_parties()
         url = "acme.v1.agent-runtime.quiet"
@@ -1108,14 +1104,13 @@ class TestASkillToolNobodyNames:
             url,
             lambda config: Scripted(),
             config=config,
-            capabilities=capabilities,
         )
-        session = {"kind": "agent-session", "runtime": url}
+        session = {"type": "agent-session", "runtime": url}
         root = Root(registry=registry, settings=_settings())
-        lab = _either(tmp_path / "a", session, routing=True, sensors=[{"kind": "activation"}])
+        lab = _either(tmp_path / "a", session, routing=True, sensors=[{"type": "activation"}])
         found = {(p.path, p.kind) for p in root.validate(lab).problems}
         assert found == {("subjects.it.runtime", "unobservable")}
-        named = [{"kind": "activation", "tool": "Skill"}]
+        named = [{"type": "activation", "tool": "Skill"}]
         lab = _either(tmp_path / "b", session, routing=True, sensors=named)
         assert root.validate(lab).problems == ()
 
@@ -1158,7 +1153,7 @@ class Elsewhere:
         )
 
 
-def _elsewhere() -> matrix.Registry:
+def _elsewhere() -> Registry:
     registry = _third_parties()
 
     def build(config: ElsewhereConfig, *, cwd: str | None = None) -> Elsewhere:
@@ -1169,7 +1164,6 @@ def _elsewhere() -> matrix.Registry:
         ELSEWHERE,
         build,
         config=ElsewhereConfig,
-        capabilities=ElsewhereConfig.capabilities,
         needs={"cwd"},
     )
     return registry
@@ -1183,8 +1177,8 @@ class TestSkillsGoWhereTheRuntimeSays:
     def test_skills_are_placed_and_read_as_fired_where_the_runtime_says(
         self, tmp_path: Path
     ) -> None:
-        subject = {"kind": "agent-session", "runtime": ELSEWHERE, "skills": ["skills/review"]}
-        lab = _either(tmp_path, subject, routing=True, sensors=[{"kind": "activation"}],
+        subject = {"type": "agent-session", "runtime": ELSEWHERE, "skills": ["skills/review"]}
+        lab = _either(tmp_path, subject, routing=True, sensors=[{"type": "activation"}],
                       metrics=["activated_correctly"])  # fmt: skip
         (lab / "skills" / "review").mkdir(parents=True)
         (lab / "skills" / "review" / "SKILL.md").write_text(SKILL)
@@ -1205,11 +1199,11 @@ class TestSkillsGoWhereTheRuntimeSays:
     def test_a_session_that_cannot_call_the_runtimes_skill_tool_is_a_problem(
         self, tmp_path: Path
     ) -> None:
-        subject = {"kind": "agent-session", "runtime": ELSEWHERE, "skills": ["skills/review"]}
+        subject = {"type": "agent-session", "runtime": ELSEWHERE, "skills": ["skills/review"]}
         root = Root(registry=_elsewhere(), settings=_settings())
         for tools, problems in [(["Read", "Skill"], 1), (["Read", "use_skill"], 0)]:
             lab = _either(tmp_path / str(problems), {**subject, "tools": tools}, routing=True,
-                          sensors=[{"kind": "activation"}])  # fmt: skip
+                          sensors=[{"type": "activation"}])  # fmt: skip
             found = root.validate(lab).problems
             assert [(p.path, p.kind) for p in found] == [("subjects.it.tools", "unobservable")][
                 :problems
@@ -1248,7 +1242,7 @@ class TestASecondRealAgentRuntime:
             ),
         )
         session = {
-            "kind": "agent-session",
+            "type": "agent-session",
             "runtime": "pydantic-ai",
             "runtime_options": {
                 "model_runtime": "q",
@@ -1343,10 +1337,10 @@ class TestASessionThatOverrunsItsBudget:
             "question": "Does the agent answer each question?",
             "genre": "evaluate",
             "subjects": {
-                "agent": {"kind": "agent-session", "runtime": "acme.v1.agent-runtime.hanging"}
+                "agent": {"type": "agent-session", "runtime": "acme.v1.agent-runtime.hanging"}
             },
             "probes": [
-                {"id": probe, "kind": "prompt", "prompt": f"An {probe} question: say ok.",
+                {"id": probe, "type": "prompt", "prompt": f"An {probe} question: say ok.",
                  "timeout": "50ms", "truth": {"contains": "ok"}}
                 for probe in ("easy", "hard")
             ],
@@ -1379,7 +1373,7 @@ class TestADryRun:
         )
         data = yaml.safe_load((lab / "experiment.yaml").read_text())
         data["sensors"] = [
-            {"kind": "judge", "model_runtime": HARDLINE, "rubric": "Did it review the diff?"}
+            {"type": "judge", "model_runtime": HARDLINE, "rubric": "Did it review the diff?"}
         ]
         data["metrics"] = ["judged_score"]
         (lab / "experiment.yaml").write_text(yaml.safe_dump(data, sort_keys=False))
@@ -1406,7 +1400,7 @@ class TestADryRun:
         model-runtime point: no hardline model is resolved or called."""
         lab = _either(
             tmp_path,
-            {"kind": "model-call", "runtime": HARDLINE, "model": "nowhere",
+            {"type": "model-call", "runtime": HARDLINE, "model": "nowhere",
              "runtime_options": {"temperature": 0}},
         )  # fmt: skip
         data = yaml.safe_load((lab / "experiment.yaml").read_text())
@@ -1428,7 +1422,7 @@ class TestADryRun:
     def test_a_subject_with_no_stand_in_is_refused(
         self, compare_data: dict[str, Any], write_experiment: Any
     ) -> None:
-        with pytest.raises(ix.ConfigError, match="subjects.buffered .kind process., "):
+        with pytest.raises(ix.ConfigError, match="subjects.buffered .type process., "):
             Root(settings=_settings()).run(write_experiment(compare_data), dry_run=True)
 
     @pytest.mark.parametrize("dry_run", [True, False])
@@ -1475,7 +1469,7 @@ class Listening(Scripted):
         return self.answer(task)
 
 
-def _listening(heard: list[tuple[str | None, str]]) -> matrix.Registry:
+def _listening(heard: list[tuple[str | None, str]]) -> Registry:
     """``SCRIPTED`` as a :class:`Listening` runtime that appends to ``heard``."""
     registry = matrix.default_registry(discover=False)
     register(registry)
@@ -1490,7 +1484,6 @@ def _listening(heard: list[tuple[str | None, str]]) -> matrix.Registry:
         SCRIPTED,
         build,
         config=ScriptedConfig,
-        capabilities=ScriptedConfig.capabilities,
     )
     return registry
 
@@ -1513,12 +1506,12 @@ class TestAPromptReachesTheAgentAsWritten:
             "question": "Does the prompt reach the agent as written?",
             "genre": "evaluate",
             "subjects": {
-                "agent": {"kind": "agent-session", "runtime": SCRIPTED,
+                "agent": {"type": "agent-session", "runtime": SCRIPTED,
                           "system_prompt": self.SYSTEM},
             },
             "factors": {"x": ["one"]},
             "probes": [
-                {"id": "ask", "kind": "prompt", "prompt": self.PROMPT,
+                {"id": "ask", "type": "prompt", "prompt": self.PROMPT,
                  "truth": {"expectation": "must_trigger", "expected_skill": "review"}},
             ],
             "primary": {"metric": "activated_correctly"},
@@ -1551,7 +1544,7 @@ class TestAPromptReachesTheAgentAsWritten:
             tmp_path,
             factors={"size": ["small"]},
             subjects={
-                "catalog": {"kind": "agent-session", "runtime": SCRIPTED,
+                "catalog": {"type": "agent-session", "runtime": SCRIPTED,
                             "system_prompt": "Hello {{user}}; {{size}} is {size}."},
             },
         )  # fmt: skip
@@ -1573,7 +1566,7 @@ class TestAPromptReachesTheAgentAsWritten:
         lab = _routing(
             tmp_path,
             subjects={
-                "catalog": {"kind": "agent-session", "runtime": SCRIPTED,
+                "catalog": {"type": "agent-session", "runtime": SCRIPTED,
                             "system_prompt": f"Read code as code: {code}"},
             },
         )  # fmt: skip
@@ -1603,7 +1596,7 @@ class TestAPromptReachesTheAgentAsWritten:
             factors={"size": ["small"]},
             subjects={
                 "catalog": {
-                    "kind": "agent-session",
+                    "type": "agent-session",
                     "runtime": SCRIPTED,
                     "loop": {
                         "strategy": "self-review",
@@ -1620,7 +1613,7 @@ class TestAPromptReachesTheAgentAsWritten:
             'You said ok; quote {response} as {"k": {"v": 1}} for {{user}} at {size}.'
         }
         until = "{{response}} {{done}} {}"
-        loop = Loop(strategy="self-review", rounds=2, prompt="p", until=until, test_timeout="1s")
+        loop = LoopConfig(strategy="self-review", prompt="p", until=until)
         assert loop.until == "{response} {{done}} {}"
 
     def test_a_factor_named_as_a_round_fills_leaves_the_rounds_escape_to_the_round(
@@ -1635,7 +1628,7 @@ class TestAPromptReachesTheAgentAsWritten:
             factors={"until": ["DONE"]},
             subjects={
                 "catalog": {
-                    "kind": "agent-session",
+                    "type": "agent-session",
                     "runtime": SCRIPTED,
                     "loop": {
                         "strategy": "self-review",
@@ -1662,8 +1655,8 @@ class TestAPromptReachesTheAgentAsWritten:
             "genre": "compare",
             "comparison": "superiority",
             "subjects": {
-                "plain": {"kind": "agent-session", "runtime": SCRIPTED},
-                "tuned": {"kind": "agent-session", "runtime": SCRIPTED, "model": "m-2"},
+                "plain": {"type": "agent-session", "runtime": SCRIPTED},
+                "tuned": {"type": "agent-session", "runtime": SCRIPTED, "model": "m-2"},
             },
             "primary": {"metric": "activated_correctly"},
             "repeats": 5,
@@ -1697,7 +1690,7 @@ class TestAPromptReachesTheAgentAsWritten:
         lab = _routing(
             tmp_path,
             subjects={
-                "catalog": {"kind": "agent-session", "runtime": SCRIPTED,
+                "catalog": {"type": "agent-session", "runtime": SCRIPTED,
                             "setup": ["sh", "-c", f"echo ${{{{HOME}}}} > {where}"]},
             },
         )  # fmt: skip
@@ -1746,7 +1739,7 @@ class TestTheLiveGuardIsOnIxsPath:
     def test_a_claude_sdk_session_reaches_the_guard(
         self, tmp_path: Path, refused_live_calls: list[str]
     ) -> None:
-        lab = _either(tmp_path, {"kind": "agent-session", "runtime": "claude-sdk",
+        lab = _either(tmp_path, {"type": "agent-session", "runtime": "claude-sdk",
                                  "runtime_options": {"setting_sources": []}})  # fmt: skip
         report = Root(settings=_settings()).run(lab, exploratory=True)
         refused = list(refused_live_calls)
@@ -1760,7 +1753,7 @@ class TestTheLiveGuardIsOnIxsPath:
         row = {"backend": "openai-compat", "model": "q-1", "family": "q",
                "base_url": "http://127.0.0.1:9/v1"}  # fmt: skip
         options = {"models": {"models": {"q": row}}}
-        call = {"kind": "model-call", "runtime": HARDLINE, "model": "q", "runtime_options": options}
+        call = {"type": "model-call", "runtime": HARDLINE, "model": "q", "runtime_options": options}
         lab = _either(tmp_path, call)
         report = Root(settings=_settings()).run(lab, exploratory=True)
         refused = list(refused_live_calls)
@@ -1777,11 +1770,11 @@ class TestATextCheck:
             "name": "banana",
             "question": "Does the agent start its reply with BANANA?",
             "genre": "evaluate",
-            "subjects": {"agent": {"kind": "agent-session", "runtime": "mock"}},
+            "subjects": {"agent": {"type": "agent-session", "runtime": "mock"}},
             "probes": [
-                {"id": "yes", "kind": "prompt", "prompt": "Greet me.",
+                {"id": "yes", "type": "prompt", "prompt": "Greet me.",
                  "mock_response": "BANANA, hello", "truth": {"starts_with": "BANANA"}},
-                {"id": "no", "kind": "prompt", "prompt": "Greet me again.",
+                {"id": "no", "type": "prompt", "prompt": "Greet me again.",
                  "mock_response": "Hello, banana", "truth": {"starts_with": "BANANA"}},
             ],
             "primary": {"metric": "text_matched"},
@@ -1871,8 +1864,8 @@ def _judged_calls(tmp_path: Path) -> ix.Report:
     """A dry run of a model-call subject judged by a model judge: both on matrix's mock."""
     lab = _either(
         tmp_path,
-        {"kind": "model-call", "runtime": HARDLINE, "model": "nowhere"},
-        sensors=[{"kind": "judge", "model_runtime": HARDLINE, "rubric": "Helpful."}],
+        {"type": "model-call", "runtime": HARDLINE, "model": "nowhere"},
+        sensors=[{"type": "judge", "model_runtime": HARDLINE, "rubric": "Helpful."}],
         metrics=["judged_score"],
     )
     return Root(settings=_settings()).run(lab, dry_run=True)
@@ -1931,7 +1924,7 @@ class TestAVerdictTracesToTheModelThatAnswered:
             tmp_path,
             subjects={
                 "catalog": {
-                    "kind": "agent-session",
+                    "type": "agent-session",
                     "runtime": SCRIPTED,
                     "loop": {"strategy": "self-review", "rounds": 2},
                 }
@@ -1963,7 +1956,7 @@ class TestAVerdictTracesToTheModelThatAnswered:
     def test_a_call_that_failed_is_a_session_row_its_trial_names(self, tmp_path: Path) -> None:
         registry = _third_parties()
         registry.register("model-runtime", "acme.v1.model-runtime.throttled", Throttled)
-        throttled = {"kind": "model-call", "runtime": "acme.v1.model-runtime.throttled"}
+        throttled = {"type": "model-call", "runtime": "acme.v1.model-runtime.throttled"}
         lab = _either(tmp_path, throttled)
         report = Root(registry=registry, settings=_settings()).run(lab, exploratory=True)
         sessions = _session_rows(report)
@@ -2011,7 +2004,13 @@ class TestFactorsDriveAgentSettings:
 
         registry = _registry(_fires())
         recorder = "acme.v1.agent-runtime.recorder"
-        registry.register("agent-runtime", recorder, build, config=_RecorderConfig, stand_in=True)
+        registry.register(
+            "agent-runtime",
+            recorder,
+            build,
+            config=_RecorderConfig,
+            declares=matrix.RuntimeSpec(stand_in=True),
+        )
         data = {
             "name": "rounds",
             "question": "How do the rounds an agent takes bend with the loop's limit?",
@@ -2019,13 +2018,13 @@ class TestFactorsDriveAgentSettings:
             "factors": {"rounds": [1, 2, 3]},
             "subjects": {
                 "agent": {
-                    "kind": "agent-session",
+                    "type": "agent-session",
                     "runtime": recorder,
                     "loop": {"strategy": "self-review", "rounds": "{rounds}"},
                     "runtime_options": {"rounds": "{rounds}"},
                 }
             },
-            "probes": [{"id": "ask", "kind": "prompt", "prompt": "Write it.",
+            "probes": [{"id": "ask", "type": "prompt", "prompt": "Write it.",
                         "mock_response": "a draft"}],
             "primary": {"metric": "rounds"},
             "repeats": 3,
@@ -2054,7 +2053,7 @@ class _GoesDown:
     def __init__(self) -> None:
         self.asked = 0
 
-    async def up(self, environment: Any, *, base: str, scope: Any) -> dict[str, Any]:
+    async def up(self, *, base: str, scope: Any) -> dict[str, Any]:
         return {}
 
     async def lost(self, bindings: Any) -> str | None:
@@ -2081,18 +2080,15 @@ class TestAReportCallsNoModel:
 
         registry = _registry(answer)
         environment = "acme.v1.environment.goes-down"
-        registry.register("ix.environment", environment, _GoesDown)
+        registry.register(
+            "ix.environment", environment, _GoesDown, declares=EnvironmentSpec(),
+            summary="Lost after a trial.",
+        )  # fmt: skip
         lab = _routing(
             tmp_path,
             metrics=["judged_score"],
-            sensors=[{"kind": "judge", "rubric": "Helpful.", "agent_runtime": SCRIPTED}],
-            environment={"kind": environment},
-        )
-        (lab / "kinds").mkdir()
-        (lab / "kinds" / "goes-down.yaml").write_text(
-            yaml.safe_dump(
-                {"schema": "ix.v1.kind", "name": environment, "summary": "Lost after a trial."}
-            )
+            sensors=[{"type": "judge", "rubric": "Helpful.", "agent_runtime": SCRIPTED}],
+            environment={"type": environment},
         )
         root = Root(registry=registry, settings=_settings())
         ran = root.run(lab, exploratory=True)
@@ -2111,22 +2107,19 @@ class TestAReportCallsNoModel:
         so ``ix report``, a read command, ran them on every report of a stopped run."""
         registry = _registry(_fires())
         environment = "acme.v1.environment.goes-down"
-        registry.register("ix.environment", environment, _GoesDown)
+        registry.register(
+            "ix.environment", environment, _GoesDown, declares=EnvironmentSpec(),
+            summary="Lost after a trial.",
+        )  # fmt: skip
         lab = _routing(
             tmp_path,
             metrics=["tests_score"],
-            sensors=[{"kind": "outcome", "graders": "graders.py"}],
-            environment={"kind": environment},
+            sensors=[{"type": "outcome", "graders": "graders.py"}],
+            environment={"type": environment},
         )
         ran_graders = tmp_path / "graders-ran"
         (lab / "graders.py").write_text(
             f"open({str(ran_graders)!r}, 'a').write('ran\\n')\nGRADERS = {{}}\n"
-        )
-        (lab / "kinds").mkdir()
-        (lab / "kinds" / "goes-down.yaml").write_text(
-            yaml.safe_dump(
-                {"schema": "ix.v1.kind", "name": environment, "summary": "Lost after a trial."}
-            )
         )
         root = Root(registry=registry, settings=_settings())
         ran = root.run(lab, exploratory=True)
@@ -2143,14 +2136,11 @@ class TestAReportCallsNoModel:
     ) -> None:
         registry = _registry(_fires())
         environment = "acme.v1.environment.goes-down"
-        registry.register("ix.environment", environment, _GoesDown)
-        lab = _routing(tmp_path, environment={"kind": environment})
-        (lab / "kinds").mkdir()
-        (lab / "kinds" / "goes-down.yaml").write_text(
-            yaml.safe_dump(
-                {"schema": "ix.v1.kind", "name": environment, "summary": "Lost after a trial."}
-            )
-        )
+        registry.register(
+            "ix.environment", environment, _GoesDown, declares=EnvironmentSpec(),
+            summary="Lost after a trial.",
+        )  # fmt: skip
+        lab = _routing(tmp_path, environment={"type": environment})
         root = Root(registry=registry, settings=_settings())
         ran = root.run(lab, exploratory=True)
         report = root.report(ran.location)
@@ -2172,7 +2162,7 @@ class TestAJudgesFlags:
         lab = _routing(
             tmp_path,
             metrics=["judged_score"],
-            sensors=[{"kind": "judge", "rubric": "Helpful.", "agent_runtime": SCRIPTED}],
+            sensors=[{"type": "judge", "rubric": "Helpful.", "agent_runtime": SCRIPTED}],
         )
         report = Root(registry=_registry(answer), settings=_settings()).run(lab, exploratory=True)
         (flag,) = report.flags
@@ -2212,7 +2202,7 @@ class TestTelemetry:
         (environment,) = [span for span in spans if span.name == "ix.environment"]
         assert environment.parent is not None
         assert environment.parent.span_id == run.context.span_id
-        assert (environment.attributes or {})["ix.environment.kind"] == "none"
+        assert (environment.attributes or {})["ix.environment.type"] == "none"
         # Spend is removed: no span carries a cost of ix's own.
         assert not any("cost_usd" in key for span in spans for key in span.attributes or {})
         events = [e for span in spans if span.name == "ix.sensor" for e in span.events]
@@ -2259,17 +2249,17 @@ class TestTelemetry:
     ) -> None:
         file = str(write_experiment(compare_data))
         runner = CliRunner(env={"OTEL_TRACES_EXPORTER": "zipkin", "COLUMNS": "80"})
-        for command in (["validate", file], ["plan", file], ["kinds"]):
+        for command in (["validate", file], ["plan", file], ["types"]):
             result = runner.invoke(main, [*command, "--json"])
             warned = [w for w in json.loads(result.stdout)["warnings"]]
             assert any(w["path"] == "OTEL_TRACES_EXPORTER" for w in warned), command
 
 
 def test_matrixs_problems_reach_ixs_envelope() -> None:
-    from ix.adapters._out.matrix_errors import carried_over
+    from ix.adapters._out.gnx_errors import carried_over
 
-    problem = matrix.Problem(path="matrix.observers.0", kind="name_unknown", message="no such")
-    error = matrix.ConfigError("bad config", fix="fix it")
+    problem = Problem(path="matrix.observers.0", kind="name_unknown", message="no such")
+    error = ConfigError("bad config", fix="fix it")
     error.problems = (problem,)
     carried = carried_over("the run could not be carried out", error)
     document = ix.error_document(carried)["error"]
@@ -2283,14 +2273,14 @@ def test_matrixs_own_kinds_reach_ixs_envelope_by_their_names() -> None:
     ``dependency_missing`` (the rename from ``extra_missing`` is kept). ix carries matrix's
     own kinds by name, so one matrix has and ix does not carry would arrive as
     ``invalid_value``."""
-    from matrix.domain.problems import MATRIX_PROBLEM_KINDS
+    from matrix.domain.errors import MATRIX_PROBLEM_KINDS
 
-    from ix.adapters._out.matrix_errors import carried_over
+    from ix.adapters._out.gnx_errors import carried_over
     from ix.domain.problem import CARRIED_KINDS
 
     assert set(MATRIX_PROBLEM_KINDS) == CARRIED_KINDS
-    problem = matrix.Problem(path="matrix.observers.0", kind="dependency_missing", message="m")
-    error = matrix.ConfigError("bad config", fix="fix it")
+    problem = Problem(path="matrix.observers.0", kind="dependency_missing", message="m")
+    error = ConfigError("bad config", fix="fix it")
     error.problems = (problem,)
     document = ix.error_document(carried_over("not carried out", error))["error"]
     assert [p["kind"] for p in document["problems"]] == ["dependency_missing"]
@@ -2309,9 +2299,9 @@ class Cautious(Scripted):
         logging.getLogger(matrix.RUNTIME_LOGGER).warning("cautious runtime built")
 
     @property
-    def warnings(self) -> tuple[matrix.Problem, ...]:
+    def warnings(self) -> tuple[Problem, ...]:
         return (
-            matrix.Problem(
+            Problem(
                 path="permission_mode",
                 kind="permissive",
                 message="permission_mode 'bypassPermissions': agents may use tools without "
@@ -2322,7 +2312,7 @@ class Cautious(Scripted):
         )
 
 
-def _cautious_registry(answer: Callable[[str], matrix.AgentResponse]) -> matrix.Registry:
+def _cautious_registry(answer: Callable[[str], matrix.AgentResponse]) -> Registry:
     registry = matrix.default_registry(discover=False)
     register(registry)
 
@@ -2336,7 +2326,6 @@ def _cautious_registry(answer: Callable[[str], matrix.AgentResponse]) -> matrix.
         SCRIPTED,
         build,
         config=ScriptedConfig,
-        capabilities=ScriptedConfig.capabilities,
     )
     return registry
 
@@ -2347,9 +2336,9 @@ def _pass_rate(tmp_path: Path, repeats: int) -> Path:
         "name": "pass-rate",
         "question": "Does the agent answer each question?",
         "genre": "evaluate",
-        "subjects": {"agent": {"kind": "agent-session", "runtime": "mock", "tools": []}},
+        "subjects": {"agent": {"type": "agent-session", "runtime": "mock", "tools": []}},
         "probes": [
-            {"id": f"q{n}", "kind": "prompt", "prompt": f"Say {letter}.",
+            {"id": f"q{n}", "type": "prompt", "prompt": f"Say {letter}.",
              "mock_response": letter, "truth": {"contains": letter}}
             for n, letter in enumerate("abcd", start=1)
         ],

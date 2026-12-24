@@ -7,15 +7,16 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 import yaml
+from ix_fakes import shipped, shipped_types
 
-from ix.adapters._out.matrix_documents import GenreFiles, KindFiles
 from ix.application.experiments import Vocabulary
-from ix.composition import type_url_problem
-from ix.domain.genre import Genres, genres
-from ix.domain.kind import Kinds, kinds
+from ix.composition import Root
 
 if TYPE_CHECKING:
     from pathlib import Path
+
+    from ix.domain.genre import Genres
+    from ix.domain.types import Types
 
 _URL = "http://127.0.0.1:8080"
 
@@ -24,13 +25,13 @@ _COMPARE: dict[str, Any] = {
     "question": "Is streaming no worse than buffered?",
     "genre": "compare",
     "subjects": {
-        "buffered": {"kind": "process", "command": ["./proxy", "--buffered"], "url": _URL},
-        "streaming": {"kind": "process", "command": ["./proxy", "--streaming"], "url": _URL},
+        "buffered": {"type": "process", "command": ["./proxy", "--buffered"], "url": _URL},
+        "streaming": {"type": "process", "command": ["./proxy", "--streaming"], "url": _URL},
     },
     "probes": [
         {
             "id": "download",
-            "kind": "http-load",
+            "type": "http-load",
             "target": "{url}/x",
             "load_model": "open",
             "rate": "80/s",
@@ -47,11 +48,11 @@ _EVALUATE: dict[str, Any] = {
     "question": "Does the right skill fire?",
     "genre": "evaluate",
     # The mock runtime: a test that runs this by mistake calls no model.
-    "subjects": {"catalog": {"kind": "agent-session", "runtime": "mock", "max_turns": 1}},
+    "subjects": {"catalog": {"type": "agent-session", "runtime": "mock", "max_turns": 1}},
     "probes": [
         {
             "id": "ask",
-            "kind": "prompt",
+            "type": "prompt",
             "prompt": "Review this change.",
             "truth": {"expectation": "must_trigger", "expected_skill": "review"},
         }
@@ -81,19 +82,19 @@ def _no_tracer_provider(monkeypatch: pytest.MonkeyPatch) -> None:
 
 @pytest.fixture(scope="session")
 def builtin_genres() -> Genres:
-    """ix's four genres, read from the package (no entry-point discovery)."""
-    return genres(GenreFiles(packages=["ix.builtin.genres"]).files(), grammar=type_url_problem)
+    """The genres ix ships, whatever else is installed here."""
+    return Root(registry=shipped()).genres()
 
 
 @pytest.fixture(scope="session")
-def builtin_kinds() -> Kinds:
-    """ix's kinds, read from the package (no entry-point discovery)."""
-    return kinds(KindFiles(packages=["ix.builtin.kinds"]).files(), grammar=type_url_problem)
+def builtin_types() -> Types:
+    """The types ix ships, whatever else is installed here."""
+    return shipped_types()
 
 
 @pytest.fixture(scope="session")
-def vocabulary(builtin_genres: Genres, builtin_kinds: Kinds) -> Vocabulary:
-    return Vocabulary(genres=builtin_genres, kinds=builtin_kinds)
+def vocabulary(builtin_genres: Genres, builtin_types: Types) -> Vocabulary:
+    return Vocabulary(genres=builtin_genres, types=builtin_types)
 
 
 @pytest.fixture

@@ -155,7 +155,7 @@ workflows-lint:
     zizmor .github
 
 # Validate and plan every experiment in the lab. Nothing runs: this checks that each
-# experiment is well-formed against the installed genres and kinds and that the installed
+# experiment is well-formed against the installed genres and types and that the installed
 # CLI resolves them through its entry points. A run of catalog-routing starts real agent
 # sessions and spends money, and one of mutation/recon-items runs recon's suite on 100
 # mutants for an hour or more, so neither is ever part of a gate. A mutation experiment's
@@ -194,13 +194,13 @@ lab:
 #   gnx, dao  `--help`: their commands read this repository
 #
 # ix depends on this repository's matrix, never PyPI's unrelated `matrix`: its venv is given
-# matrix's wheel and hardline's beside its own, so those dependencies are this repository's and
+# matrix's wheel, hardline's and gnx's beside its own, so those dependencies are this repository's and
 # ix's other imports are still held to what ix declares. Each venv is Python 3.12, the floor the packages
 # declare, and HOME is a fresh directory, so no user config reaches a command.
 #
 # Every capability installed alone from its wheel, then driven through a smoke test.
-# matrix depends on hardline, and recon and ix on matrix: PyPI has unrelated packages of
-# those names, so each is installed with this repository's wheels of what it depends on.
+# Every component but dao depends on gnx, matrix on hardline and ix on matrix: PyPI has unrelated
+# packages of those names, so each is installed with this repository's wheels of what it depends on.
 capabilities-standalone:
     #!/usr/bin/env bash
     set -uo pipefail
@@ -216,10 +216,12 @@ capabilities-standalone:
       work="$tmp/$p"; mkdir -p "$work/home"
       wheels=("$tmp/dist/${p//-/_}"-*.whl)
       case "$p" in
-        matrix) wheels+=("$tmp/dist"/hardline-*.whl) ;;
-        recon | ix) wheels+=("$tmp/dist"/matrix-*.whl "$tmp/dist"/hardline-*.whl) ;;
+        hardline | recon) wheels+=("$tmp/dist"/gnx-*.whl) ;;
+        matrix) wheels+=("$tmp/dist"/gnx-*.whl "$tmp/dist"/hardline-*.whl) ;;
+        ix) wheels+=("$tmp/dist"/gnx-*.whl "$tmp/dist"/matrix-*.whl "$tmp/dist"/hardline-*.whl) ;;
         ix-cosmic-ray)
-          wheels+=("$tmp/dist"/ix-*.whl "$tmp/dist"/matrix-*.whl "$tmp/dist"/hardline-*.whl) ;;
+          wheels+=("$tmp/dist"/gnx-*.whl "$tmp/dist"/ix-*.whl "$tmp/dist"/matrix-*.whl \
+            "$tmp/dist"/hardline-*.whl) ;;
       esac
       # Not under `if`: there bash ignores the subshell's `set -e`, and a failed step goes on.
       ( set -euo pipefail
@@ -266,7 +268,7 @@ sdk-build dist="":
 
 # The gnx-sdk wheel installed alone into a fresh Python 3.12 venv, from its own declared
 # dependencies, as `uv tool install gnx-sdk` would, twice: with no extra, and with `[all]`.
-# Each time, each module it installs comes from it and from no other distribution, matrix's
+# Each time, each module it installs comes from it and from no other distribution, the
 # registry loads every installed extension without a failure, and each command is driven
 # through the smoke test `capabilities-standalone` drives it through (harness/smoke.sh), every
 # one in a directory and a HOME of its own. With no extra, what needs one must fail and name

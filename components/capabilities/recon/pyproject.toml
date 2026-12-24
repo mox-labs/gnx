@@ -1,6 +1,6 @@
 [project]
 name = "recon"
-version = "0.22.0"
+version = "0.24.0"
 description = "Config-driven collection: fetch or run what a mission names, normalize the answers to JSONL, query them with SQL"
 readme = "README.md"
 requires-python = ">=3.12"
@@ -49,10 +49,9 @@ dependencies = [
     # resolves the schema's `$ref`s with a registry that retrieves nothing.
     "jsonschema>=4.20",
     "referencing>=0.28",
-    # The registry recon's extension points are on, and the component contract recon's flow
-    # members keep: reached through recon/_matrix.py alone (owner ruling, REQ §2). Bounded to
-    # the minor recon is built against: before 1.0 a matrix minor may break.
-    "matrix>=0.13,<0.14",
+    # The registry every component registers through, typed config, problems and errors. Bounded
+    # to the minor recon is built against: before 1.0 a minor may break.
+    "gnx>=0.4,<0.5",
 ]
 
 [project.optional-dependencies]
@@ -77,14 +76,15 @@ recon = "recon.adapters._in.cli:main"
 [project.entry-points."gnx.commands"]
 recon = "recon.adapters._in.cli:main"
 
-# recon's extension points (recon.collector, recon.transform) are matrix registry points, and
-# recon's built-ins register at them through matrix's one group, exactly as a third party's do:
-# a callable register(registry), here recon._matrix's.
+# recon's built-ins register at recon's own extension points through the one group every
+# component's extensions do, exactly as a third party's: a callable register(registry).
 [project.entry-points."gnx.extensions"]
-"recon.recon.collector" = "recon._matrix:register"
-"recon.recon.source" = "recon._matrix:register"
-"recon.recon.converter" = "recon._matrix:register"
-"recon.recon.transform" = "recon._matrix:register"
+"recon.recon.collector" = "recon._registry:register"
+"recon.recon.source" = "recon._registry:register"
+"recon.recon.converter" = "recon._registry:register"
+"recon.recon.transform" = "recon._registry:register"
+"recon.recon.deliverer" = "recon._registry:register"
+# recon's flow members, at matrix's points: loaded by a matrix session alone.
 "recon.component" = "recon._matrix:register"
 "recon.payload-type" = "recon._matrix:register"
 

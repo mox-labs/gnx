@@ -1,4 +1,4 @@
-"""HttpRequester — the only adapter that imports httpx2.
+"""HttpRequester — the only adapter that imports httpx2 — and :func:`post`, the Post port over it.
 
 Rate limiting lives here, not in collectors. Every send, a retry included, acquires a token
 for its source before it goes, so no caller can forget the limit and a failing source is
@@ -9,9 +9,7 @@ httpx2.Response.
 A body is read as a stream and counted against the source's ``max_bytes``, so a response
 that is larger than the mission allowed is refused instead of buffered. A body that does not
 end (server-sent events) is read through :meth:`HttpRequester.follow` instead, line by line as
-it arrives, each line bounded by ``max_bytes``; closing it shuts its socket down, which is
-what ends a read blocked on it in another thread (closing the response or the client does
-not, measured on macOS against a loopback server).
+it arrives, each line bounded by ``max_bytes``; closing it ends its line (:class:`_Line`).
 
 Every attempt to send a request is one ``recon.http.request`` span of kind client, with the
 attributes OpenTelemetry's HTTP client span conventions (semconv v1.44.0, stable) require:
@@ -38,46 +36,55 @@ How httpx2 (2.10) is used, each choice checked against its source:
 * **Redirects are followed** (``follow_redirects=True``; httpx2's default is not to), up to
   its default 20, and the request hook sees every hop, so the credential rule above holds,
   and each hop after the first draws a rate-limit token as a send does.
-* **Timeouts.** httpx2's are per phase (connecting, each read, each write), so a body
-  trickled within one, or a chain of redirects each within one, would take as long as the
-  server liked. ``source.timeout`` bounds each send's wall time, every hop of its redirects
-  included: each hop is checked against it before it goes and is given only what is left
-  as httpx2's per-phase timeout, and the body is read against it chunk by chunk. Past it the
-  send fails as a read timeout (``transient``, retried). A wait for a hop's token is the
-  limiter's, not the server's, so it does not count against ``timeout``. A deadline the
-  mission set (:mod:`recon.core.domain.deadline`) shortens all of these when less is left, and a
-  wait for a token, a backoff or a Retry-After that would end past it fails the request at
-  once.
+* **Timeouts.** httpx2's are per phase (connecting, each read, each write), so headers or a
+  body sent a byte at a time, or a chain of redirects each within one, would take as long as
+  the server liked. ``source.timeout`` bounds each send's wall time, from looking the host up
+  to its body's last byte, every hop of its redirects included: the send runs on a thread, and
+  the wait for it is what is bounded (:func:`_timed`). Past it the send is ended and fails as
+  a read timeout (``transient``, retried). No hop goes once it has passed, and each is given
+  only what is left as httpx2's per-phase timeout. A wait for a hop's token is the limiter's,
+  not the server's, so it does not count against ``timeout``. A body followed as it arrives is
+  bounded so until its headers have come; how long it may then stay quiet is each read's
+  timeout. A deadline the mission set (:mod:`recon.core.domain.deadline`) shortens all of these
+  when less is left, and a wait for a token, a backoff or a Retry-After that would end past it
+  fails the request at once.
 * **TLS** is verified against the operating system's trust store, through ``truststore``,
   which httpx2 uses by default.
-* **The environment is trusted** (``trust_env``, the default): a proxy, ``SSL_CERT_FILE``
-  and ``.netrc`` apply.
+* **The environment is trusted** (``trust_env``, the default): a proxy and ``SSL_CERT_FILE``
+  apply. A ``.netrc`` does not: httpx2 reads one only when it is asked to.
 * **The transport** is httpx2's own unless one is given: a test hands the requester an
   ``httpx2.MockTransport``.
-* **One client per survey**, opened on the first request and closed by ``close()``; each
-  request's timeout is set on the request (``build_request(timeout=...)``), and the cookie
-  jar is emptied before each request, so requests share connections and nothing else.
+* **One client carries one send at a time** (:class:`_Line`): a survey's requests, sent one
+  after another, share one, opened on the first and closed by ``close()``. One sent while
+  another is under way, or after one was ended, gets its own. Each request's timeout is set on
+  the request (``build_request(timeout=...)``), and the cookie jar is emptied before each
+  request, so requests share connections and nothing else.
 """
 
 from __future__ import annotations
 
 import contextlib
+import contextvars
 import itertools
 import math
 import socket
+import threading
+from concurrent.futures import Future, wait
+from dataclasses import dataclass
 from datetime import UTC
 from email.utils import parsedate_to_datetime
 from typing import TYPE_CHECKING, Any
+from urllib.parse import urlsplit
 
 import httpx2
 from tenacity import Retrying, retry_if_exception, stop_after_attempt, wait_exponential
 
 from recon.core.domain.errors import CollectionError, ErrorKind
-from recon.core.domain.http import LONG_LINE, HttpResponse, reported_url
+from recon.core.domain.http import LONG_LINE, HttpResponse, Reply, post_refusal, reported_url
 from recon.core.domain.telemetry import HTTP_REQUEST, Telemetry
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterator
+    from collections.abc import Callable, Iterator, Mapping
     from datetime import datetime
 
     from recon.core.domain.clock import Clock
@@ -204,11 +211,10 @@ def _origin_bound(headers: dict[str, str] | None, source: SourceEntry) -> frozen
 
 class _SendBudget:
     """The wall time one send may take, from connecting to its body's last byte, every
-    redirect hop included: the source's ``timeout``, or what is left of the deadline when
-    that is less. httpx2's own timeouts are per phase, so each hop is checked against this
-    and given what is left of it, and the body is read against it, chunk by chunk. Time
-    spent waiting for a hop's rate-limit token is not the server's, so it is not counted
-    against ``timeout``; the deadline counts all of it."""
+    redirect hop included: ``timeout``, or what is left of the deadline when that is less.
+    Time spent waiting for a hop's rate-limit token is not the server's, so it is not counted
+    against ``timeout``; the deadline counts all of it. Read by the thread that waits for the
+    send while the send's own thread waits for a token."""
 
     def __init__(self, clock: Clock, timeout: float, deadline: Deadline | None) -> None:
         self._clock = clock
@@ -216,6 +222,8 @@ class _SendBudget:
         self._deadline = deadline
         self._timeout = timeout
         self._not_the_servers = 0.0
+        #: When the wait for a token now under way began; None when there is none.
+        self._waiting: float | None = None
 
     def left(self) -> float:
         """The seconds this send may still take, never below 0."""
@@ -225,44 +233,149 @@ class _SendBudget:
     def check(self, request: httpx2.Request) -> None:
         """Raise once the send has run past its budget: the deadline's error when the
         deadline has passed, else a read timeout, which is retried as any timeout is."""
+        if self.left() > 0:
+            return
         if self._deadline is not None:
             self._deadline.check()
-        if self._spent() > self._timeout:
-            raise httpx2.ReadTimeout(
-                f"the response took longer than its source's timeout ({self._timeout:g}s)",
-                request=request,
-            )
+        raise httpx2.ReadTimeout(
+            f"it took longer than its timeout ({self._timeout:g}s)", request=request
+        )
 
     def waiting(self, wait: Callable[[], None]) -> None:
         """Run ``wait``, a wait of recon's own, without counting it against ``timeout``."""
-        before = self._clock.monotonic()
+        self._waiting = self._clock.monotonic()
         try:
             wait()
         finally:
-            self._not_the_servers += self._clock.monotonic() - before
+            # Counted before the wait is said to be over: never, in between, as the server's.
+            self._not_the_servers += self._clock.monotonic() - self._waiting
+            self._waiting = None
 
     def _spent(self) -> float:
-        return self._clock.monotonic() - self._started - self._not_the_servers
+        waiting = self._waiting
+        now = self._clock.monotonic() if waiting is None else waiting
+        return now - self._started - self._not_the_servers
+
+
+class _Line:
+    """One httpx2 client, carrying one send at a time, so a send out of time is ended by
+    shutting every connection of its client, and none of another send's.
+
+    They are shut, never closed, from outside: closing a socket does not end a read blocked on
+    it in another thread (measured on macOS), and a TLS read would go on with whatever
+    connection was given its descriptor next."""
+
+    def __init__(self, client: httpx2.Client) -> None:
+        self.client = client
+        #: Whether it was ended: no send goes on it again.
+        self.ended = False
+        #: The last send on it, and the thread it ran on.
+        self.sent: Future[Any] | None = None
+        self.thread: threading.Thread | None = None
+        self._streams: list[Any] = []
+
+    def traced(self, event: str, info: Mapping[str, Any]) -> None:
+        """The ``trace`` extension of every request sent on it: keeps each connection opened,
+        and shuts one opened once it was ended (the connect could not be ended itself)."""
+        if event.endswith((".connect_tcp.complete", ".start_tls.complete")):
+            still = [s for s in self._streams if s.get_extra_info("socket").fileno() >= 0]
+            self._streams = [*still, info["return_value"]]
+            if self.ended:
+                self.end()
+
+    def end(self) -> None:
+        """End what is under way on it, from any thread: a read blocked on a connection ends
+        at once."""
+        self.ended = True
+        for stream in self._streams:
+            with contextlib.suppress(OSError):
+                stream.get_extra_info("socket").shutdown(socket.SHUT_RDWR)
+
+    def close(self) -> None:
+        """Close its client: now, or as soon as a send that was ended is out of it."""
+        if self.sent is None:
+            self.client.close()
+        else:
+            self.sent.add_done_callback(lambda _: self.client.close())
+
+    def under_way(self) -> bool:
+        """Whether the thread of its last send has yet to end."""
+        return self.thread is not None and self.thread.is_alive()
+
+    def join(self) -> None:
+        """Wait for the thread of its last send to end."""
+        if self.thread is not None:
+            self.thread.join()
+
+
+def _timed[T](
+    line: _Line, budget: _SendBudget, request: httpx2.Request, send: Callable[[], T]
+) -> T:
+    """What ``send`` gives or raises, on ``line`` and within ``budget``. It runs on a thread
+    of its own, in the caller's context (a tracer's current span), and the wait for it is what
+    is bounded: once the budget is spent its line is ended, and :meth:`_SendBudget.check` says
+    how the send failed. A connection being made cannot be ended, so a thread may outlive its
+    send by what its connect takes; it then opens nothing that stays."""
+    line.sent = sent = Future[T]()
+    context = contextvars.copy_context()
+
+    def run() -> None:
+        try:
+            sent.set_result(context.run(send))
+        except BaseException as exc:  # raised where the send is waited for
+            sent.set_exception(exc)
+
+    line.thread = threading.Thread(target=run, name="recon-http", daemon=True)
+    line.thread.start()
+    try:
+        while not wait((sent,), timeout=budget.left()).done:
+            budget.check(request)
+    except BaseException:  # out of time, or interrupted
+        line.end()
+        raise
+    return sent.result()
+
+
+def _open(client: httpx2.Client, request: httpx2.Request, clock: Clock) -> httpx2.Response:
+    """The response to ``request``, its body unread; a status other than success is a
+    _StatusError with the start of its body."""
+    resp = client.send(request, stream=True)
+    if resp.is_success:
+        return resp
+    try:
+        snippet = _decode(resp, _read(resp, _ERROR_SNIPPET_BYTES))
+        asked = _seconds_asked(resp.headers.get("retry-after", "").strip(), clock.now())
+        raise _StatusError(resp, snippet, asked)
+    finally:
+        resp.close()
 
 
 def _send(
-    client: httpx2.Client,
-    request: httpx2.Request,
-    source: SourceEntry,
-    clock: Clock,
-    budget: _SendBudget,
+    client: httpx2.Client, request: httpx2.Request, source: SourceEntry, clock: Clock
 ) -> HttpResponse:
-    resp = client.send(request, stream=True)
+    resp = _open(client, request, clock)
     try:
-        if not resp.is_success:
-            snippet = _decode(resp, _read(resp, _ERROR_SNIPPET_BYTES, budget))
-            asked = _seconds_asked(resp.headers.get("retry-after", "").strip(), clock.now())
-            raise _StatusError(resp, snippet, asked)
         url = reported_url(str(request.url).split("?", 1)[0], source.auth.param)
-        body = _read_bounded(resp, source, url, budget)
-        return _to_domain(resp, body)
+        return _to_domain(resp, _read_bounded(resp, source, url))
     finally:
         resp.close()
+
+
+#: The request extension that holds a send's :class:`_Sending`: a redirect keeps it.
+_SENDING = "recon.sending"
+
+
+@dataclass
+class _Sending:
+    """What the request hooks hold every hop of one send to: the origin its ``held`` headers go
+    to and no other, and its source's budget (None for a body followed as it arrives, whose
+    reads keep the source's whole timeout); and how many hops have gone."""
+
+    origin: httpx2.URL
+    held: frozenset[str]
+    source: SourceEntry
+    budget: _SendBudget | None
+    hops: int = 0
 
 
 def _port(url: httpx2.URL) -> int | None:
@@ -292,20 +405,17 @@ def _span_attributes(
     }
 
 
-def _read(resp: httpx2.Response, limit: int, budget: _SendBudget) -> bytes:
+def _read(resp: httpx2.Response, limit: int) -> bytes:
     """The first ``limit`` bytes of the body; the rest is left unread."""
     buffer = bytearray()
     for chunk in resp.iter_bytes():
-        budget.check(resp.request)
         buffer += chunk
         if len(buffer) >= limit:
             break
     return bytes(buffer[:limit])
 
 
-def _read_bounded(
-    resp: httpx2.Response, source: SourceEntry, url: str, budget: _SendBudget
-) -> bytes:
+def _read_bounded(resp: httpx2.Response, source: SourceEntry, url: str) -> bytes:
     """The whole body, or a CollectionError once it is known to exceed ``max_bytes``.
 
     A declared Content-Length over the limit is refused before a byte is read. Otherwise
@@ -319,7 +429,6 @@ def _read_bounded(
     chunks: list[bytes] = []
     size = 0
     for chunk in resp.iter_bytes():
-        budget.check(resp.request)
         size += len(chunk)
         if size > limit:
             raise _too_large(source, url)
@@ -362,9 +471,15 @@ class _LiveBody:
     """A streaming response's body, line by line as it arrives (``LiveBody``)."""
 
     def __init__(
-        self, resp: httpx2.Response, source: SourceEntry, shown: str, max_line: int | None
+        self,
+        resp: httpx2.Response,
+        line: _Line,
+        source: SourceEntry,
+        shown: str,
+        max_line: int | None,
     ) -> None:
         self._resp = resp
+        self._line = line
         self._source = source
         self._shown = shown
         self._max_line = max_line
@@ -410,14 +525,9 @@ class _LiveBody:
         return self._max_line is not None and len(line) > self._max_line
 
     def close(self) -> None:
-        """Shut the connection's socket down, which ends a read blocked on it in another
-        thread at once (closing the response would not: that read would wait on)."""
+        """End its line, and with it a read of the body under way in another thread."""
         self._closed = True
-        stream = self._resp.extensions.get("network_stream")
-        sock = stream.get_extra_info("socket") if stream is not None else None
-        if sock is not None:
-            with contextlib.suppress(OSError):
-                sock.shutdown(socket.SHUT_RDWR)
+        self._line.end()
 
 
 def _text(line: bytes) -> str:
@@ -431,8 +541,9 @@ def _broke_off(exc: httpx2.HTTPError, shown: str, source: SourceEntry) -> Collec
     fix = _REQUEST_FIX.get(type(exc), _HTTP_FIX[kind])
     if isinstance(exc, httpx2.TimeoutException):
         fix = (
-            f"the source sent nothing for longer than its timeout ({source.timeout:g}s): raise "
-            f"timeout: on source {source.name!r} above the longest it goes quiet"
+            f"the source did not answer, or then sent nothing, within its timeout "
+            f"({source.timeout:g}s): raise timeout: on source {source.name!r} above the longest "
+            "it goes quiet"
         )
     return CollectionError(f"{shown} broke off (httpx2.{type(exc).__name__})", kind=kind, fix=fix)
 
@@ -442,9 +553,9 @@ class HttpRequester:
     Retry-After given as an HTTP-date; ``telemetry`` receives a span per attempt;
     ``transport`` replaces httpx2's network transport (a test's ``MockTransport``).
 
-    One requester serves a survey, over one session (a client, so connections are reused
-    between requests to a host) that :meth:`close` ends when the survey does. Requests are
-    sent one at a time; no cookie carries from one to the next."""
+    One requester serves a survey, over one session (its lines, so connections are reused
+    between requests to a host) that :meth:`close` ends when the survey does. No cookie
+    carries from one request to the next."""
 
     def __init__(
         self,
@@ -460,53 +571,97 @@ class HttpRequester:
         self._clock = clock
         self._telemetry = telemetry if telemetry is not None else Telemetry((), clock)
         self._transport = transport
-        self._client: httpx2.Client | None = None
-        #: The request in hand's origin and the headers that go to that origin only
-        #: (requests are sent one at a time).
-        self._origin: tuple[httpx2.URL, frozenset[str]] | None = None
-        #: The send in hand: its first request, its source and its budget, which every hop
-        #: of its redirects is held to.
-        self._sending: tuple[httpx2.Request, SourceEntry, _SendBudget] | None = None
+        self._lines = threading.Lock()  # held to read or change the three below
+        #: Each line no send is on, each a send is on, and each that was ended and whose
+        #: thread may not have.
+        self._free: list[_Line] = []
+        self._busy: list[_Line] = []
+        self._ending: list[_Line] = []
 
     def close(self) -> None:
-        """End the session: its connections close. A later request opens a new one."""
-        if self._client is not None:
-            self._client.close()
-            self._client = None
+        """End the session: its connections close, a send under way is ended, and the threads of
+        those over are waited for, so none is left (one that was ended as it connected, or as it
+        waited for a hop's token, first finishes that). A later request opens a new session."""
+        with self._lines:
+            over = [*self._free, *self._ending]
+            self._free, self._ending = [], []
+            for line in self._busy:
+                line.end()
+        for line in over:
+            line.close()
+            line.join()
 
-    def _session(self) -> httpx2.Client:
-        """The one client this requester's requests share, opened on first use."""
-        if self._client is None:
-            self._client = httpx2.Client(
-                follow_redirects=True,
-                event_hooks={
-                    "request": [self._credential_stays_at_its_origin, self._hop_within_budget]
-                },
-                transport=self._transport,
-            )
-        return self._client
+    @contextlib.contextmanager
+    def _line(self) -> Iterator[_Line]:
+        """A line for one send: a free one, with the connections it kept, or a new one."""
+        with self._lines:
+            line = self._free.pop() if self._free else _Line(self._opened())
+            self._busy.append(line)
+        try:
+            yield line
+        finally:
+            with self._lines:
+                self._busy.remove(line)
+                if line.ended:
+                    self._ending = [e for e in self._ending if e.under_way()] + [line]
+                else:
+                    self._free.append(line)
+            if line.ended:
+                line.close()
+
+    def _opened(self) -> httpx2.Client:
+        return httpx2.Client(
+            follow_redirects=True,
+            event_hooks={
+                "request": [self._credential_stays_at_its_origin, self._hop_within_budget]
+            },
+            transport=self._transport,
+        )
+
+    def _request(
+        self,
+        line: _Line,
+        method: str,
+        target: httpx2.URL,
+        source: SourceEntry,
+        headers: dict[str, str] | None,
+        budget: _SendBudget | None,
+        json_body: dict[str, Any] | None = None,
+    ) -> httpx2.Request:
+        """A request to send on ``line``, starting as one alone would: no cookie carries over
+        from another."""
+        line.client.cookies.clear()
+        sending = _Sending(target, _origin_bound(headers, source), source, budget)
+        return line.client.build_request(
+            method,
+            target,
+            headers=headers or {},
+            json=json_body,
+            timeout=source.timeout,
+            extensions={"trace": line.traced, _SENDING: sending},
+        )
 
     def _credential_stays_at_its_origin(self, request: httpx2.Request) -> None:
         """A request hook: each header held to the origin (:func:`_origin_bound`) is removed
         from any request, a redirect included, sent anywhere but the origin of the one the
         collector built."""
-        if self._origin is None:
-            return
-        origin, held = self._origin
-        if held and not _same_origin(request.url, origin):
-            for name in held:
+        sending: _Sending = request.extensions[_SENDING]
+        if not _same_origin(request.url, sending.origin):
+            for name in sending.held:
                 request.headers.pop(name, None)
 
     def _hop_within_budget(self, request: httpx2.Request) -> None:
         """A request hook: every hop of a send, its redirects included, is held to the send's
         budget and given only what is left of it as its timeout; each hop after the first
         draws a token from the source's rate limit, as a send does."""
-        if self._sending is None:
+        sending: _Sending = request.extensions[_SENDING]
+        budget = sending.budget
+        if budget is None:
             return
-        first, source, budget = self._sending
         budget.check(request)
-        if request is not first:
-            budget.waiting(lambda: self._rate_limiter.acquire(source, self._deadline))
+        if sending.hops:
+            budget.waiting(lambda: self._rate_limiter.acquire(sending.source, self._deadline))
+        sending.hops += 1
         timeout = httpx2.Timeout(budget.left()).as_dict()
         request.extensions = {**request.extensions, "timeout": timeout}
 
@@ -544,22 +699,16 @@ class HttpRequester:
             sleep=self._wait,
             reraise=True,
         )
-        # Sync on purpose: a survey runs its requests one at a time, so async buys nothing.
-        client = self._session()
-        # Each request starts as one alone would: no cookie carries over from another.
-        client.cookies.clear()
-        self._origin = (target, _origin_bound(headers, source))
 
+        # Sync on purpose: a survey runs its requests one at a time, so async buys nothing.
         def attempt() -> HttpResponse:
             if self._deadline is not None:
                 self._deadline.check()
             self._rate_limiter.acquire(source, self._deadline)
             budget = _SendBudget(self._clock, source.timeout, self._deadline)
-            request = client.build_request(
-                method, target, headers=headers or {}, json=json_body, timeout=budget.left()
-            )
-            self._sending = (request, source, budget)
-            return self._attempt(client, request, source, next(resends), budget)
+            with self._line() as line:
+                request = self._request(line, method, target, source, headers, budget, json_body)
+                return self._attempt(line, request, source, next(resends), budget)
 
         try:
             return retrying(attempt)
@@ -598,7 +747,7 @@ class HttpRequester:
 
     def _attempt(
         self,
-        client: httpx2.Client,
+        line: _Line,
         request: httpx2.Request,
         source: SourceEntry,
         resend: int,
@@ -610,7 +759,9 @@ class HttpRequester:
             # Each send names its own span as the parent of whatever the server records.
             request.headers.update(self._telemetry.trace_headers(span))
             try:
-                response = _send(client, request, source, self._clock, budget)
+                response = _timed(
+                    line, budget, request, lambda: _send(line.client, request, source, self._clock)
+                )
             except _StatusError as exc:
                 code = exc.response.status_code
                 span.set("http.response.status_code", code)
@@ -647,12 +798,12 @@ class HttpRequester:
     ) -> Iterator[_LiveBody]:
         """One GET whose body is read as it arrives (``recon.core.domain.http.LiveBody``), for a
         body that does not end: server-sent events. A token is drawn from the source's rate
-        limit first; a connect, and each read, times out after the source's ``timeout``; a
-        status other than success fails it as :meth:`request` would, with no retry, since a
-        stream's collector reconnects itself. The credential rule for redirects holds. With
-        ``max_line``, a longer line is let go as it arrives and given as ``LONG_LINE``, so no
-        more than that and a chunk of a line is held. The response is closed when the block
-        ends."""
+        limit first; the source's ``timeout`` bounds the send until its headers have come, and
+        then each read of the body; a status other than success fails it as :meth:`request`
+        would, with no retry, since a stream's collector reconnects itself. The credential rule
+        for redirects holds. With ``max_line``, a longer line is let go as it arrives and given
+        as ``LONG_LINE``, so no more than that and a chunk of a line is held. The response is
+        closed when the block ends."""
         try:
             target = httpx2.URL(url).copy_merge_params(params or {})
         except httpx2.InvalidURL as exc:
@@ -663,32 +814,73 @@ class HttpRequester:
                 fix="correct the source's url: and the collector's endpoint: so they join into "
                 "one URL",
             ) from exc
-        client = self._session()
-        client.cookies.clear()
-        self._origin = (target, _origin_bound(headers, source))
-        self._sending = None  # a stream's body has no end to hold it to
         self._rate_limiter.acquire(source, self._deadline)
         shown = reported_url(url, source.auth.param)
-        request = client.build_request(
-            "GET", target, headers=headers or {}, timeout=httpx2.Timeout(source.timeout)
-        )
-        try:
-            resp = client.send(request, stream=True)
-        except httpx2.HTTPError as exc:
-            raise _broke_off(exc, shown, source) from exc
-        try:
-            if not resp.is_success:
-                snippet = _decode(resp, resp.read()[:_ERROR_SNIPPET_BYTES])
-                status = httpx2.HTTPStatusError(
-                    f"HTTP {resp.status_code}", request=request, response=resp
+        budget = _SendBudget(self._clock, source.timeout, self._deadline)
+        with self._line() as line:
+            request = self._request(line, "GET", target, source, headers, None)
+            try:
+                resp = _timed(
+                    line, budget, request, lambda: _open(line.client, request, self._clock)
                 )
-                kind = classify_http_failure(status)
+            except _StatusError as exc:
+                kind = classify_http_failure(exc)
                 raise CollectionError(
-                    f"HTTP {resp.status_code} from {shown}"
-                    + (f"\nResponse body: {snippet[:200]}" if snippet else ""),
+                    f"HTTP {exc.response.status_code} from {shown}"
+                    + (f"\nResponse body: {exc.snippet[:200]}" if exc.snippet else ""),
                     kind=kind,
                     fix=_HTTP_FIX[kind],
-                ) from status
-            yield _LiveBody(resp, source, shown, max_line)
-        finally:
-            resp.close()
+                ) from exc
+            except httpx2.HTTPError as exc:
+                raise _broke_off(exc, shown, source) from exc
+            try:
+                yield _LiveBody(resp, line, source, shown, max_line)
+            finally:
+                resp.close()
+
+
+def post(
+    url: str, body: bytes, headers: Mapping[str, str], *, timeout_s: float, clock: Clock
+) -> Reply:
+    """:class:`~recon.core.domain.http.Post`, on a line of its own, timed by ``clock``."""
+    if (refused := post_refusal(url)) is not None:
+        raise CollectionError(
+            f"the URL to POST to is refused: {refused}",
+            kind="config",
+            fix="name an https URL, or an http one of this machine",
+        )
+    parts = urlsplit(url)
+    # In clear only to this machine, so never through a proxy the environment names.
+    line = _Line(httpx2.Client(timeout=timeout_s, trust_env=parts.scheme == "https"))
+    # The body is read as it was sent, unencoded, so a small one cannot inflate.
+    sent = {"accept-encoding": "identity", **headers}
+    try:
+        request = line.client.build_request(
+            "POST", url, content=body, headers=sent, extensions={"trace": line.traced}
+        )
+        budget = _SendBudget(clock, timeout_s, None)
+        return _timed(line, budget, request, lambda: _replied(line.client, request))
+    except Exception as exc:
+        # The transport's own words are the wire's; any other error may quote the URL.
+        said = f": {exc}" if isinstance(exc, httpx2.TransportError) else ""
+        raise CollectionError(
+            f"{parts.scheme}://{parts.netloc} did not answer: {type(exc).__name__}{said}",
+            kind="config" if isinstance(exc, httpx2.InvalidURL) else "transient",
+        ) from exc
+    finally:
+        line.close()
+
+
+def _replied(client: httpx2.Client, request: httpx2.Request) -> Reply:
+    resp = client.send(request, stream=True)
+    try:
+        if resp.is_success:
+            return Reply(resp.status_code)
+        said = b""
+        for chunk in resp.iter_raw():
+            said += chunk
+            if len(said) >= _ERROR_SNIPPET_BYTES:
+                break
+        return Reply(resp.status_code, said[:_ERROR_SNIPPET_BYTES].decode("utf-8", "replace"))
+    finally:
+        resp.close()

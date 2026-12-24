@@ -1,13 +1,15 @@
 """Tests for Matrix config composition — types, sources, loading."""
 
 from pathlib import Path
+from typing import Any
 
 import pytest
+from gnx.config import Document, Loader
+from gnx.errors import ConfigError
 from pydantic import BaseModel, ConfigDict, ValidationError
 
 from matrix.composition.config import load_config
 from matrix.domain.config import Config, MatrixConfig
-from matrix.domain.errors import ConfigError
 
 # --- Test client schema ---
 
@@ -218,3 +220,33 @@ def test_security_names_every_tier_read_from_where_a_command_runs(
             assert f"`./{name}`" in security, name
     assert "`$MATRIX_CONFIG`" in security and "`$<TOOL>_CONFIG`" in security
     assert "matrix config --sources" in security
+
+
+class _Inline:
+    """A document source that is not files: what a test root, or a remote store, would provide."""
+
+    def document(self, location: Any) -> Document | None:
+        data = {"matrix": {"definitions": ["/opt/team-agents"]}}
+        return Document(source=f"inline:{location}", stem="", data=data)
+
+    def documents(self, location: Any, suffixes: Any) -> None:
+        return None
+
+    def beside(self, document: Document, path: str) -> str:
+        return path
+
+
+def test_the_tiers_are_read_through_any_source_that_meets_the_port() -> None:
+    config = load_config(sources=["team"], loader=Loader(_Inline()))
+    assert config.matrix.definitions == ("/opt/team-agents",)
+    assert config.sources == ("inline:team",)
+
+
+def test_a_config_that_is_refused_names_the_command_that_says_which_file_set_a_value(
+    tmp_path: Path,
+) -> None:
+    """The loader is gnx's and names no command of matrix's: matrix gives it the words."""
+    (tmp_path / "matrix.yaml").write_text("matrix: {agentz: {}, storez: {}}\n")
+    with pytest.raises(ConfigError) as e:
+        load_config(sources=[tmp_path / "matrix.yaml"])
+    assert "`matrix config --sources`" in (e.value.fix or "")

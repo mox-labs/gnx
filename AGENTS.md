@@ -12,7 +12,7 @@ skills shipped as Claude Code plugins. Stewarded by yzavyas, built mostly by Cla
 
 | The person wants to | Tool | Its guide, for the installed version |
 |---|---|---|
-| decide a question about an agent or a service by experiment (evals, A/B, regressions, load, mutation testing) | `ix` | `ix --skill`, then `ix --skill -r <name>` |
+| decide a question about an agent or a service by experiment (evals, Inspect AI tasks, A/B, regressions, load, mutation testing, fuzzing) | `ix` | `ix --skill`, then `ix --skill -r <name>` |
 | collect from APIs, CLIs, web pages, documents or MCP servers, and query it with SQL | `recon` | `recon --skill` |
 | compose components and agents, with every row recorded | `matrix` | `matrix --skill` |
 | make one model call to any model family | `hardline` | `hardline --skill` |
@@ -43,6 +43,7 @@ projects. Every component is released together in one distribution, `gnx-sdk`; t
 |---|---|
 | What a package does, how to install it, a first run | `components/capabilities/<pkg>/README.md` |
 | What each surface promises, and how stable it is | `components/capabilities/<pkg>/CONTRACT.md` (where present) |
+| What every component is built on: the registry, typed config, problems and errors | `components/capabilities/gnx/docs/reference/library.md` |
 | Its trust boundaries | `components/capabilities/<pkg>/SECURITY.md` |
 | What changed, per release | `components/capabilities/<pkg>/CHANGELOG.md` |
 | Why it is built the way it is | `components/capabilities/<pkg>/docs/design/` (hardline, matrix, ix, recon) |

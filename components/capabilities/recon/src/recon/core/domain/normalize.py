@@ -13,7 +13,7 @@ A path that does not resolve gives ``None``, never an error: one record lacking 
 not fail a table. A list-map gives ``None`` when any item lacks the rest of the path. One
 ``*`` per path; a second is a config error, reported by :func:`spec_problems` before a run.
 
-Transforms are extensions registered at the ``recon.transform`` point of matrix's registry and
+Transforms are extensions registered at the ``recon.transform`` point of the registry and
 looked up by name without the ``$``; the pure built-ins live here. A built-in given a value
 of a type it does not take gives ``None``, as a path that does not resolve does: one record
 whose field has an unexpected type must not fail a table.

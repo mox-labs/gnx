@@ -1094,15 +1094,16 @@ def unsubscribe(name: str, subscription: str, as_json: bool) -> None:
 )
 @_json_option
 def deliver(name: str, subscription: str | None, as_json: bool) -> None:
-    """Give each subscription with deliver: the rows it has not acked, to its command.
+    """Give each subscription with deliver: the rows it has not acked, to its deliverer.
 
-    The command (deliver.command and deliver.args, run by no shell) gets each row as one
-    recon.v1.delivery JSON line on its standard input: op, output, key and the record fields
-    deliver.fields names, each string cleaned and cut. At most deliver.max_per_tick rows (10)
-    one at a time, each acked once the command exits 0, then the rest as one row counting
-    them, all within deliver.deadline (30 s). A row the command fails is given again next
-    time, and after deliver.attempts (3) set aside as a dead letter; each is a warning, and
-    the command exits 0. A scheduled tick runs this after its survey.
+    deliver.type names it: command, a program run by no shell, or webhook, an HTTP POST to a
+    URL. It gets each row as one recon.v1.delivery JSON document: op, output, key and the
+    record fields deliver.fields names, each string cleaned and cut. At most
+    deliver.max_per_tick rows (10) one at a time, each acked once the command exits 0 or the
+    URL answers 2xx, then the rest as one row counting them, all within deliver.deadline
+    (30 s). A row that fails is given again next time, and after deliver.attempts (3) set
+    aside as a dead letter; each is a warning, and this command exits 0. A scheduled tick
+    does the same after its survey.
 
     \b
     recon deliver my-mail --json
@@ -1312,7 +1313,8 @@ def templates(as_json: bool) -> None:
 def types(as_json: bool) -> None:
     """Every collector type a mission may name as type:, installed or given: whose it is, what
     it can touch, how its records end, what it can do, and (with --json) its config's JSON
-    Schema; then each source kind, and each transform a normalize spec may name.
+    Schema; then each source kind, each transform a normalize spec may name, each converter,
+    and each deliverer a subscription may name.
 
     \b
     recon types
@@ -1332,13 +1334,15 @@ def types(as_json: bool) -> None:
     out.print("transforms: " + ", ".join(document.transforms))
     if document.converters:
         out.print("converters: " + ", ".join(c.converter for c in document.converters))
+    if document.deliverers:
+        out.print("deliverers: " + ", ".join(f"{d.type} ({d.origin})" for d in document.deliverers))
 
 
 @main.command(epilog=EXIT_CODES)
 def schema() -> None:
     """The JSON Schema of a mission's config, as a recon.v1.mission-config document on stdout:
-    the keys recon reads in every mission. A collector entry's and a source's own keys are
-    their type's (recon types --json gives each one's schema).
+    the keys recon reads in every mission. A collector entry's, a source's and a deliver:'s own
+    keys are their type's (recon types --json gives each one's schema).
 
     \b
     recon schema

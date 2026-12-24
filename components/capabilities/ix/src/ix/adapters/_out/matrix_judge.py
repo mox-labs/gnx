@@ -43,29 +43,36 @@ import re
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Annotated, Any, Self
 
 import matrix
+from gnx.config import Config
+from pydantic import Field, model_validator
 
 from ix.adapters._out.matrix_agents import (
     STAND_IN,
     released,
     runtime_requirement,
 )
-from ix.domain.kind import placeholders
-from ix.domain.ports import Requirement, Sensed, StoodIn
-from ix.domain.problem import Problem, problem
-from ix.extension import AGENT_RUNTIME, MODEL_RUNTIME
+from ix.extension import (
+    AGENT_RUNTIME,
+    MODEL_RUNTIME,
+    Choices,
+    DefaultFrom,
+    Files,
+    Prompt,
+    Requirement,
+    Response,
+    Sensed,
+    StoodIn,
+    Usage,
+    misfit,
+)
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping, Sequence
+    from collections.abc import Mapping
 
-    from ix.domain.ports import Surroundings
-    from ix.domain.run import Interaction, Target
-    from ix.extension import Point, Runtimes
-
-#: The judge's two options, each naming a runtime at one of matrix's points.
-PORTS: dict[str, Point] = {"model_runtime": MODEL_RUNTIME, "agent_runtime": AGENT_RUNTIME}
+    from ix.extension import Interaction, Point, Runtimes, Target
 
 #: What a judge standing in on ``mock`` replies to every task or prompt.
 STAND_IN_REPLY = '{"score": 0.5, "reason": "dry run: no model judged this reply"}'
@@ -103,17 +110,89 @@ def _score(reply: str) -> tuple[float, str]:
     return float(score), str(data.get("reason", "")) if isinstance(data, dict) else ""
 
 
-def _port(options: Mapping[str, Any]) -> tuple[Point, str]:
-    """The point of the option that names the judge's runtime, and the runtime it names.
-    Raises ValueError for a judge that names none, or both."""
-    named = [key for key in PORTS if options.get(key)]
-    if len(named) != 1:
-        raise ValueError(
-            "the judge needs one runtime: give model_runtime (one model call) "
-            "or agent_runtime (a one-turn session, as claude-sdk)" + (", not both" if named else "")
-        )
-    (key,) = named
-    return PORTS[key], str(options[key])
+class JudgeConfig(Config):
+    """The ``judge`` sensor's options."""
+
+    rubric: Annotated[str | None, Prompt()] = Field(
+        default=None, description="the rubric; or rubric_file"
+    )
+    rubric_file: Annotated[str | None, Files()] = Field(
+        default=None, description="a file holding the rubric, relative to the experiment"
+    )
+    model_runtime: Annotated[
+        str | None,
+        Choices(
+            {
+                "hardline": "one call through hardline's model registry; calls a model provider",
+                "mock": "a canned reply; calls no model",
+            }
+        ),
+    ] = Field(
+        default=None,
+        description="the matrix model runtime the judge calls, once per reading: one of the "
+        "choices, or any model runtime installed. Give this or agent_runtime, not both; there is "
+        "no default, so a model provider is never called implicitly",
+    )
+    agent_runtime: Annotated[
+        str | None,
+        Choices(
+            {
+                "claude-sdk": "a one-turn Claude Agent SDK session; calls a model provider",
+                "pydantic-ai": "a one-turn pydantic-ai session, its model call on the model "
+                "runtime its runtime_options.model_runtime names; calls a model provider",
+                "mock": "a canned reply; calls no model",
+            }
+        ),
+    ] = Field(
+        default=None,
+        description="the matrix agent runtime the judge runs on, a one-turn session with no tools "
+        "per reading, in a fresh temporary directory; given the config its runtime declares keeps "
+        "the machine out (claude-sdk: setting_sources: []) under its own runtime_options. Give "
+        "this or model_runtime, not both",
+    )
+    model: Annotated[str | None, DefaultFrom(("model_runtime", "agent_runtime"))] = Field(
+        default=None, description="the model that judges; left out, the judge runtime's own"
+    )
+    runtime_options: dict[str, Any] = Field(
+        default={}, description="the judge runtime's own config, passed through as written"
+    )
+    repeats: int = Field(
+        default=1,
+        ge=1,
+        description="how many times the judge reads each response, to check that it agrees with "
+        "itself; at least 1",
+    )
+    pass_at: float = Field(default=0.5, description="the score at which judged_pass is true")
+
+    @model_validator(mode="after")
+    def _one_runtime(self) -> Self:
+        if self.model_runtime and self.agent_runtime:
+            raise misfit(
+                "agent_runtime",
+                "the judge names a model runtime and an agent runtime, and runs on one: keep "
+                "model_runtime for one model call, or agent_runtime for a one-turn session",
+            )
+        if not self.model_runtime and not self.agent_runtime:
+            raise misfit(
+                "model_runtime",
+                "or agent_runtime, for a one-turn session with no tools: the judge names no "
+                "runtime, and there is no default, so a model provider is never called implicitly",
+                missing=True,
+            )
+        return self
+
+    @model_validator(mode="after")
+    def _a_rubric(self) -> Self:
+        if not self.rubric and not self.rubric_file:
+            raise misfit("rubric", "or rubric_file: the judge scores against one", missing=True)
+        return self
+
+    @property
+    def runs_on(self) -> tuple[Point, str]:
+        """The point the judge's runtime is registered at, and its name."""
+        if self.model_runtime:
+            return MODEL_RUNTIME, self.model_runtime
+        return AGENT_RUNTIME, str(self.agent_runtime)
 
 
 @dataclass(frozen=True)
@@ -129,170 +208,99 @@ class _Reply:
 class JudgeSensor:
     """Scores a response against a rubric with a model: see the module docstring.
 
-    Options: ``rubric`` or ``rubric_file``; ``model_runtime`` or ``agent_runtime`` (one is
-    required), ``model``, ``runtime_options``; ``repeats``; ``pass_at``. A
-    :class:`~ix.domain.ports.Review`, a :class:`~ix.domain.ports.Preflight` (its runtime
-    builds and can judge), a :class:`~ix.domain.ports.StandIn` and
-    :class:`~ix.domain.ports.ModelCalls`."""
+    A :class:`~ix.extension.Preflight` (its runtime builds and can judge), a
+    :class:`~ix.extension.StandIn` and :class:`~ix.extension.ModelCalls`."""
 
-    def __init__(self, runtimes: Runtimes) -> None:
+    def __init__(self, config: JudgeConfig, runtimes: Runtimes) -> None:
+        self._config = config
         self._runtimes = runtimes
 
-    def watch(self, target: Target, options: Mapping[str, Any]) -> None:
+    def watch(self, target: Target) -> None:
         return None
 
-    def review(self, options: Mapping[str, Any], around: Surroundings) -> Sequence[Problem]:
-        """A judge that names no runtime, or both: it would never start, or start the wrong
-        one; and one asked to read each response fewer than once."""
-        return [*self._runtime_named(options, around), *self._repeats(options, around)]
-
-    def _runtime_named(self, options: Mapping[str, Any], around: Surroundings) -> list[Problem]:
-        named = [key for key in PORTS if options.get(key)]
-        if len(named) == 1 or any(placeholders(options.get(key)) for key in named):
-            return []
-        if named:
-            return [
-                problem(
-                    f"{around.path}.{key}",
-                    kind="option_invalid",
-                    message="the judge names a model runtime and an agent runtime; it runs on one",
-                    fix="keep model_runtime for one model call, or agent_runtime for a "
-                    "one-turn session",
-                )
-                for key in named
-            ]
-        return [
-            problem(
-                f"{around.path}.model_runtime",
-                kind="option_missing",
-                message="the judge names no runtime, and there is no default: a model "
-                "provider is never called implicitly",
-                fix="add model_runtime (hardline: one model call; mock: "
-                "canned, calls no model) or agent_runtime (claude-sdk: a one-turn session with no "
-                "tools; mock: canned, calls no model)",
-            )
-        ]
-
-    def _repeats(self, options: Mapping[str, Any], around: Surroundings) -> list[Problem]:
-        repeats = options.get("repeats")
-        if not isinstance(repeats, int) or isinstance(repeats, bool) or repeats >= 1:
-            return []  # left out it is the kind's default; a wrong type is the kind's to say
-        return [
-            problem(
-                f"{around.path}.repeats",
-                kind="option_invalid",
-                message=f"the judge reads each response {repeats} times; it reads it at least once",
-                fix="repeats: 1, or more to check that the judge agrees with itself",
-                got=repeats,
-            )
-        ]
-
-    def requirements(self, options: Mapping[str, Any], *, base: str) -> list[Requirement]:
+    def requirements(self, *, base: str) -> list[Requirement]:
         """That its runtime builds and can judge: a model runtime resolves the model, an
-        agent runtime can play a one-turn session of it. Nothing for a judge that names no
-        runtime or both (the review reports it), or while an option holds a placeholder."""
-        if any(placeholders(value) for value in options.values()):
-            return []
-        try:
-            point, name = _port(options)
-        except ValueError:
-            return []
-        config = dict(options.get("runtime_options") or {})
-        model = None if options.get("model") is None else str(options["model"])
+        agent runtime can play a one-turn session of it."""
+        (point, name), given = self._config.runs_on, self._config.runtime_options
 
         def judges() -> None:
             if point == MODEL_RUNTIME:
-                self._runtimes.build(MODEL_RUNTIME, name, config).check(model)
+                self._runtimes.build(MODEL_RUNTIME, name, given).check(self._config.model)
                 return
-            definition = matrix.AgentDefinition(
-                name="judge", system_prompt=SYSTEM, model=model, tools=(), max_turns=1
-            )
-            self._runtimes.build(AGENT_RUNTIME, name, config).check(definition)
+            self._runtimes.build(AGENT_RUNTIME, name, given).check(self._definition())
 
         noun = "model runtime" if point == MODEL_RUNTIME else "agent runtime"
         return [runtime_requirement(f"the judge's {noun} {name!r} builds and can judge", judges)]
 
-    def model_calls(self, options: Mapping[str, Any]) -> int:
-        """``repeats`` calls or one-turn sessions a reading; none on a stand-in. Raises for a
-        judge that names no runtime or both, and for a runtime nothing registered."""
-        point, name = _port(options)
-        return 0 if self._runtimes.stand_in(point, name) else int(options["repeats"])
+    def _definition(self) -> matrix.AgentDefinition:
+        return matrix.AgentDefinition(
+            name="judge", system_prompt=SYSTEM, model=self._config.model, tools=(), max_turns=1
+        )
 
-    def stand_in(self, options: Mapping[str, Any]) -> StoodIn:
+    def model_calls(self) -> int:
+        """``repeats`` calls or one-turn sessions a reading; none on a stand-in. Raises for a
+        runtime nothing registered."""
+        return 0 if self._runtimes.stand_in(*self._config.runs_on) else self._config.repeats
+
+    def stand_in(self) -> StoodIn:
         """The judge on the ``mock`` of its own port, scoring every reply 0.5: its readings
         say nothing."""
-        key = next((key for key in PORTS if options.get(key)), "model_runtime")
+        named = "model_runtime" if self._config.model_runtime else "agent_runtime"
         return StoodIn(
-            options={
-                **options,
-                key: STAND_IN,
-                "runtime_options": {"default": STAND_IN_REPLY},
-            },
+            options={named: STAND_IN, "runtime_options": {"default": STAND_IN_REPLY}},
             notes=("judged on mock, which scores every reply 0.5: the readings say nothing",),
         )
 
-    def _rubric(self, options: Mapping[str, Any]) -> str:
-        if options.get("rubric"):
-            return str(options["rubric"])
-        if options.get("rubric_file"):
-            return Path(str(options["rubric_file"])).read_text(encoding="utf-8")
-        raise ValueError("the judge needs a rubric: give rubric or rubric_file")
+    def _rubric(self) -> str:
+        if self._config.rubric:
+            return self._config.rubric
+        return Path(str(self._config.rubric_file)).read_text(encoding="utf-8")
 
-    async def _by_model(
-        self, name: str, config: Mapping[str, Any], task: str, model: str | None, repeats: int
-    ) -> list[_Reply]:
-        runtime = self._runtimes.build(MODEL_RUNTIME, name, config)
-        runtime.check(model)
-        request = matrix.ModelRequest.from_prompt(task, system=SYSTEM, model=model)
+    async def _by_model(self, name: str, task: str) -> list[_Reply]:
+        config = self._config
+        runtime = self._runtimes.build(MODEL_RUNTIME, name, config.runtime_options)
+        runtime.check(config.model)
+        request = matrix.ModelRequest.from_prompt(task, system=SYSTEM, model=config.model)
         url = matrix.model_runtime_type_url(name)
         drives = tuple(self._runtimes.drives(MODEL_RUNTIME, name))
         try:
             calls = [
                 await matrix.call_model(runtime, request, name=name, runtime_url=url, drives=drives)
-                for _ in range(repeats)
+                for _ in range(config.repeats)
             ]
         finally:
             await released(runtime)
         return [_Reply(call.text, call.family, call.model, None) for call in calls]
 
-    async def _by_agent(
-        self, name: str, config: Mapping[str, Any], task: str, model: str | None, repeats: int
-    ) -> list[_Reply]:
-        definition = matrix.AgentDefinition(
-            name="judge", system_prompt=SYSTEM, model=model, tools=(), max_turns=1
-        )
-        does = self._runtimes.capabilities(AGENT_RUNTIME, name, config)
+    async def _by_agent(self, name: str, task: str) -> list[_Reply]:
+        given = self._config.runtime_options
+        does = self._runtimes.capabilities(AGENT_RUNTIME, name, given)
         if does is not None:  # what keeps the machine out, under the judge's own options
-            config = {**does.hermetic, **config}
+            given = {**does.hermetic, **given}
         with tempfile.TemporaryDirectory(prefix="ix-judge-") as workdir:
-            runtime = self._runtimes.build(AGENT_RUNTIME, name, config, cwd=workdir)
+            runtime = self._runtimes.build(AGENT_RUNTIME, name, given, cwd=workdir)
             url = matrix.agent_runtime_type_url(name)
             drives = tuple(self._runtimes.drives(AGENT_RUNTIME, name))
-            judge = matrix.BoundAgent(definition, runtime, runtime_url=url, drives=drives)
+            judge = matrix.BoundAgent(self._definition(), runtime, runtime_url=url, drives=drives)
             try:
-                replies = [await judge.run(task) for _ in range(repeats)]
+                replies = [await judge.run(task) for _ in range(self._config.repeats)]
             finally:
                 await released(runtime)
         return [_Reply(r.content, r.family, r.model, r.cost_usd) for r in replies]
 
-    async def sense(
-        self, interaction: Interaction, *, truth: Mapping[str, Any], options: Mapping[str, Any]
-    ) -> Sensed:
-        response = interaction.observations["response"]
+    async def sense(self, interaction: Interaction, *, truth: Mapping[str, Any]) -> Sensed:
+        response = Response.of(interaction)
         task = TASK.format(
-            rubric=self._rubric(options).strip(),
-            prompt=str(response.get("prompt", "")).strip(),
-            answer=str(response.get("text", "")).strip(),
+            rubric=self._rubric().strip(),
+            prompt=response.prompt.strip(),
+            answer=response.text.strip(),
         )
-        point, name = _port(options)
-        config = dict(options.get("runtime_options") or {})
-        model = None if options.get("model") is None else str(options["model"])
-        repeats = int(options["repeats"])
+        point, name = self._config.runs_on
         by = self._by_model if point == MODEL_RUNTIME else self._by_agent
-        replies = await by(name, config, task, model, repeats)
+        replies = await by(name, task)
         scored = [_score(reply.text) for reply in replies]
         scores = [score for score, _ in scored]
-        pass_at = float(options["pass_at"])
+        pass_at = self._config.pass_at
         passes = sum(score >= pass_at for score in scores)
         mean = sum(scores) / len(scores)
         values: dict[str, Any] = {
@@ -302,7 +310,7 @@ class JudgeSensor:
             "judge_inconsistent": 0 < passes < len(scores),
         }
         mine = replies[0].family
-        theirs = interaction.observations.get("usage", {}).get("family")
+        theirs = Usage.of(interaction).family if "usage" in interaction.observations else None
         if mine and theirs:
             values["judge_in_family"] = str(mine).lower() == str(theirs).lower()
         costs = [reply.cost_usd for reply in replies if reply.cost_usd is not None]

@@ -15,18 +15,18 @@ genre: compare
 
 subjects:
   buffered:
-    kind: process
+    type: process
     command: ["./proxy", "--config", "env/buffered.yaml"]
     url: "http://127.0.0.1:8080"
     ready: "http://127.0.0.1:8080/healthz"
   streaming:
-    kind: process
+    type: process
     command: ["./proxy", "--config", "env/streaming.yaml"]
     url: "http://127.0.0.1:8080"
     ready: "http://127.0.0.1:8080/healthz"
 
 environment:
-  kind: process
+  type: process
   services:
     upstream:
       command: ["./tools/blobserve", "--sizes", "1MiB,64MiB,1GiB"]
@@ -39,7 +39,7 @@ factors:
 
 probes:
   - id: download
-    kind: http-load
+    type: http-load
     target: "{url}/blobs/{size}"
     load_model: open        # open vs closed changes what latency means
     rate: "{rate}"

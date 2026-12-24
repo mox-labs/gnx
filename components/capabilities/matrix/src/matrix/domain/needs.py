@@ -25,8 +25,8 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Literal
 
-from matrix.domain.errors import invalid
-from matrix.domain.problems import problem
+from gnx.errors import invalid
+from gnx.problems import problem
 
 if TYPE_CHECKING:
     from collections.abc import Collection, Iterable

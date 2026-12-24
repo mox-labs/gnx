@@ -1,5 +1,9 @@
 # Changelog — ix-cosmic-ray
 
+## 0.2.3 — 2026-12-24
+
+- Requires ix 0.13 and gnx 0.4, whose registry it registers with. Nothing else changed.
+
 ## 0.2.2 — 2026-12-18
 
 - Registers at `gnx.extensions`, the new name of the `matrix.extensions` group.

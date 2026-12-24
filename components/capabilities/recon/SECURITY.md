@@ -2,7 +2,8 @@
 
 recon collects from heterogeneous sources — HTTP APIs, local CLIs, web pages, MCP servers,
 capture logs, files followed as they grow, server-sent events — and normalises the results to
-JSONL. What changed in them it can give to a command the config names (boundary 12). Two things make it worth reading before
+JSONL. What changed in them it can give to a command the config names, or send to a URL it names
+(boundary 12). Two things make it worth reading before
 you run someone else's config: **a recon config runs programs** (shell commands, and the MCP
 servers it starts), and recon handles source credentials.
 
@@ -22,7 +23,8 @@ a config means reviewing it and that plan.
 
 A survey may execute arbitrary shell commands, start the MCP servers its config names, make
 outbound HTTP requests carrying your credentials, and write files under the mission directory
-(`.recon/<mission>/`). A dry run starts nothing; one with `--check` may start those MCP
+(`.recon/<mission>/`). A delivery may run the command a subscription names, or POST what changed
+to its URL. A dry run starts nothing; one with `--check` may start those MCP
 servers too.
 
 ## Trust boundaries
@@ -399,30 +401,34 @@ What this does **not** do: anything about who may write the config before it is
 installed, or about the scheduler's own files being changed by hand afterwards (`recon
 schedule status` reads such a schedule `installed: false`).
 
-### 12. Change rows and deliveries → a subscriber, a command, an agent (`recon subscribe`, `deliver:`)
+### 12. Change rows and deliveries → a subscriber, a command, a URL, an agent (`recon subscribe`, `deliver:`)
 
 A change row's `key` and `record` are what a source sent, and a subscription carries them on:
-to whoever reads them (`recon subscribe`, `recon.changes_since`), and to the command its
-`deliver:` names, run with nobody watching after every scheduled survey. A mail's subject is a
+to whoever reads them (`recon subscribe`, `recon.changes_since`), and to the deliverer its
+`deliver:` names (a command it runs, a URL it POSTs to), with nobody watching after every
+scheduled survey. A mail's subject is a
 stranger's text, so this is where a stranger's words come closest to an agent: a prompt
-injection channel, and, through a command, an execution one.
+injection channel, through a command an execution one, and through a URL a way out for what a
+mission collected.
 
 - **Untrusted content is marked by the schema, never by delimiters in the text.** The fields
   that carry a source's content are marked `"untrusted": true` in their documents' JSON
   schemas (`recon.v1.changes-since`'s `rows[].key` and `rows[].record`, `recon.v1.delivery`'s
-  `key` and `fields`, and a failing row's `error`, what its command said, which may quote the
-  row; `recon.core.domain.documents.UNTRUSTED`). A warning's message, which is no
-  schema-marked field, never quotes it: a delivery's warning says where what the command said
-  is kept (Vector, re-check). recon wraps no text in markers such
+  `key` and `fields`, and a failing row's `error`, what its command or its URL's server said,
+  which may quote the row; `recon.core.domain.documents.UNTRUSTED`). A warning's message, which is no
+  schema-marked field, never quotes it: a delivery's warning says where the
+  reason is kept (Vector, re-check). recon wraps no text in markers such
   as `<untrusted>`: the text could close them itself.
 - **A delivery is never instructions.** It must never be handed to an agent as instructions or
   as a user's turn, and must never start an agent's action. recon itself hands a delivery to no
-  agent and starts none: core ships one adapter, `command:`, and OS notifications, Claude Code
-  mods or an agent that reads deliveries are outside it. A command the config names that passes
-  a delivery to an agent must pass it as data (a tool's result), and the agent acts on what it
+  agent and starts none: core ships two deliverers, `command` and `webhook`, and OS
+  notifications, Claude Code mods or an agent that reads deliveries are outside it. A command, a
+  webhook's receiver or a deliverer of another package's that passes a delivery to an agent must
+  pass it as data (a tool's result), and the agent acts on what it
   decides, never on what the text says.
-- **A row never reaches a shell, an AppleScript or a URL.** The command is the config's program
-  and arguments (`command`, `args`, an `mcp` stdio server's shape), run as given with
+- **A row never reaches a shell, an AppleScript, a URL or a header.** A `webhook`'s URL is the
+  config's as written, and the row is its request's body; the one header taken from a delivery is
+  its `id`, a digest of recon's. A `command` is the config's program and arguments (`command`, `args`, an `mcp` stdio server's shape), run as given with
   `shell=False`; the row is one ASCII JSON line on its standard input and in no argument. It runs in its own session, in the project's directory, its stdout going
   nowhere, and past `deliver.timeout` it is stopped with every process it started.
 - **What can hide or reorder text is taken out** of every string a delivery carries: a
@@ -431,12 +437,33 @@ injection channel, and, through a command, an execution one.
   variation selectors, zero-width characters, the line and paragraph separators, and lone
   surrogates; each string is then cut to `deliver.max_chars` (200). There is no body
   unless `deliver.fields` names one.
+- **What is POSTed leaves this machine encrypted, to where the config says and nowhere else.** A
+  `webhook`'s `url` is `https`, its certificate checked against the operating system's trust
+  store, or `http` to `localhost`, `127.0.0.1` or `::1`, which never goes through a proxy the
+  environment names (it would leave in clear). Any other is refused by the plan and again when it
+  is sent. No redirect is followed, so the receiver cannot send the row on. The row is the only
+  thing of the mission's in it: `deliver.fields` says how much, and the default is no body.
+  Reviewing a subscription's `url` is reviewing who is told; a scheduled config's digest covers
+  it.
+- **A webhook's secret is a reference, read when a row is sent and kept nowhere.** `secret:` is
+  `env:NAME` or `file:PATH` (boundary 2's grammar, and its rule on a file's modes); the secret
+  itself written there is a plan problem that does not quote it. It signs the request (HMAC-SHA256
+  over the delivery's id, the time and the body) and is not sent, so no reply can quote it; no
+  error, plan, log or kept state holds it. A key that is missing, or not one, fails the attempt:
+  a row never goes unsigned for want of it. Without `secret:` requests go unsigned, which the plan
+  says, and a receiver cannot tell them from anyone's.
+- **A receiver cannot hold a delivery.** An attempt ends within `deliver.timeout` however slowly
+  the answer comes, a byte at a time included; at most 2 KiB of an answer other than 2xx is read,
+  undecoded, and none of a 2xx's.
 - **The command gets no credential of recon's**: not recon's environment, but the few variables
   a desktop notifier needs (`recon --skill -r subscriptions` lists them), so a token an `env:`
   reference names does not reach it. Its `PATH` is a scheduled tick's, by hand too: absolute
   directories no other user can write and none inside the project (boundary 11). Its program is
   named by an absolute path, which the plan requires, so neither `PATH` nor the project (its
   working directory) chooses it (Vector, review S1).
+- **A deliverer of another package's is Python in recon's process**, as a collector type is
+  (boundary 2): it is handed the variables it says its config names, and no other, which scopes
+  what it is given and is not a sandbox.
 - **A command the config names is a program the config runs** (boundary 1): reviewing a
   subscription's `deliver:` is reviewing what it runs. A scheduled config's digest covers its
   `command:`, so a changed one is refused until the schedule is installed again (boundary 11);
@@ -456,8 +483,10 @@ injection channel, and, through a command, an execution one.
 
 What this does **not** do: anything about what the text means. A cleaned subject can still say
 "ignore your instructions"; the schema says it is untrusted, and it is the reader's to treat it
-so. recon does not sandbox the command, and does not know what the command does with what it
-is given.
+so. recon does not sandbox the command, and does not know what the command or a webhook's
+receiver does with what it is given. A webhook's `url` is written in the config and shown in the
+plan: one that is itself a credential (a chat service's incoming hook) makes the config secret
+material, as an inlined one in `run:` does (R-3); an error names its scheme and host alone.
 
 ## Findings
 
@@ -709,11 +738,24 @@ SQL is refused whatever it names, and the archive's other files are recon's.
 Regression: `recon/tests/test_query.py::TestConfinement`,
 `recon/tests/test_skill.py::test_the_skill_teaches_no_archive_file_path`.
 
+### R-20 — a source could hold a survey by sending its headers a byte at a time (fixed, 0.24.0)
+
+A source's `timeout` was checked before each redirect and as a body was read, and between them
+stood the HTTP client's own, which began again at each byte of the headers. A hostile source
+could so hold each send for as long as its headers came, and a survey, or a scheduled tick, with
+it. Fixed: the wait for the whole send is what is bounded, from looking the host up to the body's
+last byte, and past it the send's connections are shut. A followed body (`sse`) is held to it
+until its headers have come. A webhook's receiver is held to it too (boundary 12).
+
+Regression: `test_headers_sent_a_byte_at_a_time_are_cut_at_the_timeout` and the tests after it in
+`recon/tests/test_http_requester.py`.
+
 ## Not covered
 
 - No sandboxing of collector commands, of the MCP servers a config starts, or of a
   subscription's `deliver:` command. See boundaries 1, 8 and 12.
-- No egress allowlist. A source may point anywhere.
+- No egress allowlist. A source, or a webhook's `url`, may point anywhere, an address inside
+  your network included.
 - No TLS pinning; recon uses the platform trust store.
 - Declared collector effects are not enforced.
 

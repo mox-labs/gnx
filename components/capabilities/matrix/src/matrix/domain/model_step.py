@@ -51,10 +51,11 @@ import time
 import uuid
 from typing import TYPE_CHECKING, Annotated, Any
 
-from pydantic import BaseModel, ConfigDict
+from gnx.config import Config
+from gnx.errors import ConfigError, NotFoundError
+from gnx.type_urls import check_type_url
 
-from matrix.domain.errors import ConfigError, ContractError, ModelRuntimeError, NotFoundError
-from matrix.domain.ids import check_type_url
+from matrix.domain.errors import ContractError, ModelRuntimeError
 from matrix.domain.model_call import ModelRequest
 from matrix.domain.needs import ONLY_COMPOSED, model_runtime_named
 from matrix.domain.observer import (
@@ -79,6 +80,8 @@ from matrix.domain.template import check_template, json_document, render
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
 
+    from pydantic import BaseModel
+
     from matrix.domain.component import Context, Inputs
     from matrix.domain.model_call import ModelCall
     from matrix.domain.observer import Observer
@@ -89,7 +92,7 @@ MODEL_CALL = "matrix.v1.model-call"
 PROMPT = "matrix.v1.prompt"
 
 
-class ModelStepConfig(BaseModel):
+class ModelStepConfig(Config):
     """A model step: one call on `runtime` (a configured model runtime; unset, the only one the
     config composes, and refused when it composes none or several) to `model` (a name it
     resolves; unset, its default), with `prompt`, a template whose {placeholders} `inputs`
@@ -98,8 +101,6 @@ class ModelStepConfig(BaseModel):
     run names its own (the default, matrix.v1.model-call, serves one). `output`, when set, is
     a kind for the reply itself: asked for as that kind's registered schema, or else read as
     one JSON document."""
-
-    model_config = ConfigDict(frozen=True, extra="forbid")
 
     #: A name under ``matrix.model_runtimes``; unset, the only one composed, resolved when the
     #: step is built.

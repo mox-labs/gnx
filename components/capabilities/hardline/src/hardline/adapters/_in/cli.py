@@ -35,13 +35,13 @@ from contextlib import contextmanager
 from typing import TYPE_CHECKING, Any, Literal
 
 import rich_click as click
+from gnx.problems import Problem
 
 import hardline
 from hardline import (
     BackendError,
     ConfigError,
     HardlineError,
-    Problem,
     SecretError,
     UnknownModelError,
     build_runtime,

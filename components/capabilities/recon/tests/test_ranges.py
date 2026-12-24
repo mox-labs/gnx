@@ -51,6 +51,8 @@ if TYPE_CHECKING:
     from collections.abc import Iterator
     from pathlib import Path
 
+    from gnx.problems import Problem
+
     from recon.composition import Recon
     from recon.core.domain.collector import (
         Collector,
@@ -61,7 +63,6 @@ if TYPE_CHECKING:
         Position,
         Run,
     )
-    from recon.core.domain.errors import Problem
 
 NOW = datetime(2026, 10, 24, 12, 0, 30, 250000, tzinfo=UTC)
 #: ``NOW`` less the default settle, to the whole second.

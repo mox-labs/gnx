@@ -12,12 +12,12 @@ Why it exists, and what it gives an agent: [docs/explanation/overview.md](docs/e
 recon is installed from the gnx repository at its release tag; it is not on a package index:
 
 ```bash
-uv tool install "git+https://github.com/mox-labs/gnx@recon-v0.22.0#subdirectory=components/capabilities/recon"
+uv tool install "git+https://github.com/mox-labs/gnx@recon-v0.24.0#subdirectory=components/capabilities/recon"
 recon --version
 ```
 
-From a clone, with nothing installed: uv runs recon from the clone's workspace, the
-matrix beside it (recon's one gnx dependency) included. Run it from the clone's root.
+From a clone, with nothing installed: uv runs recon from the clone's workspace, the `gnx`
+package beside it (the one of this repository's recon depends on) included. Run it from the clone's root.
 
 ```bash
 git clone https://github.com/mox-labs/gnx && cd gnx

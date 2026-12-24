@@ -142,23 +142,14 @@ async def test_ix_loading_a_remote_target_is_refused(
     tmp_path: Path, refused_live_calls: list[str]
 ) -> None:
     # The route a test of ix's http-load takes: its k6 adapter, through matrix's process groups.
-    from ix.adapters._out.k6_load import K6Load
-    from ix.adapters._out.matrix_documents import KindFiles
+    from ix.adapters._out.k6_load import K6Load, LoadConfig
     from ix.adapters._out.matrix_process import MatrixLauncher
-    from ix.composition import type_url_problem
-    from ix.domain.kind import kinds
     from ix.domain.run import Target
 
-    written = {"target": URL, "load_model": "closed", "concurrency": 1, "duration": "1s"}
-    # As a run gives an adapter its options: each default the kind declares filled in.
-    load = kinds(KindFiles(packages=["ix.builtin.kinds"]).files(), grammar=type_url_problem)
-    declared = load.get("probe", "http-load")
-    assert declared is not None
-    options = {**declared.defaults(written), **written}
+    config = LoadConfig(target=URL, load_model="closed", concurrency=1, duration=1)
+    load = K6Load(config, launcher=MatrixLauncher(), binary=_k6(tmp_path))
     with pytest.raises(AssertionError, match="loopback"):
-        await K6Load(MatrixLauncher(), binary=_k6(tmp_path)).apply(
-            options, Target(subject="remote"), seed=0
-        )
+        await load.apply(Target(subject="remote"), seed=0)
     _refused(refused_live_calls, REMOTE)
 
 

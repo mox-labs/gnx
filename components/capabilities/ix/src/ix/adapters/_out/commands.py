@@ -1,12 +1,15 @@
-"""The ``command`` probe, and the ``exit-status`` sensor that reads what it leaves.
+"""The ``command`` probe, and the two sensors that read what it leaves: ``exit-status`` and
+``wall-time``.
 
 **A command is a check of the subject.** Applying the probe runs its ``command`` once, with
 the subject up: its options are filled as any probe's are (a factor's level, an option or a
 facet of the subject, ``{url}``), and it runs in ``cwd``, which the run resolves against the
 experiment's directory, in a process group of its own that ends when it finishes or
-overruns. It leaves the facet ``output``: ``{exit_code, stdout, stderr, truncated}``, each
-stream the last :data:`OUTPUT_LIMIT` bytes it wrote, as text, and ``truncated`` true when
-either wrote more. The ``exit-status`` sensor reads ``exit_code`` against its ``code``.
+overruns. It leaves the facet ``output``: ``{exit_code, stdout, stderr, truncated,
+duration_s}``, each stream the last :data:`~ix.adapters._out.processes.OUTPUT_LIMIT` bytes it
+wrote, as text, ``truncated`` true when either wrote more, and ``duration_s`` the seconds from
+starting it to its exit. ``exit-status`` reads ``exit_code`` against its ``code``, and
+``wall-time`` reads ``duration_s``.
 
 **Whose failure.** A command that cannot be started (its program is not there) and one that
 runs past its ``timeout`` are the harness's: the check showed nothing, so a ``check`` reads
@@ -16,124 +19,117 @@ any code, is an observation: what the code means is the sensor's to say.
 
 from __future__ import annotations
 
-import asyncio
 import os
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Annotated, Any
 
-from ix.adapters._out.processes import startable
-from ix.extension import HarnessError, Sensed, duration_of
+from gnx.config import Config
+from pydantic import Field
+
+from ix.adapters._out.processes import run_to_end, startable
+from ix.extension import (
+    Command,
+    Duration,
+    Output,
+    Sensed,
+    Text,
+    Within,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
     from ix.extension import Interaction, Launcher, Requirement, Target
 
-#: The most of each stream a trial keeps, in bytes: its end, where a check says what failed.
-OUTPUT_LIMIT = 64 * 1024
-
 #: How long past a command's ``timeout`` the run waits for the probe to give up, before it
 #: records a harness timeout of its own.
 BACKSTOP_S = 10.0
 
-#: How long a command that has finished, or overrun, has to end with its group.
-GRACE_S = 1.0
 
+class CommandConfig(Config):
+    """The ``command`` probe's options."""
 
-async def _tail(stream: asyncio.StreamReader | None, limit: int) -> tuple[bytes, bool]:
-    """The last ``limit`` bytes of ``stream``, read to its end, and whether it held more."""
-    if stream is None:
-        return b"", False
-    kept = bytearray()
-    cut = False
-    while chunk := await stream.read(65536):
-        kept += chunk
-        if len(kept) > limit:
-            del kept[: len(kept) - limit]
-            cut = True
-    return bytes(kept), cut
-
-
-def _limit(options: Mapping[str, Any]) -> float:
-    """How long the command may run: its ``timeout``. Raises :class:`HarnessError`
-    (``option``) for one a cell filled with what is not a duration."""
-    try:
-        return duration_of(options, "timeout")
-    except ValueError as error:
-        raise HarnessError("option", str(error)) from error
+    command: Annotated[Command, Within("cwd")] = Field(
+        description="the program and its arguments, run with the subject up: [curl, -fsS, "
+        "'{url}/health']. A {name} a factor fills, or an option or facet of the subject ({url}), "
+        "is filled in; the program, and each file an argument names, relative to cwd, are "
+        "digested as what was tested"
+    )
+    cwd: str = Field(
+        default=".", description="the directory to run it in, relative to the experiment"
+    )
+    env: dict[str, Text] = Field(default={}, description="environment variables to add")
+    timeout: Duration = Field(
+        default=60.0,
+        description="how long it may run before it is stopped; one that runs past it showed "
+        "nothing, and the trial is the harness's failure (timeout)",
+    )
 
 
 class CommandProbe:
     """Runs a command once against the subject: see the module docstring. A
     :class:`~ix.extension.Preflight`: its program can be started here."""
 
-    def __init__(self, launcher: Launcher) -> None:
+    def __init__(self, config: CommandConfig, launcher: Launcher) -> None:
+        self._config = config
         self._launcher = launcher
 
-    def requirements(self, options: Mapping[str, Any], *, base: str) -> list[Requirement]:
-        """That its program can be started here."""
-        command = options.get("command")
-        if not isinstance(command, list | tuple) or not command:
-            return []  # the kind's declaration reports it
-        found = startable(str(command[0]), base=base, cwd=str(options["cwd"]))
+    def requirements(self, *, base: str) -> list[Requirement]:
+        found = startable(self._config.command[0], base=base, cwd=self._config.cwd)
         return [] if found is None else [found]
 
-    def budget_s(self, options: Mapping[str, Any]) -> float | None:
-        return _limit(options) + BACKSTOP_S
+    def budget_s(self) -> float:
+        return self._config.timeout + BACKSTOP_S
 
-    async def apply(
-        self, options: Mapping[str, Any], target: Target, *, seed: int
-    ) -> Mapping[str, Mapping[str, Any]]:
-        argv = [str(part) for part in options["command"]]
-        limit = _limit(options)
-        added = {str(key): str(value) for key, value in (options.get("env") or {}).items()}
-        try:
-            process = await self._launcher.start(
-                argv,
-                cwd=str(options["cwd"]),
-                env={**os.environ, **added},
-                stdin=asyncio.subprocess.DEVNULL,
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.PIPE,
-            )
-        except OSError as error:
-            raise HarnessError(
-                "not_started", f"{argv[0]!r} could not be started: {error}"
-            ) from error
-        try:
-            async with asyncio.timeout(limit):
-                (out, out_cut), (err, err_cut) = await asyncio.gather(
-                    _tail(process.stdout, OUTPUT_LIMIT), _tail(process.stderr, OUTPUT_LIMIT)
-                )
-                code = await process.wait()
-        except TimeoutError:
-            raise HarnessError(
-                "timeout", f"{argv[0]!r} ran past its timeout of {limit:g}s"
-            ) from None
-        finally:
-            await self._launcher.stop(process, grace_s=GRACE_S)
+    async def apply(self, target: Target, *, seed: int) -> dict[str, Output]:
+        ended = await run_to_end(
+            self._launcher,
+            self._config.command,
+            cwd=self._config.cwd,
+            env={**os.environ, **self._config.env},
+            timeout_s=self._config.timeout,
+        )
         return {
-            "output": {
-                "exit_code": code,
-                "stdout": out.decode("utf-8", errors="replace"),
-                "stderr": err.decode("utf-8", errors="replace"),
-                "truncated": out_cut or err_cut,
-            }
+            "output": Output(
+                exit_code=ended.code,
+                stdout=ended.stdout,
+                stderr=ended.stderr,
+                truncated=ended.truncated,
+                duration_s=ended.duration_s,
+            )
         }
+
+
+class ExitStatusConfig(Config):
+    """The ``exit-status`` sensor's options."""
+
+    code: int = Field(default=0, description="the exit code that means success")
 
 
 class ExitStatusSensor:
     """Whether the command a probe ran exited with ``code``. Its detail keeps the exit code
     and the end of what the command wrote to stderr."""
 
-    def watch(self, target: Target, options: Mapping[str, Any]) -> None:
+    def __init__(self, config: ExitStatusConfig) -> None:
+        self._config = config
+
+    def watch(self, target: Target) -> None:
+        return None
+
+    async def sense(self, interaction: Interaction, *, truth: Mapping[str, Any]) -> Sensed:
+        output = Output.of(interaction)
+        return Sensed(
+            values={"exited_ok": output.exit_code == self._config.code},
+            detail={"exit_code": output.exit_code, "stderr": output.stderr[-400:]},
+        )
+
+
+class WallTimeSensor:
+    """How long the command a probe ran took, from being started to exiting."""
+
+    def watch(self, target: Target) -> None:
         return None
 
     async def sense(
-        self, interaction: Interaction, *, truth: Mapping[str, Any], options: Mapping[str, Any]
-    ) -> Sensed:
-        output = interaction.observations["output"]
-        code = int(output["exit_code"])
-        return Sensed(
-            values={"exited_ok": code == int(options["code"])},
-            detail={"exit_code": code, "stderr": str(output.get("stderr", ""))[-400:]},
-        )
+        self, interaction: Interaction, *, truth: Mapping[str, Any]
+    ) -> dict[str, float]:
+        return {"wall_time": Output.of(interaction).duration_s * 1000}

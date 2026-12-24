@@ -12,8 +12,8 @@ read of the clock.
 Outside the inner layers: only ``recon.composition`` wires outbound adapters; outbound
 adapters know neither the services nor the command line; every driving adapter, each file
 under ``adapters/_in``, reaches recon only through its declared API; importing ``recon``
-loads no adapter library; the clock is read only by the clock adapter; and only
-``recon/_matrix.py`` names matrix.
+loads no adapter library; the clock is read only by the clock adapter; only
+``recon/_matrix.py`` names matrix, and recon works with no matrix to import.
 
 Every import counts, including one under ``TYPE_CHECKING``: a type-only dependency on an
 adapter is still a dependency on its shape.
@@ -97,6 +97,10 @@ LAYER_STDLIB = {
 #: Third-party packages an inner layer may import.
 THIRD_PARTY = frozenset({"pydantic"})
 
+#: What gnx gives an inner layer: the one problem record, error base and type URL grammar every
+#: component shares.
+KERNEL = frozenset({"gnx.errors", "gnx.problems", "gnx.type_urls"})
+
 #: recon packages an inner layer may import, by layer. The observe layer's ``recon.core`` is
 #: the core's public names alone (:func:`test_the_observe_layer_reaches_the_core_by_its_api`).
 INNER = {
@@ -163,7 +167,7 @@ def _violations(file: Path, layer: str) -> set[str]:
         if root == "recon":
             if not _within(module, INNER[layer]):
                 bad.add(module)
-        elif root not in PURE_STDLIB | THIRD_PARTY | LAYER_STDLIB[layer]:
+        elif module not in KERNEL and root not in PURE_STDLIB | THIRD_PARTY | LAYER_STDLIB[layer]:
             bad.add(root)
     return bad | _effects(file)
 
@@ -269,6 +273,7 @@ def test_the_scan_catches_what_it_claims(tmp_path: Path) -> None:
     file.write_text(
         "from typing import TYPE_CHECKING\n"
         "import re\n"
+        "import gnx.problems, gnx.registry\n"
         "import yaml, duckdb, httpx2, glom\n"
         "import os, time, uuid, subprocess, json, hashlib\n"
         "from datetime import datetime\n"
@@ -284,7 +289,7 @@ def test_the_scan_catches_what_it_claims(tmp_path: Path) -> None:
         "    return path.read_text(), path.exists()\n"
     )
     assert _violations(file, "core/domain") == {
-        "yaml", "duckdb", "httpx2", "glom", "os", "time", "uuid", "subprocess", "json",
+        "gnx", "yaml", "duckdb", "httpx2", "glom", "os", "time", "uuid", "subprocess", "json",
         "hashlib", "recon.adapters._out.archive_files", "recon.composition",
         "recon.core.application.plan", "matrix", "open()", "datetime.now()", ".read_text()",
         ".exists()",
@@ -394,10 +399,28 @@ def test_the_clock_is_read_only_through_its_port() -> None:
     assert draws_ids == {"adapters/_out/capture_files.py", "adapters/_out/sse_collector.py"}
 
 
+def test_recon_works_with_no_matrix_to_import(tmp_path: Path) -> None:
+    """Changed requirement (gnx's design record, 2026-12-24): recon collects and runs no agent,
+    and depended on matrix for its registry. A session loads its own types and transforms,
+    and collects, where importing matrix fails; what a matrix session loads is a seam apart."""
+    script = (
+        "import sys\n"
+        "sys.modules['matrix'] = None\n"
+        "import pathlib, recon\n"
+        f"project = pathlib.Path({str(tmp_path)!r})\n"
+        "(project / 'm.yaml').write_text('collectors: [{name: now, type: cli, run: echo 1}]')\n"
+        "session = recon.open(project)\n"
+        "session.collection.init('m', config=project / 'm.yaml')\n"
+        "print(session.observation.survey('m').tables[0].records, 'recon._matrix' in sys.modules)\n"
+    )
+    ran = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True)
+    assert (ran.returncode, ran.stdout.split()) == (0, ["1", "False"]), ran.stderr
+
+
 def test_only_the_seam_names_matrix_and_nothing_names_ix_or_hardline() -> None:
-    """Python components depend on matrix through one seam module (owner ruling, REQ §2):
-    ``recon/_matrix.py`` names matrix and no other file does, under ``TYPE_CHECKING`` or not;
-    none names ix or hardline, which are matrix's own concern."""
+    """recon names matrix in one module (the steward's ruling, REQ §2): ``recon/_matrix.py``
+    does and no other file, under ``TYPE_CHECKING`` or not; none names ix or hardline, which are
+    matrix's own concern."""
     naming = {
         _relative(file)
         for file in _files()
@@ -443,7 +466,7 @@ class TestLibrarySurface:
                      "TickDocument", "ChangesSince", "SubscriptionDocument",
                      "DeliverDocument", "TypesDocument", "SchemaDocument"}  # fmt: skip
         errors = {"ReconError", "UsageError", "ConfigError", "ConflictError", "NotFoundError",
-                  "QueryError", "CollectionError", "Problem"}  # fmt: skip
+                  "QueryError", "CollectionError"}  # fmt: skip
         tables = {"ERROR_KINDS", "EXIT_CODES", "EXIT_MEANINGS", "EXIT_NEXT", "PROBLEM_KINDS",
                   "__version__"}  # fmt: skip
         controls = {"StreamStop"}  # what an operation takes to be steered while it runs
@@ -561,6 +584,9 @@ def test_each_rule_of_the_map_bites(tree: Path, violation: Plant) -> None:
         # type that reaches recon's credentials adapter is reaching across.
         ("adapters/_out/sse_collector.py", "from .credentials import Credentials",
          "layer collectors may not reach recon.adapters._out.credentials"),
+        # How a delivery is sent is the post need's: a deliverer holds no HTTP of its own.
+        ("adapters/_out/webhook_deliverer.py", "from .http_requester import post",
+         "layer deliverers may not reach recon.adapters._out.http_requester"),
         ("adapters/_out/capture_collector.py", "import yaml",
          "layer collectors names forbidden yaml"),
     ],
@@ -597,7 +623,7 @@ def test_the_public_names_are_the_ones_callers_use() -> None:
     assert set(recon.__all__) == {
         "Capture", "CollectionError", "ConfigError", "ConflictError", "ERROR_KINDS",
         "EXIT_CODES", "EXIT_MEANINGS", "EXIT_NEXT", "ErrorDocument", "MissionDocument",
-        "NotFoundError", "PROBLEM_KINDS", "PlanDocument", "Problem", "QueryError", "QueryRows",
+        "NotFoundError", "PROBLEM_KINDS", "PlanDocument", "QueryError", "QueryRows",
         "ReconError", "StatusDocument", "SurveyDocument", "TableOutcome", "TemplatesDocument",
         "UsageError", "__version__", "capture", "configure_telemetry", "error_document", "init",
         "plan", "query", "read_since", "RecordsSince", "skill", "skill_references", "status",

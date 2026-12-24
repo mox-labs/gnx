@@ -5,12 +5,6 @@ Every public name exported from `matrix`, the config it reads, the errors it rai
 
 ```python
 from matrix import (
-    # type URLs
-    TypeUrl,
-    check_type_url,
-    is_type_url,
-    parse_type_url,
-    type_url,
     # components and wiring
     Component,
     Context,
@@ -83,15 +77,12 @@ from matrix import (
     MODEL_STEP,
     MODEL_CALL,
     PROMPT,
-    # registry
-    Registry,
+    # the registry of a matrix session
     MATRIX_POINTS,
-    Entry,
-    Extension,
-    Failure,
+    RuntimeSpec,
     default_registry,
-    load_extensions,
-    distribution_of,
+    stands_in,
+    agent_capabilities,
     agent_runtime_type_url,
     model_runtime_type_url,
     observer_type_url,
@@ -100,6 +91,7 @@ from matrix import (
     SupportsWarnings,
     SupportsResolved,
     SupportsAclose,
+    SupportsCapabilities,
     SupportsEvents,
     SupportsLocation,
     SupportsDamaged,
@@ -112,15 +104,6 @@ from matrix import (
     RecordingObserver,
     configure_telemetry,
     Telemetry,
-    # loading documents as your own types
-    load,
-    load_each,
-    Loader,
-    Document,
-    DocumentSource,
-    BesideFile,
-    Accumulate,
-    Problem,
     # config and composition
     Config,
     MatrixConfig,
@@ -153,9 +136,7 @@ from matrix import (
     # errors
     MatrixError,
     UsageError,
-    ConfigError,
     CompilationError,
-    NotFoundError,
     ContractError,
     ComponentError,
     StoreError,
@@ -165,6 +146,8 @@ from matrix import (
     RunCancelled,
     ErrorKind,
     RuntimeReason,
+    exit_code,
+    error_envelope,
     EXIT_CODES,
     EXITS_AS,
     EXIT_MEANINGS,
@@ -177,45 +160,13 @@ from matrix import (
 
 ---
 
-## Type URLs
+What matrix shares with every component is gnx's, and is imported from there: the registry and its
+extensions, type URLs, documents read as typed config, and `Problem`, `ConfigError` and
+`NotFoundError`. gnx comes with matrix, and [its library
+reference](../../../gnx/docs/reference/library.md) has each in full.
 
-Everything is registered and typed under a type URL: dot-separated segments, each lowercase
-kebab-case (`[a-z0-9]+(-[a-z0-9]+)*`), compared by equality and never dereferenced.
-
-```
-matrix.v1.agent-runtime.claude-sdk     ix.v1.sensor.activation     matrix.v1.agent-response
-```
-
-- `/` is not part of the grammar.
-- One of slick's component-kind names (`capability`, `skill`, `flow`, `agent`) is never a
-  whole segment.
-- `slick.*` is reserved: `type_url` refuses to mint into it, and `check_type_url` (so the
-  registry) refuses it.
-- A URL matrix mints carries one version segment (`v1`, `v1alpha1`, `v2beta1`) after at least
-  one namespace segment and before the resource.
-
-A **kind**, in matrix, is the type URL of some data. `wire` and `Registry.register` hold
-what they are given to the grammar and to the version segment: a kind or an entry without
-`v<N>` is refused. `is_type_url` checks the grammar alone.
-
-| Name | Signature | Behaviour |
-|------|-----------|-----------|
-| `is_type_url` | `(url: str) -> bool` | True if `url` is valid under the grammar |
-| `check_type_url` | `(url: str, *, where: str = "") -> str` | Returns `url`, or raises `ConfigError` saying why it is invalid, prefixed with `where`. Refuses the `slick` namespace, and so does everything that checks a type URL (`parse_type_url`, the registry) |
-| `parse_type_url` | `(url: str, *, where: str = "") -> TypeUrl` | Splits at the version segment; `ConfigError` if there is none |
-| `type_url` | `(namespace: str, version: str \| int, resource: str) -> str` | Builds and validates; an `int` version becomes `v<N>`; refuses the `slick` namespace |
-| `TypeUrl` | `NamedTuple(namespace, version, resource)` | `str()` joins it back |
-
-```python
-from matrix import ConfigError, is_type_url, parse_type_url, type_url
-
-type_url("ix", 1, "sensor.activation")  # 'ix.v1.sensor.activation'
-parse_type_url(
-    "matrix.v1.agent-runtime.claude-sdk"
-)  # TypeUrl(namespace='matrix', version='v1', resource='agent-runtime.claude-sdk')
-is_type_url("matrix.v1/agent-runtime.mock")  # False: '/' is not part of the grammar
-is_type_url("acme.v1.agent.reviewer")  # False: 'agent' is one of slick's kind names
-```
+A **kind** is the type URL of some data (`acme.v1.review`): `wire` holds each to the grammar and to
+its version segment.
 
 ---
 
@@ -457,7 +408,7 @@ async Executor.run(
    kind with a schema is recorded as an instance of the schema, whether it was handed over as
    one or as a dict; a row of a reused component is too, so its consumers get the type a fresh
    run gives them. A row of a kind without a schema is recorded as given.
-5. A component that raises becomes a `ComponentError` (a `MatrixError` it raises keeps its own
+5. A component that raises becomes a `ComponentError` (matrix's errors and gnx's two keep their own
    kind); a component past its deadline is a `ComponentError` saying so, with
    `details["reason"] == "timeout"`. A failure its retry policy covers is run again first.
    Each failure is recorded in `run.failures`, and `RunError` is raised from the first: its
@@ -735,11 +686,10 @@ model runtimes declares the need `model_runtimes`; composition then binds its ag
 `matrix.agent.end`, and the `otel` observer adds the session's tokens to no counter, since
 the model runtime counts its calls; its span and its session row keep them.
 
-**What its sessions do is data the runtime declares when it registers**, so a caller asks it
-instead of reading its options by name: `registry.register("agent-runtime", ...,
-config=..., capabilities=...)`, a pure function of the validated config returning
-`AgentCapabilities`, which `Entry.capabilities(config)` asks of a config without building the
-runtime. `AgentCapabilities` is the agent-runtime point's own extension; its skill fields are
+**What its sessions do is the runtime's config's to say**, so a caller asks it instead of reading
+its options by name: the config type an agent runtime registers with keeps `SupportsCapabilities`,
+a method `capabilities()` returning `AgentCapabilities`, which `agent_capabilities(entry, config)`
+asks of a config without building the runtime. `AgentCapabilities` is the agent-runtime point's own extension; its skill fields are
 Claude Code's mechanics. Frozen, unknown fields rejected, it answers each `None` where the
 runtime does not say:
 
@@ -794,7 +744,7 @@ Classes: `matrix.adapters._out.runtime.claude_sdk.ClaudeSdkRuntime`,
 ### Agent definition files
 
 An `AgentDefinition` reads a Claude Code agent file as it stands, through the loader
-(`matrix.load(AgentDefinition, path)`, or the `matrix.definitions` directories, read with
+(`gnx.files.load(AgentDefinition, path)`, or the `matrix.definitions` directories, read with
 `load_each(..., name_from_file=True, suffixes=(".md",))`):
 
 ```markdown
@@ -992,119 +942,37 @@ its reply ended (`finish_reason` `None`) is not taken to have cut it.
 
 ### Extension points and entries
 
-Points matrix declares: `agent-runtime`, `model-runtime`, `component`, `payload-type`,
-`observer`, `store`. Other packages
-declare their own with `add_point`, named under their own root (ix declares `ix.sensor`).
+matrix declares six points, from its own `register`, on gnx's
+[registry](../../../gnx/docs/reference/library.md#the-registry). What is registered at one is held
+to its port, when it registers and when it is built:
 
-`Entry` (frozen):
+| Point | Port | Declares |
+|-------|------|----------|
+| `agent-runtime` | `AgentRuntime` | `RuntimeSpec`, optional |
+| `model-runtime` | `ModelRuntime` | `RuntimeSpec`, optional |
+| `component` | | |
+| `payload-type` | | |
+| `observer` | `Observer` | |
+| `store` | `ConstructStore` | |
 
-| Field | Type | Meaning |
-|-------|------|---------|
-| `point` | `str` | |
-| `type_url` | `str` | |
-| `build` | `Callable` | called as `build(validated_config, **needs)`, or `build(**needs)` when `config` is `None`. For `payload-type`, the model itself |
-| `config` | `type[BaseModel] \| None` | the model its settings validate against |
-| `needs` | `frozenset[str]` | shared things composition must hand it: [the needs](#needs-and-need), and keys of `compose(context=...)` |
-| `summary` | `str` | |
-| `stability` | `"stable" \| "beta" \| "experimental"` | default `beta` |
-| `origin` | `str` | the top-level package that registered it, by its normalized name (`ix-cosmic-ray`); `(direct)` for a direct call |
-| `stand_in` | `bool` | whether it stands in for the real thing (the mock runtimes): its answers are canned, not a model's. Declared, never inferred. Default `False` |
-| `drives` | `tuple[str, ...]` | the distributions it drives, by their installed names: `claude-sdk` drives `claude-agent-sdk`, `pydantic-ai` drives `pydantic-ai-slim`, and the `hardline` model runtime `hardline`. What a record of the versions behind a run reads, rather than a table of runtime names. Default `()` |
-| `capabilities_of` | `Callable[[Any], AgentCapabilities] \| None` | for an agent runtime, what it registered as `capabilities=`. Default `None` |
+An entry at `payload-type` is the pydantic model its kind's rows validate against, and its summary
+the first line of the model's docstring:
+`registry.register("payload-type", "acme.v1.review", Review)`.
 
-`entry.describe()` returns all of it but `capabilities_of` as a JSON-ready dict, with
-`config` as a JSON schema and `needs` as [the needs](#needs-and-need) with their types.
-`entry.capabilities(config)` is what an agent runtime declared its sessions do when built
-with `config` (see `AgentRuntime`), computed from the validated config without building it:
-`None` when it declares nothing, or when its config refuses `config`.
+`RuntimeSpec(stand_in=False)` is what a runtime declares of itself. `stand_in` says it stands in for
+the real thing (the mock runtimes): its answers are canned, not a model's. Declared, never
+inferred; `stands_in(entry)` reads it.
 
-`Failure(*, extension, origin, error)` records an extension that failed to load or a
-refused registration: `extension` is its `register`'s entry-point value
-(`acme.matrix_ext:register`), `origin` its top-level package (`acme`), or, for an
-extension refused before it was imported, the distribution that declared it.
+`agent_capabilities(entry, config)` is what an agent runtime's sessions do when it is built with
+`config`, asked of its config type's `capabilities()` (see [`AgentRuntime`](#agentruntime-protocol))
+without building it: `None` when it says nothing, or when it refuses `config`.
 
-`Extension(*, name, origin, register, points=None)` is one extension to load:
-`register(registry)` is called with the registry, and anything it raises, importing included,
-quarantines it. `points` are the points it registers at or declares, as its entry points name
-them; registering at, or declaring, any other quarantines it whole, the message naming the
-line to add. `None`, for an extension given in code, declares nothing and is trusted.
-
-### `Registry`
-
-| Method | Signature | Behaviour |
-|--------|-----------|-----------|
-| `add_point` | `(point, *, port=None) -> Registry` | Declares an extension point, owned by the origin declaring it; with `port`, a Protocol whatever is registered there must keep. `ConfigError` when another origin owns the point already, or when the extension loading did not declare it |
-| `register` | `(point, type_url, build, *, config=None, needs=(), summary="", stability="beta", stand_in=False, drives=(), capabilities=None) -> Registry` | `capabilities`, for an `agent-runtime` with a `config`, is a pure function of the validated config giving its `AgentCapabilities`. `ConfigError` for an undeclared point, an invalid type URL or one without a version segment, a class `build` that does not keep its point's port (naming each member it lacks), `capabilities` at another point or without a `config`, a point the extension loading did not declare, or a type URL already registered at that point (naming both origins), unless namespace ownership resolves it (see below). At a point outside `scope`, registers nothing |
-| `register_payload` | `(type_url, model, summary="") -> Registry` | Registers a pydantic model at `payload-type`; summary defaults to the first line of the model's docstring |
-| `entry` | `(point, type_url) -> Entry` | `NotFoundError` listing what is registered at that point |
-| `entries` | `(point=None) -> list[Entry]` | Sorted by point, then type URL |
-| `__contains__` | `((point, type_url)) -> bool` | |
-| `create` | `(point, type_url, config=None, *, needs=None, where="<config>") -> Any` | Validates `config` and builds the entry with the needs it declared. `NotFoundError` for an unregistered type URL; `ConfigError` for a missing need, for config given to an untyped entry, for invalid config (each problem as a key path under `where`), or when what it built does not keep its point's port |
-| `payload_schemas` | `() -> dict[str, type[BaseModel]]` | Every `payload-type` entry that is a pydantic model |
-| `load` | `(extensions: Iterable[Extension]) -> Registry` | Loads the extensions, in name order (see below) |
-
-Attributes: `points: set[str]`, `ports: dict[str, type]` (point to the Protocol its entries
-keep: `agent-runtime` to `AgentRuntime`, `model-runtime` to `ModelRuntime`, `store` to
-`ConstructStore`, `observer` to `Observer`), `owners: dict[str, str]` (point to the
-origin that declared it: `matrix` for matrix's own, `(direct)` for one declared by the
-code composing the registry), `failures: list[Failure]`, `scope: frozenset[str] | None` (the
-points the session it serves reads: it keeps entries at those, and a registration at any
-other is ignored, so an extension serving two owners' points loads in a session of either;
-`None`, every point). A port is held by its required
-members: each must be there and callable, and one the port awaits must be a coroutine
-function; a port's [optional members](#optional-members) are not required. A point under an
-origin's name (`ix.subject`) belongs to
-that origin whoever declared it first: an impostor that did is quarantined whole, as for
-type URLs. Any other point belongs to the origin that declared it first. Another that
-declares an owned point again, with or without a port, is refused and quarantined whole; the
-owner, and code composing the registry directly, may.
-
-`load_extensions(registry, group="gnx.extensions") -> Registry` loads into `registry` the
-extensions installed in the group that declare a point of its `scope` (every one, when it has
-none); one that declares none of them is not imported. An entry point's **name is its
-extension's top-level package, a dot, and a point** it registers at or declares
-(`"acme.component" = "acme.matrix_ext:register"`; `"acme.ix.sensor"` for ix's point
-`ix.sensor`), and its value the extension's `register(registry)`: an extension at three points
-has three entry points naming one `register`, which are one extension. The names are read from
-the installed metadata, importing nothing.
-
-**An extension's origin is that package**, by its normalized name, once the installed metadata
-shows the distribution declaring the entry point alone installs it. A distribution installs a
-package when the file Python would import as that package sits directly where the distribution
-is installed and its installed record lists that file, or, for an editable install, sits
-directly in a directory its `.pth` file lists (a `.pth` file with any line that is not a plain
-absolute directory path shows nothing). Nothing is imported to find this out. Otherwise the
-extension is refused without being imported, and recorded in `failures` under the origin
-`distribution:<name>`, which is no package's: when its entry points are named after another
-package (or after none), when another distribution installs the package (an entry point
-pointed into someone else's package), when two record the same file, or when none does (a
-namespace package, a package shadowed on the path, a record that cannot be read). One wheel
-installing several packages (`gnx-sdk`) gives each its own origin, so a quarantine drops one
-package's entries, not the wheel's.
-
-`distribution_of(module) -> Distribution | None` is the one distribution that installs
-`module`'s top-level package by that rule (`None` when none or several do), read once a
-process: the distribution the running code came from, whose version `__version__` reports
-(`gnx-sdk`'s, when one wheel installs matrix).
-
-`load` rules:
-
-- Registration is all-or-nothing per extension: if `register` raises part way, none of its
-  entries or points stay, and the failure is recorded in `failures`.
-- An extension that registers at an undeclared point is retried once every other extension
-  has loaded; if the point is still undeclared, it is recorded as a failure.
-- Namespaces have owners: an origin owns the type URLs whose root segment is its own
-  name (`matrix` owns `matrix.*`, `ix` owns `ix.*`). When two extensions register the same
-  type URL at one point, the owner keeps it whichever loads first, and the other extension is
-  quarantined whole, so an extension cannot replace a built-in by sorting before it. Between
-  two non-owners, the first in entry-point name order keeps it and the second fails, naming
-  both. Code calling `register` directly is treated as the owner.
-
-`default_registry(*, discover=True, points=None) -> Registry` returns a registry scoped to
-`points` (`None`: every point) with the `gnx.extensions` extensions loaded that declare one
-of them. `MATRIX_POINTS` are matrix's six; `compose` and the documents built on it ask for
-those, `catalog` and `describe_extension` for every point. `discover=False` loads only
-matrix's built-ins, under the origin `matrix`.
+`default_registry(*, discover=True, points=None) -> Registry` returns a registry with matrix's points
+declared, before any extension can declare one, and the installed extensions loaded that declare one
+of `points` (`None`: every point). `MATRIX_POINTS` are matrix's six; `compose` and the documents built
+on it ask for those, `catalog` and `describe_extension` for every point. `discover=False` loads only
+matrix's built-ins, under the origin `matrix`. The registry is open: register your own in it before
+you hand it to `compose`, which closes it.
 
 `agent_runtime_type_url(name)` maps `claude-sdk` to `matrix.v1.agent-runtime.claude-sdk`;
 `model_runtime_type_url(name)` maps `mock` to `matrix.v1.model-runtime.mock`;
@@ -1147,14 +1015,15 @@ What only some implementations of a port do is an optional member, and each is a
 its own, `runtime_checkable`, which matrix checks with `isinstance` where it reads it, so a
 type checker sees it and nothing is found by its name. The rule an optional member meets: its
 absence has a stated meaning that changes nothing another part computes. A fact whose absence
-would change a result is a required member, a registration field (`stand_in`, `drives`,
-`capabilities`) or a port of its own.
+would change a result is a required member, a registration field (`declares`, `drives`) or a port of
+its own.
 
 | Protocol | Member | Kept by | Without it |
 |----------|--------|---------|------------|
 | `SupportsWarnings` | `warnings -> tuple[Problem, ...]`, a property | agent and model runtimes | no warnings shown |
 | `SupportsResolved` | `resolved -> dict[str, Any]`, a property, JSON data | agent and model runtimes | its fingerprint is its config and needs alone |
 | `SupportsAclose` | `async aclose() -> None` | agent and model runtimes | nothing to close |
+| `SupportsCapabilities` | `capabilities() -> AgentCapabilities` | an agent runtime's config type | the runtime says nothing of its sessions, and a caller assumes nothing |
 | `SupportsEvents` | `events() -> Observer \| None` | a store's `RunWriter` | the run keeps no events |
 | `SupportsLocation` | `location(run_id) -> str` | a store | located by the run id |
 | `SupportsDamaged` | `damaged() -> list[tuple[str, str]]` | a store | nothing reported skipped |
@@ -1184,12 +1053,10 @@ class TestMyStore(ConstructStoreConformance):
 | `AgentRuntimeConformance` | `runtime()`; `definition()` and `task` when the defaults do not suit | the port's members; `check` passes a definition it plays; a session ends in a response whose `stop` says why, or an `AgentRuntimeError` with a known `reason`; each optional member it has keeps its protocol |
 | `ConstructStoreConformance` | `store()`, empty | the port's members; a run recorded through the executor reads back row for row, with its ledger and status; a run id is never reopened; a run reads `running` while it is recorded; a missing run is `NotFoundError`; runs list oldest first; each optional member keeps its protocol |
 | `ObserverConformance` | `observer()` | the port; it takes every event of a run that completes and of one that fails, and `around` when it has one, without raising; each optional member keeps its protocol |
-| `DocumentSourceConformance` | `source()`, `present()` (a location with a document), `absent()` | the port; nothing there is `None`; a document is its mapping and where it came from; a location's documents are each data or a problem; `beside` gives a string |
 | `ContextConformance` | `async within(check)`, awaiting `check(ctx)` with a context of the host's | the protocol's members; telemetry and releases under the component's own names; a name, measure kind or value a run refuses is a `ContractError`; a scope names the sessions of its block |
 | `ComponentConformance` | `component()`; `inputs()` when it requires kinds | the protocol, and that it wires; a run of it with its inputs completes, handing over only the kinds it provides |
 
 matrix runs each suite against each of its own implementations, and its tests' stand-ins.
-There is none for the model-runtime port.
 
 ---
 
@@ -1418,54 +1285,11 @@ record, `events.jsonl`: the local sink.
 
 ## Loading documents
 
-One loader reads every document matrix reads, and any document a caller names a pydantic type
-for. A **source** reads plain data and knows nothing of types; the **loader** validates it as
-the caller's model, once, and reports every problem.
-
-```python
-load(model: type[M], location) -> M
-load_each(model: type[M], *locations, key="name", name_from_file=False,
-          suffixes=(".yaml", ".yml", ".md")) -> tuple[M, ...]
-load_config(client_type=None, client_key="matrix", sources=None, *, loader=None) -> Config
-```
-
-- A **location** is a path (`str` or `os.PathLike`), a folder or file inside an installed
-  package (`importlib.resources.files("acme") / "kinds"`), or an open text stream
-  (`sys.stdin`), which is read as YAML.
-- A **YAML file** is its mapping as it stands. A **markdown file** (`.md`, `.markdown`) is its
-  frontmatter mapping with the text after the frontmatter, exactly as written, under the key
-  `body`; with no frontmatter it is all body. What `body` means is the model's business: a
-  field takes it by alias (`prompt: str = Field("", alias="body")`).
-- `load` reads one document. Nothing there is a `NotFoundError`; a folder is a problem.
-- `load_each` reads every file whose suffix is in `suffixes`, in each folder, in file-name
-  order (a file is a folder of one). `key` names the field two documents may not share: a
-  repeat is a `name_taken` problem naming both files. `name_from_file` fills `key` from the
-  file's stem where a document leaves it out. One unreadable file hides nothing.
-- `load_config` merges the tiers (below), the `matrix:` section and the tool's validated in
-  one pass, so both sections' problems arrive together.
-
-Every problem is a `Problem` with the key `path` dotted from the document's root, a `kind`,
-the `message`, a `fix`, `allowed` where the set is closed, `got` when what was written is a
-scalar, and `source`, the file. Pydantic's errors map to the agreed kinds: an unknown key is
-`unknown_key`, a missing one `missing_key`, a value of the wrong type `wrong_shape`, a value of
-the right type the schema refuses `invalid_value`, a `schema` literal it does not read
-`schema_unsupported`; a file that does not parse is `yaml_syntax`. All arrive in one
-`ConfigError` (exit 3); `complete` is false when a file could not be read, since what it would
-have set was never checked.
-
-**Markers.** Two field annotations change how a value is placed, never what it means:
-`BesideFile()` resolves a relative path in the field (a string, or each string of a list)
-against the folder of the file that wrote it (a default no file wrote stays as it is);
-`Accumulate()` keeps a list from every tier
-when merging, in tier order and each once, instead of the last tier's.
-`matrix.definitions` carries both. They apply to a model's top-level fields.
-
-**Any source.** `Loader(source)` validates what any `DocumentSource` reads:
-`document(location) -> Document | None`, `documents(location, suffixes) -> tuple[Document,
-...] | None` and `beside(document, path) -> str`. A `Document` is `source` (as messages show
-it), `stem`, `data` (the mapping, or None) and `problem` (why there is none), and `folder`.
-`Loader.one`, `Loader.each` and `Loader.merge(sections, locations)` are the three
-operations; `load_config(..., loader=...)` and `compose(..., loader=...)` take one.
+matrix reads every document through gnx's loader, and any document you name a pydantic type for is
+read the same way with `gnx.files.load` and `load_each`: [typed
+configuration](../../../gnx/docs/reference/library.md#typed-configuration). `load_config` reads
+matrix's tiers, below; `load_config(..., loader=...)` and `compose(..., loader=...)` take a
+`gnx.config.Loader` over any other source.
 
 ---
 
@@ -1626,7 +1450,8 @@ loader, plus `definitions`), and agents (each agent runtime's `check` runs here)
 step's model is checked by its model runtime when `Container.wire` builds the step. Makes no model or tool call,
 and installs no telemetry provider.
 
-- `registry` defaults to `default_registry(points=MATRIX_POINTS)`.
+- `registry` defaults to `default_registry(points=MATRIX_POINTS)`. It is closed: nothing is
+  registered in it after something was built from it.
 - `base_dir` anchors relative `definitions` directories that `load_config` did not already
   resolve; defaults to the working directory.
 - `source` is the key every problem's path starts with (`matrix.agents.triage.runtime`).
@@ -1711,11 +1536,15 @@ prompt are not settings: the plan's `components` and `matrix agents` show them.
 
 ## Errors
 
-Every error matrix raises deliberately is a `MatrixError`. Each carries a `kind` (what the
-caller can do about it), an `exit_code`, a `fix` (one actionable sentence, or None),
-`problems` (each a `Problem`: what is wrong, at which key, in which file), `complete` (false
-when checking stopped before every problem was found) and `details` (the error's own facts).
-`payload()` renders the `matrix.v1.error` envelope, the shape the capability tools agree on:
+Every error matrix raises deliberately is a gnx
+[`GnxError`](../../../gnx/docs/reference/library.md#problems-and-errors): a failure of matrix's own is
+a `MatrixError`, and what is wrong with a config, a wiring or a name is gnx's `ConfigError` or
+`NotFoundError`. Each carries a `kind` (what the caller can do about it), a `fix` (one actionable
+sentence, or None), `problems` (each a `Problem`: what is wrong, at which key, in which file),
+`complete` (false when checking stopped before every problem was found) and `details` (the error's
+own facts). `exit_code(error)` is the code the `matrix` command exits with on it, and
+`error_envelope(error)` the `matrix.v1.error` envelope it prints, the shape the capability tools
+agree on:
 
 ```json
 {"schema": "matrix.v1.error",
@@ -1754,11 +1583,12 @@ means and `EXIT_NEXT` what to do next. Two error kinds are finer than an exit: `
 
 | Class | Kind | Also | Raised when |
 |-------|------|------|-------------|
-| `MatrixError` | `unknown` | `Exception` | base class |
+| `gnx.errors.GnxError` | `unknown` | `Exception` | the base of every error here |
+| `MatrixError` | `unknown` | | the base of matrix's own failures: `UsageError`, `ContractError`, `ComponentError`, `StoreError`, the runtime errors and `RunError` |
 | `UsageError` | `usage` | | the `matrix` command was given a command, flag or argument it does not take |
-| `ConfigError` | `config` | `ValueError` | a config, definition, document, type URL, input or argument is invalid (every problem in `problems`); or what the config selects needs a dependency the install lacks (a `dependency_missing` problem whose `fix` is the `uv` reinstall) |
+| `gnx.errors.ConfigError` | `config` | `ValueError` | a config, definition, document, type URL, input or argument is invalid (every problem in `problems`); or what the config selects needs a dependency the install lacks (a `dependency_missing` problem whose `fix` is the `uv` reinstall) |
 | `CompilationError` | `config` | `ConfigError` | components cannot be wired; `problems` lists every problem |
-| `NotFoundError` | `not_found` | `KeyError` | a name, type URL, file, kind with rows or run does not exist; the message lists those that do |
+| `gnx.errors.NotFoundError` | `not_found` | `KeyError` | a name, type URL, file, kind with rows or run does not exist; the message lists those that do |
 | `ContractError` | `contract` | | a row is of a kind its component does not provide, or fails its kind's schema; or a run input does |
 | `ComponentError` | `component` | | a component raised or passed its deadline; the original exception is the cause |
 | `StoreError` | `store` | | a row or a run could not be kept, a run id is taken, or a stored record contradicts itself |
@@ -1766,7 +1596,7 @@ means and `EXIT_NEXT` what to do next. Two error kinds are finer than an exit: `
 | `ModelRuntimeError` | from `reason` | | a model call failed |
 | `RunError` | `run_failed`, or the cause's | | a run failed; `run` is the partial `Run`, `component` the name of the first to fail, `cause_kind` its error's kind (`details["cause"]`), `construct` the partial Construct. `kind` is `run_failed` when the cause is `contract`, `component` or `unknown`, and the cause's kind otherwise (`store`, `transient`, `auth`, `config`); `fix` is the cause's |
 
-`RunCancelled` is not a `MatrixError`: it is an `asyncio.CancelledError` (so asyncio and
+`RunCancelled` is not a `GnxError`: it is an `asyncio.CancelledError` (so asyncio and
 callers treat it as the cancellation it is) with one addition, `run`, the partial `Run`. Its
 `run.status` is `cancelled`, or `completed`/`failed` when the cancellation arrived as the run
 was already ending.
@@ -1791,10 +1621,10 @@ turns); the session row of the failure is built from them:
 | `failed` | `component` | the session or call ran and broke |
 
 ```python
-from matrix import AgentRuntimeError
+from matrix import AgentRuntimeError, exit_code
 
 e = AgentRuntimeError("agent 'x': HTTP 429", reason="rate_limited", retry_after_s=20)
-e.kind, e.retryable, e.exit_code  # ('transient', True, 5)
+e.kind, e.retryable, exit_code(e)  # ('transient', True, 5)
 ```
 
 ---
@@ -1821,7 +1651,7 @@ Every command that reads config takes `--tool T` (default `matrix`, whose tiers 
 input), and `--only`, which reads the `CONFIG` files alone, none of the tiers. `run` reads each
 `--input` file as JSON lines, one row each (`-` is standard input; it can be read once). With
 `--json`, each document carries its `warnings`, and an error, a usage error included, is the
-`payload()` envelope on stderr; without it, warnings are `warning: <path>: <message>` lines
+`error_envelope` on stderr; without it, warnings are `warning: <path>: <message>` lines
 and an error is `error (<kind>): <message>`, then each problem (`<path>: <message>`, with its
 `fix:` beneath it), then the error's own `fix: <fix>` when no problem already said it. A run
 that fails prints its

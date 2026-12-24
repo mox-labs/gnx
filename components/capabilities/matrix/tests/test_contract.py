@@ -14,6 +14,10 @@ from collections.abc import Mapping
 from typing import Any
 
 import pytest
+from gnx.errors import ConfigError, GnxError
+from gnx.extensions import ENTRY_POINT_GROUP
+from gnx.registry import Registry
+from gnx.type_urls import check_type_url
 
 from matrix import (
     NEEDS,
@@ -24,11 +28,8 @@ from matrix import (
     Inputs,
     MatrixError,
     ModelRuntimes,
-    Registry,
-    check_type_url,
     wire,
 )
-from matrix.composition.container import ENTRY_POINT_GROUP
 
 
 def _members(protocol: type) -> dict[str, str]:
@@ -85,12 +86,9 @@ def test_registration_is_as_promised() -> None:
         "(self, point: 'str', type_url: 'str', build: 'Callable[..., Any]', *, "
         "config: 'type[BaseModel] | None' = None, "
         "needs: 'frozenset[str] | set[str] | tuple[str, ...]' = (), summary: 'str' = '', "
-        "stability: 'Stability' = 'beta', stand_in: 'bool' = False, "
+        "stability: 'Stability' = 'beta', "
         "drives: 'tuple[str, ...] | list[str]' = (), "
-        "capabilities: 'Callable[[Any], AgentCapabilities] | None' = None) -> 'Registry'"
-    )
-    assert str(inspect.signature(Registry.register_payload)) == (
-        "(self, type_url: 'str', model: 'type[BaseModel]', summary: 'str' = '') -> 'Registry'"
+        "declares: 'BaseModel | None' = None) -> 'Registry'"
     )
     assert ENTRY_POINT_GROUP == "gnx.extensions"
 
@@ -122,7 +120,7 @@ def test_the_kind_grammar_admits(kind: str) -> None:
     "kind", ["acme.review", "Acme.v1.review", "acme.v1/review", "acme.v1.skill"]
 )
 def test_the_kind_grammar_refuses(kind: str) -> None:
-    with pytest.raises(MatrixError):
+    with pytest.raises(ConfigError):
         wire({"c": _Provides(kind)})
 
 
@@ -137,10 +135,10 @@ class _Provides:
 
 
 def test_two_providers_of_one_kind_are_refused() -> None:
-    with pytest.raises(MatrixError, match="one provider"):
+    with pytest.raises(ConfigError, match="one provider"):
         wire({"a": _Provides("acme.v1.x"), "b": _Provides("acme.v1.x")})
 
 
 def test_breaking_the_contract_is_a_contract_error() -> None:
-    assert issubclass(ContractError, MatrixError)
+    assert issubclass(ContractError, MatrixError) and issubclass(MatrixError, GnxError)
     assert ContractError.kind == "contract"

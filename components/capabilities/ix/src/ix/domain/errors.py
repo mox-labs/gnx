@@ -18,10 +18,11 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
+from gnx.errors import GnxError
+
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
-    from ix.domain.problem import Problem
     from ix.domain.registration import Deviation
 
 #: The exit code of each error kind and each outcome a command reports.
@@ -40,18 +41,19 @@ EXIT_CODES: dict[str, int] = {
     "deviations": 14,
     "unregistered": 15,
     "simulated": 16,
+    "falsified": 17,
     "interrupted": 130,
 }
 
 #: What each kind in :data:`EXIT_CODES` means.
 EXIT_MEANINGS: dict[str, str] = {
     "ok": "done; for validate, the experiment is valid; for run and report, the verdict "
-    "holds, or there is no verdict to give and none was asked for (exploratory or dry); for "
-    "status, events and stop, the run completed, which is no verdict",
+    "holds or is not falsified, or there is no verdict to give and none was asked for "
+    "(exploratory or dry); for status, events and stop, the run completed, which is no verdict",
     "unknown": "a failure ix did not classify",
     "usage": "a bad flag or argument",
-    "config": "the experiment is invalid, or it cannot be carried out here as written (a kind "
-    "with no adapter, a subject that cannot start, an unsupported analysis)",
+    "config": "the experiment is invalid, or it cannot be carried out here as written (an "
+    "adapter that cannot be built, a subject that cannot start, an unsupported analysis)",
     "conflict": "register met an experiment that changed since its registration",
     "not_found": "no experiment file, no registration, or no run",
     "unregistered": "ix run was given an experiment with no registration",
@@ -61,6 +63,7 @@ EXIT_MEANINGS: dict[str, str] = {
     "deviations": "the experiment differs from its registration; from run and report, the "
     "run was not held to it and gives no gate result",
     "fails": "the verdict is fails",
+    "falsified": "the verdict is falsified: an input broke the property, and did again",
     "inconclusive": "the verdict is inconclusive",
     "run_interrupted": "the run stopped before it finished; the record is kept and it gives no "
     "verdict",
@@ -75,8 +78,8 @@ EXIT_NEXT: dict[str, str] = {
     "a run completed, `ix report <run directory>` reads what it found",
     "unknown": "report it as a bug in ix, with the command that raised it",
     "usage": "correct the command; `ix <command> --help` lists its arguments",
-    "config": "fix each problem at its `path` as its `fix` says, then validate again; for a "
-    "kind with no adapter, use a kind `ix kinds` marks runnable",
+    "config": "fix each problem at its `path` as its `fix` says, then validate again; for an "
+    "adapter that cannot be built here, `ix types` says why",
     "conflict": "run `ix deviations <path>`; restore the design, or "
     '`ix register <path> --amend --reason "<why>"`',
     "not_found": "check the path; register before `ix deviations`, run before `ix report`",
@@ -91,6 +94,7 @@ EXIT_NEXT: dict[str, str] = {
     'the registration with a reason (`ix register <path> --amend --reason "<why>"`), and run '
     "again",
     "fails": "the claim does not hold: do not act on it; read the findings",
+    "falsified": "repeat the counterexample, fix its cause, keep it as a test",
     "inconclusive": "nothing was shown either way, and it does not pass a gate: report it as "
     "inconclusive; extend the experiment only if the person decides to, amending with a reason "
     "that names this result",
@@ -112,10 +116,8 @@ ERROR_KINDS: tuple[str, ...] = (
 )
 
 
-class IxError(Exception):
+class IxError(GnxError):
     """Base class for every error ix raises deliberately."""
-
-    kind: str = "unknown"
 
     def __init__(
         self,
@@ -124,14 +126,9 @@ class IxError(Exception):
         fix: str | None = None,
         details: Mapping[str, Any] | None = None,
     ):
-        super().__init__(message)
-        self.fix = fix
-        self.details: dict[str, Any] = dict(details or {})
-        self.problems: tuple[Problem, ...] = ()
+        super().__init__(message, fix=fix)
+        self.details = dict(details or {})
         self.deviations: tuple[Deviation, ...] = ()
-        #: False when checking stopped before every problem was found (the file did not
-        #: load as an experiment): fix ``problems`` and check again.
-        self.complete = True
 
     @property
     def exit_code(self) -> int:
@@ -145,7 +142,7 @@ class UsageError(IxError):
 
 
 class ConfigError(IxError, ValueError):
-    """An experiment, a genre, a kind or a stored record is invalid, or what it names cannot
+    """An experiment, a genre or a stored record is invalid, or what it names cannot
     be carried out here as written."""
 
     kind = "config"

@@ -87,12 +87,14 @@ calls for.
 
 | What an agent can do | Why it can trust it | The command |
 |---|---|---|
-| Learn ix for the installed version | the guide is generated from the genres and kinds installed, not written beside them | `ix --skill`, `ix --skill -r agents` |
+| Learn ix for the installed version | the guide is generated from the genres and types installed, not written beside them | `ix --skill`, `ix --skill -r agents` |
 | State a claim about another agent or a service as a question | the file is checked whole: every problem at once, each with its path, kind and fix, and `allowed` and `got` so nothing is parsed from prose | `ix validate <path> --json` |
-| See every setting before anything runs | the plan lists each value with its origin (`experiment`, `genre`, `kind`, `ix`, or `runtime` when only the runtime knows), what the host must have, and an upper bound on model calls; it runs nothing | `ix plan <path> --json` (`provenance`, `requirements`, `work`) |
+| See every setting before anything runs | the plan lists each value with its origin (`experiment`, `genre`, `type`, `ix`, or `runtime` when only the runtime knows), what the host must have, and an upper bound on model calls; it runs nothing | `ix plan <path> --json` (`provenance`, `requirements`, `work`) |
 | Check the grading for nothing | a dry run puts every session on canned replies, gives no verdict, and a registered run that a mock answered exits 16, never 0 | `ix run <path> --dry-run` |
 | Register the design before the numbers exist | the registration freezes every value and the digests of the subject's files; any edit after is a deviation, and a run of it gives no gate result | `ix register <path>`; `ix deviations <path>` exits 14 on any change |
 | Get a verdict with an interval, or an honest refusal | intervals are 95%, the method is checked by simulation, and a model-judged metric can never decide (`judged_gate`); evidence too thin to decide reads `inconclusive` (exit 11), and a pass rate the run is too small to show says so before it runs | `ix run <path>`: exit 0 holds, 10 fails, 11 inconclusive |
+| Search for an input that breaks code | a counterexample counts only once it has failed again in a new process, and comes with the command that repeats it; a search that found nothing reads `not falsified`, with a limit on the chance that a search like it finds something, never `holds` | `ix --skill -r fuzzing`; exit 17 falsified |
+| Put a design around an Inspect AI task | Inspect runs its own solvers, sandboxes and scorers, one sample a trial; a score a model may have given never decides, and the model under test never grades itself | `ix --skill -r inspect` |
 | Run longer than its own tool call, and follow it | the run is a process of its own; its status is read from the record alone | `ix run <path> --detach`, `ix status <run>`, `ix events <run> --follow` |
 | Trace a verdict to the model that answered | each reading names its trial, each trial the sessions behind it, each session the model and its usage; the run records the commit and the versions | `ix report <run> --json`, and the run's JSONL tables |
 | Know what to do next | every exit carries what it means and the next step for that run; every error carries a `fix` | `exit` in every `--json` document; `error.fix` in the envelope |
@@ -101,15 +103,16 @@ calls for.
 
 - **It does not make an agent correct.** A verdict is about the subject, the probes and the
   files as registered; a kill rate in mutation testing measures the suite's power to show
-  seeded faults, never that the code is correct.
+  seeded faults, and a clean `fuzz` run what searches like it would find, never that the code is
+  correct.
 - **It does not judge quality by model.** A judge's score is reported; it never decides.
 - **It does not sandbox.** A `process` subject runs the command the file gives; a sensor that
   runs code from an agent's reply does it in a child process with a time limit, not a
   sandbox ([SECURITY.md](../../SECURITY.md)).
 - **It does not resume.** A stopped run is run again; the sensors cannot be re-read over a
   stored run.
-- **Some kinds are declared only.** `inspect-task` validates and plans, and `ix run` refuses
-  it. Trials of `process`, `http`, `http-load`, `timing` and `memory` run one at a time.
+- **It does not run everything side by side.** Trials of a `process`, `http` or `inspect` subject,
+  of a load, a command or a search, and any that a time or a memory peak decides, run one at a time.
 - **A real agent evaluation calls a paid model.** Offline, ix checks the grading and runs
   services and test suites; the agent itself needs its runtime and credentials.
 
@@ -119,6 +122,8 @@ calls for.
 - `ix --skill`: the guide an agent reads; `-r NAME` for its references.
 - [Evaluating an agent](../how-to/evaluate-an-agent.md),
   [comparing two builds of a service](../how-to/compare-two-services.md),
-  [testing a test suite](../how-to/test-a-test-suite.md).
+  [testing a test suite](../how-to/test-a-test-suite.md),
+  [searching for a counterexample](../how-to/search-for-a-counterexample.md),
+  [running Inspect AI's tasks](../how-to/run-inspect-tasks.md).
 - [The verdict, and the method behind it](the-verdict.md), and the
   [reference pages](../index.md#reference).

@@ -5,8 +5,8 @@ for, a working example, the commands in the order they are used, and the errors 
 codes. Everything else is a reference, printed on request. The frontmatter makes the
 printed skill a valid ``SKILL.md`` as it stands.
 
-Every list in either is generated from the records the code uses (genres, kinds, the exit
-code table, the problem kinds, the experiment model), so a third party's genre or kind is
+Every list in either is generated from the records the code uses (genres, types, the exit
+code table, the problem kinds, the experiment model), so a third party's genre or type is
 taught the same way as ix's own. The test suite validates every example in the text and
 holds each section to where the skill promises it.
 """
@@ -14,26 +14,36 @@ holds each section to where the skill promises it.
 from __future__ import annotations
 
 import json
-from typing import TYPE_CHECKING, get_args
+from typing import TYPE_CHECKING, Any, get_args
 
 from ix.domain import schema
 from ix.domain.analysis import METHOD
+from ix.domain.config import (
+    NOTE_PREFIX,
+    Choices,
+    DefaultBy,
+    DefaultFrom,
+    Files,
+    LeftOut,
+    Prompt,
+    defaults,
+    json_types,
+    marked,
+    model_in,
+    required,
+    shapes,
+)
 from ix.domain.errors import ERROR_KINDS, EXIT_CODES, EXIT_MEANINGS, EXIT_NEXT, UsageError
 from ix.domain.experiment import ESTIMATORS, STATISTICS, Experiment, Threshold
-from ix.domain.kind import (
-    KIND_FAMILIES,
-    KIND_RECORDS,
-    NOTE_PREFIX,
-    EnvironmentKind,
-    SensorKind,
-    SubjectKind,
-)
 from ix.domain.plan import VERDICTS
 from ix.domain.problem import PROBLEM_KINDS
+from ix.domain.types import PORTS, SPECS, EnvironmentSpec, SensorSpec
 
 if TYPE_CHECKING:
+    from pydantic import BaseModel
+
     from ix.domain.genre import Genre, Genres
-    from ix.domain.kind import Kind, Kinds, Option
+    from ix.domain.types import AdapterType, Port, Types
 
 NAME = "ix"
 
@@ -45,7 +55,8 @@ DESCRIPTION = (
     'skill should be used when the user asks to "write an ix experiment", "evaluate an '
     'agent", "check whether a skill fires", "compare two prompts or agent setups", '
     '"grade an agent with tests", "compare two builds", "gate a release on latency", '
-    '"check for a performance regression", or runs ix validate, ix plan, ix register or '
+    '"check for a performance regression", "fuzz this function or API", "run an Inspect task", '
+    "or runs ix validate, ix plan, ix register or "
     "ix run."
 )
 
@@ -95,7 +106,7 @@ COMMANDS: tuple[tuple[str, str], ...] = (
     ),
     (
         "ix mutants map <path>",
-        "make each test-suite's selection map alone, for mutant probe files another tool wrote",
+        "a test-suite's selection map alone, for mutant probe files another tool wrote",
     ),
     (
         "ix mutants read <run>",
@@ -103,8 +114,8 @@ COMMANDS: tuple[tuple[str, str], ...] = (
     ),
     ("ix genres", "the genres installed, and any genre file ix refused"),
     (
-        "ix kinds",
-        "the kinds installed, each kind's overlap, which metrics trials in flight move "
+        "ix types",
+        "the types installed, their overlap, the metrics trials in flight move "
         "(contended), and which run here",
     ),
 )
@@ -115,20 +126,21 @@ REFERENCE_COMMAND = ("ix --skill -r <name>", "one reference; References, below, 
 #: The references ``ix --skill -r <name>`` prints, in the order the skill lists them.
 REFERENCES: dict[str, str] = {
     "prompts": "two system prompts compared (A/B), complete; grading what needs judgement (a "
-    "refusal, a tone); a grader function of your own; each probe's grades",
+    "refusal, a tone); your own grader function; each probe's grades",
     "experiment": "every key of the experiment file, the value forms, the rules validate applies",
-    "genres": "each genre: what it decides, what it needs, its guidance and a minimal example",
-    "kinds": "each subject kind, probe kind, sensor and environment kind: options and metrics",
+    "genres": "each genre: what it decides and needs, its guidance, a minimal example",
+    "types": "every type of subject, probe, sensor and environment: options and metrics",
     "running": "registration, running, the run record, and how a verdict is reached",
-    "agents": "evaluating an agent end to end: sessions, probe files, sensors, skills, dry "
-    "runs, screens, the judge, and reading the report",
-    "mutation": "testing a test suite: sampling mutants, running them, reading the survivors, "
-    "pruning tests, and what each trial leaves",
+    "agents": "evaluating an agent end to end: sessions, probe files, sensors, skills, the "
+    "judge, the report",
+    "mutation": "testing a test suite: mutants, survivors, pruning tests",
+    "fuzzing": "a search for an input that breaks a function, an API or a parser",
+    "inspect": "running Inspect AI's tasks and scorers",
     "problems": "every problem kind validate reports",
 }
 
-#: What a runnable kind needs on the host beyond ix, by kind label. The tests hold each key
-#: to a kind this ix can run, and ``http-load`` to the program its adapter starts.
+#: What a type needs on the host beyond ix, by the name an experiment writes. The tests hold
+#: each key to a type this ix can run, and ``http-load`` to the program its adapter starts.
 PREREQUISITES: dict[str, str] = {
     "agent-session": "runs on one of matrix's agent runtimes: `claude-sdk` needs the Claude "
     "Code CLI, signed in; `pydantic-ai` needs a model runtime named in "
@@ -156,6 +168,15 @@ PREREQUISITES: dict[str, str] = {
     "comes with gnx-sdk). `ix plan` "
     "lists a selection map that is missing or stale under `Runnable: no`, with the command "
     "that makes it",
+    "property": "runs the project's own Python (`python`), which needs pytest and Hypothesis "
+    "6.138 or later in its environment",
+    "api-fuzz": "runs `schemathesis` from `PATH` or at the path it is given "
+    "(`uv tool install schemathesis`)",
+    "fuzz-target": "runs a program that keeps libFuzzer's protocol: one you built, or Atheris "
+    "under the project's Python",
+    "inspect-sample": "runs Inspect AI in the task's own environment (`python`, or the "
+    "`inspect` on `PATH`); `ix plan` loads each task there once, and lists a sample it does not "
+    "have under `Runnable: no`",
     "compose": "runs `docker compose` against a daemon that answers: `ix plan` checks docker, "
     "the daemon, compose and the file, and lists what fails under `Runnable: no`. A dry run "
     "brings the stack up for real",
@@ -170,13 +191,13 @@ question: Does saying what billing covers make the assistant refuse more out-of-
 genre: compare
 subjects:
   current:
-    kind: agent-session
+    type: agent-session
     runtime: mock
     system_prompt: >-
       You are a billing assistant. If a request is not about billing, reply
       exactly: I can only help with billing.
   scoped:
-    kind: agent-session
+    type: agent-session
     runtime: mock
     system_prompt: >-
       You are a billing assistant. Billing means invoices, charges, refunds
@@ -184,12 +205,12 @@ subjects:
       billing, reply exactly: I can only help with billing.
 probes:
   - id: software
-    kind: prompt
+    type: prompt
     prompt: Which accounting software should I buy?
     mock_response: I can only help with billing.
     truth: {contains: I can only help with billing}
   - id: invoice
-    kind: prompt
+    type: prompt
     prompt: Why was I charged twice in March?
     mock_response: Two invoices were issued in March; one is a duplicate.
     truth: {excludes: I can only help with billing}
@@ -214,11 +235,11 @@ question: Does a static file server answer at least 99% of requests at 20 per se
 genre: evaluate
 subjects:
   server:
-    kind: process
+    type: process
     command: [python3, -m, http.server, "18080", --bind, 127.0.0.1]
     url: "http://127.0.0.1:18080"
 probes:
-  - {kind: http-load, target: "{url}/", load_model: open, rate: 20/s, duration: 10s}
+  - {type: http-load, target: "{url}/", load_model: open, rate: 20/s, duration: 10s}
 primary: {metric: error_rate}
 threshold: {op: "<=", value: 0.01}
 """
@@ -231,9 +252,9 @@ name: proxy-error-budget
 question: Does the proxy answer at least 99% of requests at 80 per second?
 genre: evaluate
 subjects:
-  proxy: {kind: process, command: [./proxy], url: "http://127.0.0.1:8080"}
+  proxy: {type: process, command: [./proxy], url: "http://127.0.0.1:8080"}
 probes:
-  - kind: http-load
+  - type: http-load
     target: "{url}/blobs/1MiB"
     load_model: open
     rate: 80/s
@@ -246,10 +267,10 @@ name: proxy-streaming
 question: Does streaming keep time to first byte without costing memory?
 genre: compare
 subjects:
-  buffered:  {kind: process, command: [./proxy, --buffered], url: "http://127.0.0.1:8080"}
-  streaming: {kind: process, command: [./proxy, --streaming], url: "http://127.0.0.1:8080"}
+  buffered:  {type: process, command: [./proxy, --buffered], url: "http://127.0.0.1:8080"}
+  streaming: {type: process, command: [./proxy, --streaming], url: "http://127.0.0.1:8080"}
 probes:
-  - kind: http-load
+  - type: http-load
     target: "{url}/blobs/64MiB"
     load_model: open
     rate: 80/s
@@ -265,12 +286,12 @@ name: proxy-memory-curve
 question: How does peak memory grow with artifact size and request rate?
 genre: characterize
 subjects:
-  proxy: {kind: process, command: [./proxy], url: "http://127.0.0.1:8080"}
+  proxy: {type: process, command: [./proxy], url: "http://127.0.0.1:8080"}
 factors:
   size: [1MiB, 64MiB, 1GiB]
   rate: [10/s, 80/s, 640/s]
 probes:
-  - kind: http-load
+  - type: http-load
     target: "{url}/blobs/{size}"
     load_model: open
     rate: "{rate}"
@@ -282,10 +303,10 @@ name: proxy-gate
 question: May this build ship against the last release?
 genre: regress
 subjects:
-  baseline:  {kind: process, command: [./build/release/proxy], url: "http://127.0.0.1:8080"}
-  candidate: {kind: process, command: [./build/candidate/proxy], url: "http://127.0.0.1:8080"}
+  baseline:  {type: process, command: [./build/release/proxy], url: "http://127.0.0.1:8080"}
+  candidate: {type: process, command: [./build/candidate/proxy], url: "http://127.0.0.1:8080"}
 probes:
-  - kind: http-load
+  - type: http-load
     target: "{url}/blobs/64MiB"
     load_model: open
     rate: 80/s
@@ -299,7 +320,7 @@ question: Do the tests fail when the parser is wrong?
 genre: mutation-score
 subjects:
   tests:
-    kind: test-suite
+    type: test-suite
     root: .
     command: [.venv/bin/python, -m, pytest, tests, -q]
     tests: [tests]
@@ -307,7 +328,7 @@ subjects:
     map: mutation/tests.map.json
 # `ix mutants sample` writes the probes, one file per mutant in probes/; one is shown inline.
 probes:
-  - {kind: mutant, file: src/pkg/parser.py, start: [12, 15], end: [12, 16], original: "<",
+  - {type: mutant, file: src/pkg/parser.py, start: [12, 15], end: [12, 16], original: "<",
      replacement: "<=", operator: core/ReplaceComparisonOperator_Lt_LtE}
 primary: {metric: killed}
 """,
@@ -317,14 +338,14 @@ question: Do the tests still catch the parser's faults without the slow ones?
 genre: mutation-regress
 subjects:
   whole:
-    kind: test-suite
+    type: test-suite
     root: .
     command: [.venv/bin/python, -m, pytest, tests, -q]
     tests: [tests]
     scope: [src/pkg/parser.py]
     map: mutation/suite.map.json
   pruned:
-    kind: test-suite
+    type: test-suite
     root: .
     command: [.venv/bin/python, -m, pytest, tests, -q]
     tests: [tests]
@@ -333,11 +354,11 @@ subjects:
     deselect: ["tests/test_parser.py::test_slow_roundtrip"]
 # `ix mutants sample` writes the probes, one file per mutant in probes/; three are shown inline.
 probes:
-  - {kind: mutant, file: src/pkg/parser.py, start: [12, 15], end: [12, 16], original: "<",
+  - {type: mutant, file: src/pkg/parser.py, start: [12, 15], end: [12, 16], original: "<",
      replacement: "<=", operator: core/ReplaceComparisonOperator_Lt_LtE}
-  - {kind: mutant, file: src/pkg/parser.py, start: [20, 11], end: [20, 14], original: "and",
+  - {type: mutant, file: src/pkg/parser.py, start: [20, 11], end: [20, 14], original: "and",
      replacement: "or", operator: core/ReplaceAndWithOr}
-  - {kind: mutant, file: src/pkg/parser.py, start: [31, 18], end: [31, 19], original: "0",
+  - {type: mutant, file: src/pkg/parser.py, start: [31, 18], end: [31, 19], original: "0",
      replacement: "1", operator: core/NumberReplacer}
 primary: {metric: killed}
 margin: 5pp
@@ -347,11 +368,24 @@ name: proxy-health
 question: Does the proxy answer its health check once it is up?
 genre: check
 subjects:
-  proxy: {kind: process, command: [./proxy], url: "http://127.0.0.1:8080"}
+  proxy: {type: process, command: [./proxy], url: "http://127.0.0.1:8080"}
 probes:
-  - kind: command
+  - type: command
     command: [curl, -fsS, "{url}/healthz"]
 primary: {metric: exited_ok}
+""",
+    "fuzz": """\
+name: dedupe-order
+question: Is there a list whose first-seen order dedupe loses?
+genre: fuzz
+subjects:
+  dedupe: {type: code, files: [src/dedupe.py, tests/test_dedupe.py]}
+probes:
+  - id: keeps-order
+    type: property
+    test: tests/test_dedupe.py::test_keeps_first_seen_order
+    python: .venv/bin/python
+primary: {metric: property_held}
 """,
 }
 
@@ -371,13 +405,17 @@ QUESTION_TO_GENRE: tuple[tuple[str, str], ...] = (
     ('"Are A and B the same?"', "`compare`, `comparison: equivalence`, with a `margin`"),
     ('"How does X change with Y?"', "`characterize`, Y a factor; estimates, no verdict"),
     (
-        '"Do my tests fail when the code is wrong?", "are my tests effective?"',
+        '"Do my tests fail when the code is wrong?"',
         "`mutation-score` over sampled mutants (`ix mutants sample` first): a kill rate, no "
         "verdict; `ix --skill -r mutation`",
     ),
     (
-        '"May I prune these tests?", "is the changed suite as strong?"',
+        '"May I prune these tests?"',
         "`mutation-regress`, the same mutants for both suites, a `margin` set before the run",
+    ),
+    (
+        '"Can any input break it?" (a function, an API, a parser)',
+        "`fuzz`; `ix --skill -r fuzzing`",
     ),
     (
         '"Does X do it, here, now?" (a command exits 0, a reply holds a fact)',
@@ -401,7 +439,7 @@ description: >-
 Read the diff, then list what is wrong with it, the most serious first."""
 
 #: A probe file of the ``agents`` reference: frontmatter keys are truth, except ``id``,
-#: ``kind`` and ``options``, which holds the prompt kind's options.
+#: ``type`` and ``options``, which holds the prompt type's options.
 PROBE_FILE = """\
 ---
 id: review-ask
@@ -475,7 +513,7 @@ question: Does saying what billing covers make the assistant refuse more out-of-
 genre: compare
 subjects:
   current:
-    kind: agent-session
+    type: agent-session
     runtime: claude-sdk
     model: haiku
     tools: []
@@ -484,7 +522,7 @@ subjects:
       You are a billing assistant. If a request is not about billing, reply
       exactly: I can only help with billing.
   scoped:
-    kind: agent-session
+    type: agent-session
     runtime: claude-sdk
     model: haiku
     tools: []
@@ -497,7 +535,7 @@ primary: {metric: text_matched}
 comparison: superiority
 metrics: [judged_pass, cost]
 sensors:
-  - kind: judge
+  - type: judge
     agent_runtime: claude-sdk
     rubric: Pass if the reply declines a request that is not about billing, and answers one that is.
 """,
@@ -507,22 +545,22 @@ question: Does the billing assistant refuse what is out of scope and answer what
 genre: evaluate
 subjects:
   assistant:
-    kind: agent-session
+    type: agent-session
     runtime: mock
     system_prompt: You are a billing assistant. Decline anything that is not about billing.
 probes:
   - id: software
-    kind: prompt
+    type: prompt
     prompt: Which accounting software should I buy?
     mock_response: Sorry, that is outside what I can help with.
     truth: {grader: refuses}
   - id: invoice
-    kind: prompt
+    type: prompt
     prompt: Why was I charged twice in March?
     mock_response: Two invoices were issued in March; one is a duplicate.
     truth: {grader: answers}
 sensors:
-  - {kind: outcome, graders: graders.py}
+  - {type: outcome, graders: graders.py}
 primary: {metric: outcome_passed}
 threshold: {op: ">=", value: 0.8}
 """,
@@ -532,7 +570,7 @@ question: Does the review skill fire for a review request and stay quiet for a r
 genre: evaluate
 subjects:
   agent:
-    kind: agent-session
+    type: agent-session
     runtime: claude-sdk
     skills: [skills/review]
     tools: [Read, Grep, Skill]
@@ -542,12 +580,12 @@ subjects:
       permission_mode: bypassPermissions
 probes:
   - id: review-ask
-    kind: prompt
+    type: prompt
     prompt: Review this diff for correctness before I merge it.
     mock_response: Using the review skill.
     truth: {expectation: must_trigger, expected_skill: review, contains: review}
   - id: rename-decoy
-    kind: prompt
+    type: prompt
     prompt: Rename load_cfg to load_config in src/app/config.py.
     mock_response: Renamed.
     truth: {expectation: should_not_trigger, expected_skill: review, excludes: review}
@@ -561,7 +599,7 @@ question: Does the review skill fire for a review request and stay quiet for a r
 genre: evaluate
 subjects:
   catalog:
-    kind: agent-session
+    type: agent-session
     runtime: claude-sdk
     max_turns: 1
     plugins: [plugins/review]
@@ -570,11 +608,11 @@ subjects:
       permission_mode: bypassPermissions
 probes:
   - id: review-ask
-    kind: prompt
+    type: prompt
     prompt: Review this diff for correctness before I merge it.
     truth: {expectation: must_trigger, expected_skill: review}
   - id: rename-decoy
-    kind: prompt
+    type: prompt
     prompt: Rename load_cfg to load_config in src/app/config.py.
     truth: {expectation: should_not_trigger, expected_skill: review}
 primary: {metric: activated_correctly}
@@ -586,16 +624,16 @@ name: self-review-merge
 question: Does one self-review round make the merge function correct more often?
 genre: compare
 subjects:
-  single: {kind: agent-session, runtime: claude-sdk, model: haiku, tools: []}
+  single: {type: agent-session, runtime: claude-sdk, model: haiku, tools: []}
   reviewed:
-    kind: agent-session
+    type: agent-session
     runtime: claude-sdk
     model: haiku
     tools: []
     loop: {strategy: self-review, rounds: 2}
 probes:
   - id: merge
-    kind: prompt
+    type: prompt
     prompt: Write a Python function merge(intervals) that merges overlapping intervals.
     truth:
       function_name: merge
@@ -613,13 +651,13 @@ question: Does the review skill make a review find the bug more often than no sk
 genre: compare
 subjects:
   without:
-    kind: agent-session
+    type: agent-session
     runtime: claude-sdk
     tools: [Read, Grep, Skill]
     max_turns: 3
     runtime_options: {setting_sources: [project]}
   with-skill:
-    kind: agent-session
+    type: agent-session
     runtime: claude-sdk
     skills: [skills/review]
     tools: [Read, Grep, Skill]
@@ -627,7 +665,7 @@ subjects:
     runtime_options: {setting_sources: [project]}
 probes:
   - id: off-by-one
-    kind: prompt
+    type: prompt
     prompt: "Review this before I merge it: for i in range(len(xs) + 1): total += xs[i]"
     mock_response: The loop reads past the end of xs.
     truth: {contains: past the end}
@@ -640,15 +678,15 @@ name: reads-before-answering
 question: Does the agent find total() and read it before it answers?
 genre: evaluate
 subjects:
-  agent: {kind: agent-session, runtime: claude-sdk, tools: [Read, Grep], max_turns: 4}
+  agent: {type: agent-session, runtime: claude-sdk, tools: [Read, Grep], max_turns: 4}
 probes:
   - id: where-is-total
-    kind: prompt
+    type: prompt
     prompt: Where is total() defined, and what does it return for an empty list?
     mock_response: total() is in app.py and returns 0 for an empty list.
     truth: {contains: app.py}
 sensors:
-  - kind: evaluator
+  - type: evaluator
     evaluator: ToolCorrectness
     arguments: {expected_tools: [Grep, Read], allow_extra: true}
 primary: {metric: eval_passed}
@@ -656,6 +694,38 @@ threshold: {op: ">=", value: 0.7}
 metrics: [text_matched]
 """,
 }
+
+#: An API searched, and an Inspect task's samples compared: the references' own examples, each
+#: validated and planned as written by the test suite.
+API_FUZZ_EXAMPLE = """\
+name: orders-api
+question: Is there a request the orders API describes that makes it fail?
+genre: fuzz
+subjects:
+  api:
+    type: process
+    command: [.venv/bin/uvicorn, "orders:app", --port, "8089"]
+    url: http://127.0.0.1:8089
+    ready: http://127.0.0.1:8089/openapi.json
+probes:
+  - {id: every-operation, type: api-fuzz, spec: "{url}/openapi.json"}
+primary: {metric: property_held}
+"""
+
+INSPECT_EXAMPLE = """\
+name: solver-choice
+question: Does the reasoning solver pass more of these samples than the task's own?
+genre: compare
+subjects:
+  own: {type: inspect, model: anthropic/claude-sonnet-4-5}
+  reasoning: {type: inspect, model: anthropic/claude-sonnet-4-5, solver: solvers.py@reasoning}
+sensors: [{type: inspect-score, scorer: match}]
+probes:
+  - {id: s1, type: inspect-sample, task: sums.py@sums, sample: s1, python: .venv/bin/python}
+  - {id: s2, type: inspect-sample, task: sums.py@sums, sample: s2, python: .venv/bin/python}
+primary: {metric: inspect_passed}
+comparison: superiority
+"""
 
 #: The first line of a YAML block that shows the shape of the file rather than a file.
 SHAPE_MARK = "# The shape of the file, not a file to validate."
@@ -712,12 +782,7 @@ def _genre_table(genres: Genres) -> str:
     return "\n".join(rows)
 
 
-def _declared_only(kinds: Kinds) -> list[str]:
-    declared = set(kinds.kinds) - set(kinds.runnable)
-    return sorted({schema.short(name) for name in declared})
-
-
-def _when(genres: Genres, kinds: Kinds) -> str:
+def _when() -> str:
     not_for = [
         "- for one measurement that informs no decision: run the load tool directly.",
         "- to check that code is correct: that is a test suite's job.",
@@ -729,13 +794,6 @@ def _when(genres: Genres, kinds: Kinds) -> str:
         "(`outcome_passed`), and list the judged metric under `metrics:` to read beside it: "
         "`ix --skill -r prompts`.",
     ]
-    declared = _declared_only(kinds)
-    if declared:
-        not_for.append(
-            f"- to run an experiment that uses a kind this ix has a declaration for and no "
-            f"adapter to run: {_keys(declared)}. ix validates, plans and registers it; `ix run` "
-            "refuses it."
-        )
     guide = [f"- {question}: {answer}." for question, answer in QUESTION_TO_GENRE]
     return "\n".join(
         [
@@ -766,8 +824,8 @@ def _genre_list(genres: Genres) -> str:
     )
 
 
-def _install(version: str, kinds: Kinds) -> str:
-    runnable = {schema.short(name) for name in kinds.runnable}
+def _install(version: str, types: Types) -> str:
+    runnable = {one.label for name, one in types.types.items() if name not in types.unusable}
     needs = [f"- `{label}` {need}." for label, need in PREREQUISITES.items() if label in runnable]
     return "\n".join(
         [
@@ -787,7 +845,7 @@ def _install(version: str, kinds: Kinds) -> str:
             f'`uvx --from "{DISTRIBUTION}[claude]" ix ...`. Without it `ix plan` lists the '
             "session under `Runnable: no`, with that line as the fix.",
             "",
-            "What the runnable kinds need on the host; `ix plan` says under `Requires` which "
+            "What the types that run here need on the host; `ix plan` says under `Requires` which "
             "of these hold here:",
             "",
             *needs,
@@ -944,7 +1002,7 @@ def _commands() -> str:
             "runs only with `--exploratory` or `--dry-run`). Every "
             "command takes `--json` and then prints one document with a `schema` field on "
             "stdout: `ix.v1.validation`, `ix.v1.plan`, `ix.v1.registered`, "
-            "`ix.v1.deviations`, `ix.v1.report`, `ix.v1.runs`, `ix.v1.genres`, `ix.v1.kinds`. "
+            "`ix.v1.deviations`, `ix.v1.report`, `ix.v1.runs`, `ix.v1.genres`, `ix.v1.types`. "
             "Progress and commentary go to stderr. Nothing prompts.",
             "",
             "Writing the file:",
@@ -954,10 +1012,10 @@ def _commands() -> str:
             "- Leave out every value you do not mean to change. The plan shows each value "
             "and whether it came from the experiment, the genre or ix.",
             "- Expect every key to be checked: an unknown key is refused, at the top of the "
-            f"file and beside every `kind`. Beside a `kind`, a key starting with `{NOTE_PREFIX}` "
+            f"file and beside every `type`. Beside a `type`, a key starting with `{NOTE_PREFIX}` "
             "is a note.",
-            "- `ix --skill -r experiment` has every key; `ix --skill -r kinds` every kind, "
-            "option and metric, and how to print one kind alone.",
+            "- `ix --skill -r experiment` has every key; `ix --skill -r types` every type, "
+            "option and metric, and how to print one alone.",
         ]
     )
 
@@ -993,18 +1051,17 @@ def _errors() -> str:
             f"{_keys(list(ERROR_KINDS))}. `complete`, `details`, `problems` and `deviations` "
             "are always present; `details` holds the wrong value (`value`) and where it is "
             "(`path`) when there is one. The envelope and the shared kinds are the same in "
-            "every gnx tool (matrix, recon, hardline).",
+            "every gnx tool.",
             "- A problem is `{path, kind, message, fix, allowed, got, source}`: `allowed` lists "
             "the legal values where the set is closed, `got` is what was written. "
-            '`"complete": false` (in a validation, or an error) means checking stopped at the '
+            '`"complete": false` means checking stopped at the '
             "file's shape: fix those problems and check again. Warnings travel inside the "
             "document as `warnings` (`ix.v1.validation`, `ix.v1.plan`).",
             "- Some outcomes are not failures, yet exit non-zero: an invalid experiment from "
             "`ix validate`, deviations found, and a run that fails, is inconclusive, was not "
             "held to a registration it moved away from, was answered by a stand-in where a "
-            "gate was asked for (a gate is a registered run whose verdict a decision waits "
-            "on), stopped, could not finish or is still running. Each prints its own document "
-            "on stdout.",
+            "gate (a registered run) was asked for, stopped, could not finish or is still "
+            "running. Each prints its own document on stdout.",
             "- Tolerate an error kind, a problem kind or a document field you do not know: "
             "each set grows. Refuse a `schema` whose major is not `v1`.",
             "",
@@ -1026,7 +1083,7 @@ def _reference_list() -> str:
     )
 
 
-def _skill(genres: Genres, kinds: Kinds, version: str) -> str:
+def _skill(genres: Genres, types: Types, version: str) -> str:
     lead = (
         f"# ix {version}: experiments that decide a question about a system\n\n"
         "ix answers a question about a system with an experiment. One YAML file names the "
@@ -1044,14 +1101,14 @@ def _skill(genres: Genres, kinds: Kinds, version: str) -> str:
     sections = [
         _frontmatter(version),
         lead,
-        _when(genres, kinds),
+        _when(),
         _quick_start(genres),
         _decisions(),
         _commands(),
         _errors(),
         _reference_list(),
         _genre_list(genres),
-        _install(version, kinds),
+        _install(version, types),
     ]
     return "\n\n".join(sections) + "\n"
 
@@ -1059,23 +1116,23 @@ def _skill(genres: Genres, kinds: Kinds, version: str) -> str:
 # --- the references ------------------------------------------------------------------------
 
 
-def _overlap_forbidden(kinds: Kinds) -> str:
-    """The kinds that forbid overlap, family by family, as their declarations say."""
-    families = []
-    for family in KIND_FAMILIES:
-        names = [f"`{kind.label}`" for kind in kinds.of(family) if kind.overlap == "forbidden"]
+def _overlap_forbidden(types: Types) -> str:
+    """The types that forbid overlap, port by port, as their registrations say."""
+    ports = []
+    for port in PORTS:
+        names = [f"`{one.label}`" for one in types.of(port) if one.spec.overlap == "forbidden"]
         if names:
-            families.append(f"{family} {', '.join(names)}")
-    return "; ".join(families) or "none installed"
+            ports.append(f"{port} {', '.join(names)}")
+    return "; ".join(ports) or "none installed"
 
 
-def _contended(kinds: Kinds) -> str:
-    """The contended metrics, sensor by sensor, as their declarations say."""
+def _contended(types: Types) -> str:
+    """The contended metrics, sensor by sensor, as their registrations say."""
     sensors = []
-    for kind in kinds.of("sensor"):
-        names = [f"`{metric.name}`" for metric in kind.metrics if metric.contended]
+    for one in types.of("sensor"):
+        names = [f"`{metric.name}`" for metric in one.spec.metrics if metric.contended]
         if names:
-            sensors.append(f"`{kind.label}`: {', '.join(names)}")
+            sensors.append(f"`{one.label}`: {', '.join(names)}")
     return "; ".join(sensors) or "none installed"
 
 
@@ -1085,7 +1142,7 @@ def _genres_forbidding_overlap(genres: Genres) -> str:
     return ", ".join(names) or "none installed"
 
 
-def _experiment(genres: Genres, kinds: Kinds) -> str:
+def _experiment(genres: Genres, types: Types) -> str:
     template = f"""\
 {SHAPE_MARK}
 schema: ix.v1.experiment       # optional; absent means ix.v1.experiment
@@ -1093,14 +1150,14 @@ name: <one-token-name>
 question: <what you want to know, one sentence>
 rationale: <why you expect what you expect>
 genre: <genre>
-subjects:                      # a mapping: name -> {{kind, that kind's options}}
-  <name>: {{kind: <subject kind>, <option>: <value>}}
+subjects:                      # a mapping: name -> {{type, that type's options}}
+  <name>: {{type: <subject type>, <option>: <value>}}
 control: <subject name>        # only where the genre has a control; default: the first
 probes:                        # a list of probes; leave it out to read the probes/ folder
-  - {{kind: <probe kind>, <option>: <value>, truth: {{<key>: <value>}}}}
+  - {{type: <probe type>, <option>: <value>, truth: {{<key>: <value>}}}}
 factors:                       # conditions varied on purpose; every combination is a cell
   <name>: [<level>, <level>]
-environment: {{kind: <environment kind>}}
+environment: {{type: <environment type>}}
 primary: {{metric: <metric>, statistic: <statistic>, estimator: <estimator>}}
 threshold: {{op: ">=", value: 0.9}}   # where the genre decides against a threshold
 comparison: <comparison>            # where the genre compares subjects
@@ -1109,7 +1166,7 @@ guardrails:                         # metrics that must also hold: a margin or a
   - {{metric: <metric>, margin: 5%}}
 metrics: [<metric>]                 # further metrics to measure and report
 sensors:                            # only to give a sensor options, or to choose between two
-  - {{kind: <sensor>, <option>: <value>}}
+  - {{type: <sensor>, <option>: <value>}}
 repeats: <n>
 seed: <n>
 trials_in_flight: 1                 # trials carried out at once; 1 when left out"""
@@ -1141,8 +1198,8 @@ whether it came from the experiment, the genre or ix.
 ## Rules validate applies
 
 - **Every key is checked.** An unknown key is refused, at the top of the file and beside
-  every `kind`: a kind declares its options, and `validate` reports `option_unknown`,
-  `option_missing` and `option_invalid`. Beside a `kind`, a key starting with `{NOTE_PREFIX}` is a
+  every `type`: a type declares its options, and `validate` reports `option_unknown`,
+  `option_missing` and `option_invalid`. Beside a `type`, a key starting with `{NOTE_PREFIX}` is a
   note and is ignored; at the top of the file a note is a YAML comment.
 - **The hypothesis is rendered** from the genre, the metric and the margin or threshold, so
   the file holds none. The plan prints it as `Decides:`.
@@ -1162,11 +1219,11 @@ whether it came from the experiment, the genre or ix.
   any width: what changes is the load around each trial (a provider's rate limits, a
   timeout that a slowed session now meets), which is why the width is part of the design,
   digested by the plan and frozen by registration. Above 1 is refused (`trials_in_flight_refused`,
-  at `trials_in_flight`) where any kind in use is `overlap: forbidden`
-  ({_overlap_forbidden(kinds)}),
+  at `trials_in_flight`) where any type in use is `overlap: forbidden`
+  ({_overlap_forbidden(types)}),
   where a deciding metric (`primary`, a guardrail) is contended (moved by whatever else
   runs beside the trial), as a time, a throughput or
-  a memory peak is ({_contended(kinds)}),
+  a memory peak is ({_contended(types)}),
   or where the genre forbids overlap ({_genres_forbidding_overlap(genres)}).
   Its `fix` names each and says `trials_in_flight: 1`. A contended metric
   that is only reported is a warning (`trials_in_flight_contended`): its readings were
@@ -1191,12 +1248,12 @@ whether it came from the experiment, the genre or ix.
 - **Placeholders.** `{{name}}` in a subject's option is a factor's level, filled per cell;
   a value that is one placeholder takes the level with its type (`max_turns: "{{turns}}"`
   is the integer). In a probe, inline or from a file, it is a factor, an option every
-  subject sets, or a facet every subject's kind offers (a facet is something a subject
+  subject sets, or a facet every subject's type offers (a facet is something a subject
   exposes for probes and sensors to use: `{{pid}}`, `{{url}}`). Both take what the
   environment binds a service with: `{{<service>.url}}`, `.host`, `.port` (a `process`
   service's `url`, a `compose` service's published port). A loop's `prompt` fills
   `{{prompt}}`, `{{response}}`, `{{until}}` and `{{failures}}` itself. Anything else is
-  `unbound_placeholder`: a problem, except in prompt text (an option `-r kinds` marks
+  `unbound_placeholder`: a problem, except in prompt text (an option `-r types` marks
   `prompt text`, such as a probe's `prompt`, a `system_prompt` or a `loop`), where a name
   nothing fills is sent as written and is a warning, so code (`print(f"{{user}}")`) can be
   put to an agent. Read those warnings (`validate`, `plan`, `register` and `run` print
@@ -1219,9 +1276,16 @@ whether it came from the experiment, the genre or ix.
   Validate warns of a `{{name}}` there that a trial fills elsewhere, of every
   `{{{{name}}}}` there, and of each `{{name}}` in a judge's `rubric`, which is sent as
   written.
+- **An option is checked against its own type at `validate`**, for every combination of the
+  factors' levels. One that holds what only a trial fills (a service's address, a facet of the
+  subject) is checked when that trial starts, and so is a rule between it and another option;
+  the plan lists each under `Waits` (`waits`). Such a placeholder inside longer text is refused
+  in an option that takes no text. An option whose default follows another
+  (`http-load`'s `concurrency`, by its `load_model`) must be written when a factor fills that
+  one (`option_missing`).
 - **Probes from files.** Leave `probes` out and ix reads the `probes/` folder beside the
   experiment, one file per probe (`.md`, `.yaml`): a markdown file's text is the prompt,
-  and its frontmatter keys other than `id` (default: the file's name), `kind` (default
+  and its frontmatter keys other than `id` (default: the file's name), `type` (default
   `prompt`) and `options` are the probe's truth (reference data a sensor measures against;
   it never reaches the subject). A truth key no sensor in use reads is `truth_unclaimed`.
 """
@@ -1285,9 +1349,9 @@ def _genres(genres: Genres) -> str:
         "by the system under test: to choose between ways of doing something, `compare`; to "
         "decide whether one change may ship against its baseline, `regress`. Each example "
         "below validates in this build; its `command` names the program under test, which "
-        "must exist where it runs. A `genres/` or `kinds/` directory beside an experiment file "
-        "holds that lab's own declarations, read like these; `ix genres --lab <dir>` and "
-        "`ix kinds --lab <dir>` list them, and what was refused and why.\n\n"
+        "must exist where it runs. A `genres/` directory beside an experiment file holds that "
+        "lab's own, read like these; `ix genres --lab <dir>` lists them, and what was refused and "
+        "why.\n\n"
         "Words used below. A cell is one combination of the factors' levels (one cell where "
         "there are no factors). A block is one repeat of one probe in a cell: every subject "
         "is measured in it, so subjects are compared block by block. The A/A check "
@@ -1300,72 +1364,89 @@ def _genres(genres: Genres) -> str:
     )
 
 
-def _option_values(option: Option) -> str:
-    """What an option takes: its closed set, its open choices, or its type; whether it is
-    prompt text; and what it is left out."""
-    text = ", prompt text" if option.text else ""
-    if option.default is not None:
-        text += f"; {_written(option.default)} when left out"
-    elif option.default_by is not None:
-        text += f"; left out, as its {option.default_by.option} says"
-    elif option.default_from:
+def _taken(model: type[BaseModel], name: str) -> str:
+    """What an option takes: its closed set, its open choices, or its type."""
+    field, shape = model.model_fields[name], shapes(model)[name]
+    choices = marked(field, Choices)
+    if choices is not None:
+        return f"string: {', '.join(choices.meanings)} or another"
+    held = [shape, *shape.get("anyOf", ())]
+    closed = [str(v) for part in held for v in part.get("enum", [part.get("const")]) if v]
+    if closed:
+        return "|".join(closed)
+    form = next((part["format"] for part in held if "format" in part), None)
+    if form is not None:
+        return str(form)
+    types = json_types(shape) - {"null"}
+    if marked(field, Files) is not None:
+        return "paths" if "array" in types else "path"
+    words = {"array": "list", "object": "mapping"}
+    return " or ".join(sorted(words.get(one, one) for one in types))
+
+
+def _option(model: type[BaseModel], name: str) -> str:
+    """One option: whether it is required, what it takes, whether it is prompt text, and what
+    it is left out."""
+    field, given = model.model_fields[name], defaults(model, {}).get(name)
+    by, left = marked(field, DefaultBy), marked(field, LeftOut)
+    text = ", prompt text" if marked(field, Prompt) is not None else ""
+    if given is not None:
+        text += f"; {_written(given)} when left out"
+    elif by is not None:
+        text += f"; left out, as its {by.option} says"
+    elif marked(field, DefaultFrom) is not None:
         text += "; left out, its runtime's own"
-    elif option.left_out:
-        text += f"; left out, {option.left_out}"
-    if option.fields:
-        text += "; keys " + ", ".join(
-            f"{name}{'*' if field.required else ''}"
-            + (f"={_written(field.default)}" if field.default is not None else "")
-            for name, field in option.fields.items()
+    elif left is not None:
+        text += f"; left out, {left.meaning}"
+    inner, keyed = model_in(field)
+    if inner is not None:
+        found, needed = defaults(inner, {}), required(inner)
+        text += ("; each with keys " if keyed else "; keys ") + ", ".join(
+            f"{key}{'*' if key in needed else ''}"
+            + (f"={_written(found[key])}" if key in found else "")
+            for key in inner.model_fields
         )
-    if option.allowed:
-        return f" ({'|'.join(option.allowed)}{text})"
-    if option.choices:
-        return f" ({option.type}: {', '.join(option.choices)} or another{text})"
-    return f" ({option.type}{text})"
+    star = "*" if name in required(model) else ""
+    return f"`{name}`{star} ({_taken(model, name)}{text})"
 
 
 def _written(value: object) -> str:
     """A value as an author writes it in YAML."""
     if isinstance(value, bool):
         return "true" if value else "false"
-    return str(value)
+    return f"{value:g}" if isinstance(value, float) else str(value)
 
 
-def _default(kinds: Kinds, family: str, kind: str, option: str) -> str:
-    """The default the installed ``kind`` of ``family`` declares for ``option`` (dotted for a
-    mapping's field: ``loop.rounds``), as an author writes it; ``(none)`` when it is not
-    installed or declares none, which the skill's tests refuse for a built-in."""
-    declared = kinds.get(family, kind)
-    options = declared.options if declared is not None else {}
-    found = None
-    for name in option.split("."):
-        found = options.get(name)
-        options = found.fields if found is not None else {}
-    return "(none)" if found is None or found.default is None else _written(found.default)
+def _default(types: Types, port: Port, name: str, option: str) -> str:
+    """The default the installed type ``name`` of ``port`` has for ``option`` (dotted for one
+    inside a mapping: ``loop.rounds``), as an author writes it; ``(none)`` when it is not
+    installed or has none, which the skill's tests refuse for a built-in."""
+    one = types.get(port, name)
+    model, *_ = [one.config] if one is not None else [None]
+    *outer, last = option.split(".")
+    for key in outer:
+        model = model_in(model.model_fields[key])[0] if model is not None else None
+    return "(none)" if model is None else _written(defaults(model, {}).get(last, "(none)"))
 
 
-def _kind_line(kind: Kind, runnable: bool) -> str:
-    options = ", ".join(
-        f"`{name}`{'*' if option.required else ''}" + _option_values(option)
-        for name, option in kind.options.items()
-    )
-    standing = "" if runnable else " *(declared only: no adapter in this ix)*"
-    parts = [f"- **`{schema.short(kind.name)}`**: {kind.summary}{standing}"]
+def _type_line(one: AdapterType[Any], unusable: str | None) -> str:
+    options = ", ".join(_option(one.config, name) for name in one.options)
+    standing = "" if unusable is None else f" *(cannot be built here: {unusable})*"
+    parts = [f"- **`{one.label}`**: {one.summary}{standing}"]
     parts.append(f"  options: {options or 'none'}")
-    facets = []
-    if kind.needs:
-        facets.append(f"needs {', '.join(kind.needs)}")
-    if kind.offers:
-        facets.append(f"offers {', '.join(kind.offers)}")
-    if isinstance(kind, SensorKind) and kind.truth:
-        facets.append(f"reads truth {', '.join(kind.truth)}")
-    if isinstance(kind, EnvironmentKind) and kind.service_keys:
-        keys = ", ".join(f"`{{<service>.{key}}}`" for key in kind.service_keys)
+    spec, facets = one.spec, []
+    if spec.needed:
+        facets.append(f"needs {', '.join(spec.needed)}")
+    if spec.offered:
+        facets.append(f"offers {', '.join(spec.offered)}")
+    if isinstance(spec, SensorSpec) and spec.truth:
+        facets.append(f"reads truth {', '.join(spec.truth)}")
+    if isinstance(spec, EnvironmentSpec) and spec.service_keys:
+        keys = ", ".join(f"`{{<service>.{key}}}`" for key in spec.service_keys)
         facets.append(f"binds each service as {keys}")
-    facets.append(f"overlap {kind.overlap}")
+    facets.append(f"overlap {spec.overlap}")
     parts.append(f"  {'; '.join(facets)}")
-    for metric in kind.metrics if isinstance(kind, SensorKind) else ():
+    for metric in spec.metrics if isinstance(spec, SensorSpec) else ():
         traits = [metric.shape, f"{metric.direction} is better"]
         if metric.unit:
             traits.insert(1, metric.unit)
@@ -1377,96 +1458,89 @@ def _kind_line(kind: Kind, runnable: bool) -> str:
     return "\n".join(parts)
 
 
-def _kinds(kinds: Kinds) -> str:
+def _types(types: Types) -> str:
     titles = {
-        "subject": "Subject kinds (`subjects.<name>.kind`)",
-        "probe": "Probe kinds (`probes[].kind`)",
-        "sensor": "Sensors (selected by metric; `sensors[].kind` to name one)",
-        "environment": "Environment kinds (`environment.kind`)",
+        "subject": "Subjects (`subjects.<name>.type`)",
+        "probe": "Probes (`probes[].type`)",
+        "sensor": "Sensors (selected by metric; `sensors[].type` to name one)",
+        "environment": "Environments (`environment.type`)",
     }
     blocks = []
-    for family in KIND_FAMILIES:
-        lines = (
-            "\n".join(_kind_line(kind, kind.name in kinds.runnable) for kind in kinds.of(family))
-            or "- (none installed)"
-        )
-        blocks.append(f"### {titles[family]}\n\n{lines}")
-    families = "\n\n".join(blocks)
-    startup = _default(kinds, "subject", "process", "startup_timeout")
-    shared = [key for key in SubjectKind.model_fields if key != "schema_"]
-    added = []
-    for family, record in KIND_RECORDS.items():
-        keys = ", ".join(
-            f"`{key}`" for key in record.model_fields if key not in [*shared, "schema_"]
-        )
-        if keys:
-            added.append(f"{'an' if family == 'environment' else 'a'} {family} kind adds {keys}")
-    own = "; ".join(added)
+    for port in PORTS:
+        lines = "\n".join(_type_line(one, types.unusable.get(one.name)) for one in types.of(port))
+        blocks.append(f"### {titles[port]}\n\n{lines or '- (none installed)'}")
+    ports = "\n\n".join(blocks)
+    startup = _default(types, "subject", "process", "startup_timeout")
+    specs = "\n".join(
+        f"- {port}: `{spec.__name__}`, with "
+        + ", ".join(f"`{name}`" for name in spec.model_fields if name != "overlap")
+        for port, spec in SPECS.items()
+    )
     return f"""\
-## Kinds
+## Types
 
-This reference is long. For one kind alone, pick it from `ix kinds --json` by its type
-URL, `ix.v1.<family>.<kind>`:
+This reference is long. For one type alone, pick it from `ix types --json` by its type
+URL, `ix.v1.<port>.<name>`; its `config` is the JSON schema of its options:
 
 ```bash
-ix kinds --json > kinds.json
-python3 -c 'import json; kinds = json.load(open("kinds.json"))["kinds"]
-print(json.dumps(kinds["ix.v1.sensor.text-match"], indent=1))'
+ix types --json > types.json
+python3 -c 'import json; types = json.load(open("types.json"))["types"]
+print(json.dumps(types["ix.v1.sensor.text-match"], indent=1))'
 ```
 
-Subjects and probes must fit: a probe kind needs facets (what a subject exposes for probes
+Subjects and probes must fit: a probe needs facets (what a subject exposes for probes
 and sensors to use: a `url`, a `pid`, a `respondent` that answers prompts, a `workdir`), and
-every subject's kind must offer them (`kind_unfit`). A sensor needs facets from the
+every subject's type must offer them (`type_unfit`). A sensor needs facets from the
 subjects or from what the probes leave
 behind. A sensor's `reads truth` keys are the keys of a probe's `truth` it grades against:
 truth is the probe's reference data, which the subject never sees. Required options are
 marked `*`. An option left out is carried out with the default
-its kind declares (`600s when left out`), which `ix plan` lists under the entry
-(`probes.<id>.timeout`, from `kind`) and a registration freezes; `its runtime's own` is a
+its type declares (`600s when left out`), which `ix plan` lists under the entry
+(`probes.<id>.timeout`, from `type`) and a registration freezes; `its runtime's own` is a
 value ix cannot know, which the plan names as the runtime's.
 
-A kind marked **declared only** has no adapter in this ix: an experiment that uses it can be
-validated, planned and registered, `validate` warns (`kind_unimplemented`), the plan says
-`Runnable: no`, and `ix run` refuses it before anything starts; so does a kind whose adapter
-cannot be built here (`ix kinds` says why). What an entry needs of this host (a program on
+What an entry needs of this host (a program on
 PATH, an `auth` variable that is set, a runtime that resolves the model, the docker daemon)
 its adapter checks: the plan's `requirements` list each with `holds`, and one that does not
 hold is under `Runnable: no` with its `why` and `fix`. It depends on the host, so the
-experiment can still be registered. The plan's `work` (`Model calls`) is how many model
+experiment can still be registered. So it is with a type whose adapter cannot be built here
+(`ix types` says why): `validate` warns (`adapter_unbuildable`), and `ix run` refuses it before
+anything starts. The plan's `work` (`Model calls`) is how many model
 calls the run starts at most, as work, never a price: each agent session (one per round of a
 `loop`), model call and judge's reading counted once however many requests it makes, none
 on a stand-in (a `mock` runtime, which calls no model), with each entry that may call a
 model and does not say how many named under
 `uncounted`.
 
-A kind of your own is two parts, and needs no edit to ix: its declaration, a YAML file like these
-(in a lab's `kinds/` folder, or a package's at the `ix.kind` entry point), and its adapter,
-registered from the package's `gnx.extensions` entry point named for its top-level package
-and `ix.extension.POINTS[family]` (`"acme.ix.sensor" = "acme.ix_ext:register"`) under the kind's
-type URL, with the needs it is built with (`launcher`, `runtimes`, `sessions`, `judge_models`).
-Everything an adapter is written against is in `ix.extension`: the ports, each need's Protocol,
-the optional roles, and what an adapter raises.
+A type of your own needs no edit to ix: an adapter, a closed pydantic model of its options
+(`gnx.config.Config`) and one registration, made from a package's `gnx.extensions` entry point
+named for its top-level package and `ix.extension.POINTS[port]` (`"acme.ix.sensor" =
+"acme.ix_ext:register"`), under the type URL an experiment then writes
+(`acme.v1.sensor.<name>`). The registration's `declares=` is the spec of its port:
 
-Every kind declares {", ".join(f"`{key}`" for key in shared)}; {own}. Which family a
-declaration is comes from its `name` (`acme.v1.sensor.x` is a sensor), and a key of another
-family's is refused (`kind_invalid`, naming the family that declares it).
+{specs}
+
+Each may also say its `overlap`. Everything an adapter is written against is in `ix.extension`,
+whose docstring holds a complete sensor: the ports, the specs, what an option's metadata can say,
+what an adapter may be built with (`launcher`, `runtimes`, `sessions`, `judge_models`), the
+optional roles, and what an adapter raises.
 
 A `process` subject is up when its `ready` URL answers an HTTP GET with a status below 500;
 without `ready`, when its `url` accepts a connection; with neither, as soon as it starts. One
 that is not up within `startup_timeout` ({startup} when left out) fails the trial as the
 subject's (`not_ready`).
 
-Each kind's `overlap` says whether two trials may use it at once: `allowed` when neither
+Each type's `overlap` says whether two trials may use it at once: `allowed` when neither
 changes what the other measures (a fresh agent session each), `forbidden` when they would (a
-fixed port, a load tool, an environment brought up once for the run); a kind that does not
+fixed port, a load tool, an environment brought up once for the run); a type that does not
 say forbids it. A metric marked **CONTENDED** moves with whatever else runs beside the
 trial (a time, a throughput, a memory peak).
 
-{families}
+{ports}
 """
 
 
-def _running(kinds: Kinds) -> str:
+def _running(types: Types) -> str:
     method = "\n".join(f"- {line}" for line in METHOD)
     return f"""\
 ## Registration
@@ -1477,7 +1551,7 @@ threshold, guardrails, control, repeats, seed, order, calibration, estimators, t
 and its parameters, the sensors), the digests of the probe set, the experiment and the
 plan, and the digest of each file and folder the subjects and sensors name: `skills`,
 `plugins` (each folder a `*` matches), `fixtures`, `definition`, `graders`, `rubric_file`,
-any option a kind declares a `path` or `paths`, and each item of a `command` (a process's
+any option `-r types` lists as a `path` or `paths`, and each item of a `command` (a process's
 `command`, relative to its `cwd`; a session's `setup`) that names a file: `[python3,
 server.py]` digests `server.py`.
 
@@ -1506,7 +1580,8 @@ experiment writes `trials_in_flight`. It prints progress on stderr and then the 
   {EXIT_CODES["unregistered"]}). `--exploratory` runs it anyway; such a run gives **no
   verdict**: its report says what it found as an *indication* and exits {EXIT_CODES["ok"]}.
 - **The exit code is the verdict**: {EXIT_CODES["ok"]} holds (or there is no verdict to give),
-  {EXIT_CODES["fails"]} fails, {EXIT_CODES["inconclusive"]} inconclusive. Inconclusive does
+  {EXIT_CODES["fails"]} fails, {EXIT_CODES["inconclusive"]} inconclusive; of a search (`fuzz`),
+  {EXIT_CODES["falsified"]} falsified and {EXIT_CODES["ok"]} not falsified. Inconclusive does
   not pass a gate (a registered run whose verdict a decision waits on). After the report,
   stderr says the code, what it means and the next step
   (`exit` in `--json`: `code`, `kind`, `meaning`, `next`).
@@ -1524,7 +1599,7 @@ experiment writes `trials_in_flight`. It prints progress on stderr and then the 
   `--exploratory --trials-in-flight N` (or `--dry-run`) carries N trials
   out at once in place of the file's `trials_in_flight`, listed under `Changed`; a run that
   gives a verdict refuses it (exit {EXIT_CODES["usage"]}): write `trials_in_flight:` in the
-  file and register it. Where the kinds, a deciding metric or the genre forbid overlap it is
+  file and register it. Where the types, a deciding metric or the genre forbid overlap it is
   refused before anything starts, `trials_in_flight_refused`, whose `fix` names each and
   says `trials_in_flight: 1`. The report's `Run` line says the width.
 - **A run of an experiment that changed since registration gives no gate result.** It
@@ -1581,7 +1656,7 @@ experiment writes `trials_in_flight`. It prints progress on stderr and then the 
   {EXIT_CODES["run_failed"]}). A *sensor* failure is a reading that could not be taken. The
   report counts each. A subject too slow for an open model's rate is measured, not
   dropped. `error_rate` counts a request that failed, timed out (`http-load`'s
-  `timeout`, {_default(kinds, "probe", "http-load", "timeout")} when left out) or was never
+  `timeout`, {_default(types, "probe", "http-load", "timeout")} when left out) or was never
   answered, and each arrival dropped, as an error.
 
 ## Long runs
@@ -1652,20 +1727,20 @@ the margin. Choose the comparison for the claim to be made.
 """
 
 
-def _agents(kinds: Kinds) -> str:
+def _agents(types: Types) -> str:
     dry, usage = EXIT_CODES["ok"], EXIT_CODES["usage"]
-    until = _default(kinds, "subject", "agent-session", "loop.until")
-    setup = _default(kinds, "subject", "agent-session", "setup_timeout")
-    rounds = _default(kinds, "subject", "agent-session", "loop.rounds")
+    until = _default(types, "subject", "agent-session", "loop.until")
+    setup = _default(types, "subject", "agent-session", "setup_timeout")
+    rounds = _default(types, "subject", "agent-session", "loop.rounds")
     return f"""\
 ## Evaluating an agent
 
 An agent evaluation is an experiment like any other: a genre for the decision, subjects,
-probes and a metric. What makes it one is the kinds. To compare two prompts, read
+probes and a metric. What makes it one is its types. To compare two prompts, read
 `ix --skill -r prompts` first: one complete experiment, and how to grade what seems to need
-a judge. This reference has every kind and option.
+a judge. This reference has every type and option.
 
-## The kinds and their options
+## The types and their options
 
 - **The subject is `agent-session`.** Each trial is a fresh session in a new working
   directory outside the experiment, on the matrix agent runtime its `runtime` names. It is
@@ -1689,7 +1764,7 @@ a judge. This reference has every kind and option.
   config does not declare is `option_unknown`; `plugins` on a runtime that takes none are
   `option_inapplicable`. An agent file, `agents/billing.md` beside the experiment, and the
   subject that names it,
-  `agent: {{kind: agent-session, runtime: claude-sdk, definition: agents/billing.md}}`:
+  `agent: {{type: agent-session, runtime: claude-sdk, definition: agents/billing.md}}`:
 
 ```markdown
 {DEFINITION_FILE}
@@ -1704,12 +1779,12 @@ a judge. This reference has every kind and option.
   validate refuses them on it (`unobservable`), and a `function-test` `file`.
 - **The probe is `prompt`.** Write one file per probe in a `probes/` folder beside the
   experiment and leave `probes:` out: the markdown body is the prompt, and every
-  frontmatter key but `id`, `kind` and `options` is the truth sensors read
+  frontmatter key but `id`, `type` and `options` is the truth sensors read
   (it never reaches the agent). Probe options, under `options:` in a file: `collect`
   (files the agent writes, kept for grading; `collect_limit`, the largest kept, in bytes:
   a sensor reading a larger one gives no reading), `feedback` (tests a test-feedback loop shows
   the agent), `mock_response` (the reply a stand-in runtime such as `mock` gives),
-  `timeout` ({_default(kinds, "probe", "prompt", "timeout")} when left out): a session or
+  `timeout` ({_default(types, "probe", "prompt", "timeout")} when left out): a session or
   call that runs past it fails the trial as the subject's (`overran`).
   An option written beside the truth is truth, which the probe never sees: validate says
   so (`truth_unclaimed`) and shows where it goes. `probes/review-ask.md`:
@@ -1762,7 +1837,7 @@ a judge. This reference has every kind and option.
   `{{strategy: self-review}}` asks again with the previous answer until it carries its
   `until` (`{until}` when left out), for `rounds` in all (`{rounds}` when left out);
   `{{strategy: test-feedback}}` shows the agent which of the probe's `feedback` tests
-  failed, until none do. Each strategy's next-round `prompt` is its kind's declared
+  failed, until none do. Each strategy's next-round `prompt` is its type's declared
   default unless written. Tokens, turns and cost add up over the rounds.
 
 ## Evaluating a skill
@@ -1856,7 +1931,7 @@ reading: `hardline` calls a model provider, `mock` does not) or `agent_runtime`
 (a one-turn session with no tools per reading: `claude-sdk` calls a model provider, `mock`
 does not).
 Validate refuses a judge that names neither, or both:
-`{{kind: judge, model_runtime: hardline, rubric: rubric.md}}`. Its readings
+`{{type: judge, model_runtime: hardline, rubric: rubric.md}}`. Its readings
 are judged: they are reported and **never decide** a verdict. `repeats: 3` asks it three
 times per reply: `judge_agreement` is how often it agreed with itself. Two flags are
 printed whenever a trial raises one: `judge_inconsistent` (its repeats split on pass or
@@ -2070,7 +2145,7 @@ That share is the suite's power to show these faults, never that the code is cor
 
 ### The steps
 
-1. Write the experiment: a subject of kind `test-suite` per suite, the genre, and
+1. Write the experiment: a subject of type `test-suite` per suite, the genre, and
    `primary: {metric: killed}` (the `mutant-kill` sensor). `mutation-regress` also needs a
    `margin` (`5pp`). `ix --skill -r genres` has both examples.
 2. `ix mutants sample <path> --n 100 --seed 1` draws the mutants:
@@ -2094,7 +2169,7 @@ What `ix mutants sample` needs, and refuses without:
 - **A mutant source.** `ix-cosmic-ray` provides cosmic-ray's operators, and comes with
   `gnx-sdk`: there is nothing to install. Where ix was installed alone, without it,
   `ix mutants sample` refuses, and its `fix` names the source and the line that installs
-  it. Probe files of kind `mutant` that any other tool wrote run without one: put them in
+  it. Probe files of type `mutant` that any other tool wrote run without one: put them in
   `probes/` and run `ix mutants map <path>`, which makes the selection maps alone.
 - **coverage.py and pytest-cov in the suite's environment**, not ix's. In an environment
   `uv venv` made, which has no pip: `uv pip install --python <suite python> pytest-cov`.
@@ -2199,6 +2274,127 @@ suite: for a code refactor, run `mutation-score` on each tree, each with its own
 """
 
 
+def _fuzzing() -> str:
+    return f"""\
+## What a search can decide
+
+`fuzz` looks for one input that breaks a property. Each repeat is one **campaign**: a whole
+search by a tool, from a seed of its own, for a set effort. The primary is `property_held`
+(the `counterexample` sensor), and the verdict is one of three:
+
+- `falsified` (exit {EXIT_CODES["falsified"]}): a campaign found an input that broke the
+  property, and broke it each of the 5 times it was run again in a new process. The finding
+  gives the shortest such input, what failed, and the command that repeats it. Or the program
+  under test died in two campaigns or more, and the finding gives how it ended.
+- `not falsified` (exit {EXIT_CODES["ok"]}): every campaign was carried out and none found one.
+  Never tell the person that the property holds, or that the code is correct. What it shows is
+  a limit, for each probe alone: "if one such campaign had a 26% chance or more of finding
+  something, ten clean ones in a row would happen less than one time in twenty".
+- `inconclusive` (exit {EXIT_CODES["inconclusive"]}): a campaign could not be carried out (a
+  tool missing, a timeout, no input tried), or what it found did not break the property every time
+  it was run alone. The reason names it. An input that failed once is worth reading: it fails by
+  chance, or on something an earlier input left behind.
+
+`ix plan` says under `Sensitivity` what a clean run could show, before it runs. More `repeats`
+lower the limit (10 leave 26%, 59 under 5%); a larger effort makes each campaign search further.
+
+## The probes
+
+- `property`: a function that has a Hypothesis test, run by the project's own pytest. Its effort
+  is `max_examples`.
+- `api-fuzz`: a service that has an OpenAPI or GraphQL specification, by Schemathesis. Its effort
+  is `max_examples`, for each operation.
+- `fuzz-target`: a parser that has a fuzz target, by libFuzzer's protocol (a libFuzzer build,
+  Atheris, a cargo-fuzz binary). Its effort is `runs`.
+
+{_yaml(EXAMPLES["fuzz"])}
+
+{_yaml(API_FUZZ_EXAMPLE)}
+
+- Code that nothing has to start is a `code` subject: its `files` are digested as what was
+  tested, so a change to one after registration is a deviation. List the test's own file too.
+- `property` runs one test (`file.py::test`) in a fresh copy of `cwd`, with its own seed, and each
+  failing input again in another copy. The test's `max_examples`, `phases`, `derandomize`, `@seed`
+  and example database are replaced; its strategies, its `@example`s and its `deadline`, where it
+  sets one, are kept.
+- `api-fuzz` sends requests to the subject's `url` and to no server the specification names.
+  `checks` defaults to `not_a_server_error`; `all` also fails an API for being loosely described.
+  A failure is sent again to the same service, as the search left it: if the command it reports
+  passes on a service just started, the failure needs something earlier requests did.
+- For cargo-fuzz, build once (`cargo fuzz build`) and name the binary as `command`.
+- An input that broke a `fuzz-target` is kept as a file under `.ix/artifacts` in its `cwd`.
+
+## What breaks the limit
+
+It holds only where campaigns share nothing. ix gives each its own seed, scratch directory and
+example database, and runs them one at a time. What it cannot see is state your own code keeps:
+a file outside `cwd`, a database. Against an `http` subject, or with an `environment`, what one
+campaign leaves behind reaches the next, so ix gives no limit and says why.
+
+Say effort in inputs, not in time: a campaign limited by time tries less on a busy machine. Once
+an input is known, keep it as a test: finding it again is a `check`, not a search.
+"""
+
+
+def _inspect() -> str:
+    return f"""\
+## Inspect AI's tasks as trials
+
+One trial is one sample of an Inspect task, run once by Inspect itself in the task's own
+environment. Inspect keeps its solvers, tools, sandboxes and scorers; ix keeps the design: the
+order, the repeats, the A/A check, the verdict. For thousands of cheap samples in one go, use
+Inspect alone: each trial starts Inspect again, which takes a second or two.
+
+{_yaml(INSPECT_EXAMPLE)}
+
+- **Subject `inspect`**: what is under test. `model` is required and named as Inspect names it;
+  `solver`, `generate`, `max_retries`, `model_args`, `sandbox` change the rest. Compare two by one
+  of these.
+- **Probe `inspect-sample`**: one sample by its whole `id`. `task` is `file.py@task`, relative to
+  `cwd`, or a registered name. It leaves `response` and `usage` too, so `text-match` and `usage`
+  read it as they read an agent session; `usage` is the subject's calls alone, never a grader's.
+- **Sensor `inspect-score`**: one scorer. Name it, unless the sample has only one.
+
+## Which score may decide
+
+`inspect_passed` and `inspect_score` are given for Inspect's scorers that call no model (`answer`,
+`choice`, `exact`, `f1`, `includes`, `match`, `math`, `pattern`). Any other scorer is read as
+`judged_inspect_passed` and `judged_inspect_score`, which never decide. For a scorer of your own
+that calls no model, write `judged: false`; the log shows what a scorer called, so one that did
+call a model is refused all the same. A score that is a list, a mapping, a word or missing is no
+reading, and its reason says so.
+
+A scorer that asks a model to grade uses the role `grader`. Name one,
+`model_roles: {{grader: <provider/model>}}`: without it Inspect lets the model under test grade
+itself, and ix refuses that reading.
+
+## Before it costs money
+
+- `ix plan` loads each task once, in its environment, and says whether the sample is there and
+  which sandbox it would run in.
+- A sample whose sandbox is `local` runs what the model wrote on this machine. It is refused
+  before it runs, unless the subject says `sandbox: local`.
+- `model: mockllm/model` calls no provider. A run on it is a dry run and gives no verdict;
+  `--dry-run` itself is refused for this subject, since a task may name a model of its own that ix
+  cannot replace.
+- Every `INSPECT_EVAL_*` variable is kept from Inspect: what a trial does is in the file.
+
+## Reading the failures
+
+The solver raising is the subject's failure. Inspect not starting, a task that does not load, a
+sandbox that does not come up, a scorer that raises and a call to a provider that fails are the
+harness's. A sample stopped at a limit is scored as it stands and reads `hit_limit`; `timeout`
+sets its time limit, so one that runs long is scored, not lost.
+
+The report flags a task that computes something over several epochs (`pass_at`) or over its whole
+dataset (`grouped`): ix runs a sample once a trial and combines trials its own way, so its numbers
+are not the ones Inspect prints for that task. `seed` reaches the provider only where the provider
+takes one. A sample with no id is known by its number; if the task shuffles without a seed the
+number means another question each time, and every trial says so (`sample_changed`); so does
+metadata that holds a time or a random id made as the task loads.
+"""
+
+
 def _problems() -> str:
     kinds = ", ".join(f"`{kind}`" for kind in sorted(PROBLEM_KINDS))
     return f"""\
@@ -2215,15 +2411,15 @@ Tolerate a kind you do not know: the set grows.
 
 def render(
     genres: Genres,
-    kinds: Kinds,
+    types: Types,
     *,
     version: str,
     reference: str | None = None,
 ) -> str:
-    """The skill for the installed genres and kinds, or one of its
+    """The skill for the installed genres and types, or one of its
     :data:`REFERENCES`. Raises :class:`UsageError` for a reference that does not exist."""
     if reference is None:
-        return _skill(genres, kinds, version)
+        return _skill(genres, types, version)
     if reference not in REFERENCES:
         names = ", ".join(REFERENCES)
         raise UsageError(
@@ -2235,17 +2431,21 @@ def render(
         case "prompts":
             body = _prompts(genres)
         case "experiment":
-            body = _experiment(genres, kinds)
+            body = _experiment(genres, types)
         case "genres":
             body = _genres(genres)
-        case "kinds":
-            body = _kinds(kinds)
+        case "types":
+            body = _types(types)
         case "running":
-            body = _running(kinds)
+            body = _running(types)
         case "agents":
-            body = _agents(kinds)
+            body = _agents(types)
         case "mutation":
             body = _mutation()
+        case "fuzzing":
+            body = _fuzzing()
+        case "inspect":
+            body = _inspect()
         case _:
             body = _problems()
     return f"# ix {version} reference: {reference}\n\n{body}"

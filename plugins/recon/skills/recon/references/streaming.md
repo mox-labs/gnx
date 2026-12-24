@@ -149,7 +149,7 @@ rows = recon.query("my-feed", "SELECT count(*) AS n FROM log", stream="log")
 
 ## A collector type of your own
 
-A type registers at the `recon.collector` point of matrix's registry, as `tail` and `sse` do, its contract in `recon.extension`. A type whose records do not end says so in its `records`: `unbounded_recon_paced` for a source recon reads at its own pace, `unbounded_source_paced` for one that sends whether recon is ready or not: the plan then makes each of its entries a stream, with the default window and overflow those declare. Its collector:
+A type registers at the `recon.collector` point of gnx's registry, as `tail` and `sse` do, its contract in `recon.extension`. A type whose records do not end says so in its `records`: `unbounded_recon_paced` for a source recon reads at its own pace, `unbounded_source_paced` for one that sends whether recon is ready or not: the plan then makes each of its entries a stream, with the default window and overflow those declare. Its collector:
 
 - gives items from `collect(run, resume)` for as long as the stream runs, on the stream's own thread, and opens no telemetry span;
 - gives each record with its position when it has one (`Record(data, position=...)`, any JSON value, kept as `_position`): a stream resumed after a stop calls `collect(run, Position(<the last position kept>))`, and the type gives what comes after it. A crawl (`paginate:`) is recon's to drive, for a type that answers `page(run, token)`: recon resumes it at the page it left off on, finds its last record kept there by its content, and says a page that moved (`paginate_shifted`) or a token refused (`paginate_restarted`);

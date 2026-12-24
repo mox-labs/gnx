@@ -15,7 +15,7 @@ command's arguments; every command takes `--json`.
 | **factor** | A condition varied on purpose. Every combination of the factors' levels is a **cell**. |
 | **trial** | One subject, one probe, one cell, one repeat. The plan fixes the order of the trials before anything runs. |
 | **reading** | One metric of one trial. |
-| **verdict** | What the readings say about the decision: `holds`, `fails` or `inconclusive`. It rests on 95% intervals, never on a point estimate. A run that is not held to a registration gives an **indication** in its place, which is information and never a gate result. |
+| **verdict** | What the readings say about the decision: `holds`, `fails` or `inconclusive`. It rests on 95% intervals, never on a point estimate. A search (`fuzz`) gives `falsified`, `not falsified` or `inconclusive`: it can find a claim wrong and never right. A run that is not held to a registration gives an **indication** in its place, which is information and never a gate result. |
 
 ## The sequence
 
@@ -58,5 +58,5 @@ run.
 | `ix runs [path]` | Each run kept beside the experiment, or with no path every experiment's runs under the current directory: when it started, whether it was gated, exploratory or a dry run, the commit it ran from, its verdict or indication, its trials. |
 | `ix status <run>`, `ix events <run> --follow`, `ix stop <run>` | Where a run stands, its events as they are written, and stopping it ([Long runs](runs.md#long-runs)). |
 | `ix mutants sample <path>`, `ix mutants map <path>`, `ix mutants read <run>` | Mutation testing: draw the mutants, make the selection map alone, read the survivors ([Testing a test suite](../how-to/test-a-test-suite.md)). |
-| `ix genres`, `ix kinds` | What is installed, and what was refused and why. `--lab <dir>` adds a lab's own `genres/` and `kinds/`. |
+| `ix genres`, `ix types` | What is installed, and what was refused or cannot be used here, and why. `ix genres --lab <dir>` adds a lab's own `genres/`. |
 | `ix --skill [-r NAME]` | The skill an agent reads, or one of its references. Generated from what is installed. |

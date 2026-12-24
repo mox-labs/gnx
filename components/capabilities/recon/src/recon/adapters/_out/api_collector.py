@@ -33,7 +33,8 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any, Literal
 from urllib.parse import parse_qsl, urlencode, urljoin, urlsplit, urlunsplit
 
-from pydantic import BaseModel, ConfigDict
+from gnx.config import Config
+from gnx.problems import Problem
 
 from recon.adapters._out.http_source import (
     auth_headers,
@@ -45,7 +46,7 @@ from recon.adapters._out.parsing import parse_body
 from recon.adapters._out.user_agent import default_user_agent
 from recon.core.domain.capture import redact_query_params
 from recon.core.domain.collector import Body, Page, PlainKind, source_needed
-from recon.core.domain.errors import CollectionError, Problem
+from recon.core.domain.errors import CollectionError
 from recon.core.domain.http import reported_url
 from recon.core.domain.normalize import resolve_path
 from recon.core.domain.paginate import COUNTED, next_link
@@ -67,10 +68,8 @@ CONVERTERS = {"json": "json", "xml": "xml", "text": "lines", "document": "docume
 _PARSED = ("json", "xml")
 
 
-class ApiSettings(BaseModel):
+class ApiSettings(Config):
     """An ``api`` collector's own keys."""
-
-    model_config = ConfigDict(frozen=True, extra="forbid")
 
     endpoint: str | None = None
     params: dict[str, str] = {}
@@ -255,8 +254,8 @@ def _check(run: Run) -> list[Problem]:
     if not settings.endpoint:
         problems.append(
             Problem(
-                "endpoint",
-                "an api collector needs an endpoint",
+                path="endpoint",
+                message="an api collector needs an endpoint",
                 kind="missing_key",
                 fix="endpoint: /search (the path after the source's url)",
             )
@@ -264,8 +263,8 @@ def _check(run: Run) -> list[Problem]:
     elif unresolved := _placeholders(settings.endpoint, settings.vars):
         problems.append(
             Problem(
-                "endpoint",
-                f"unresolved placeholder(s) {unresolved}",
+                path="endpoint",
+                message=f"unresolved placeholder(s) {unresolved}",
                 kind="unresolved",
                 fix=f"set {unresolved} under vars:",
                 got=settings.endpoint,
@@ -274,8 +273,8 @@ def _check(run: Run) -> list[Problem]:
     if settings.body and (unresolved := _placeholders(settings.body, settings.vars)):
         problems.append(
             Problem(
-                "body",
-                f"unresolved placeholder(s) {unresolved}",
+                path="body",
+                message=f"unresolved placeholder(s) {unresolved}",
                 kind="unresolved",
                 fix=f"set {unresolved} under vars:",
             )
@@ -284,8 +283,8 @@ def _check(run: Run) -> list[Problem]:
         if unresolved := _placeholders(value):
             problems.append(
                 Problem(
-                    f"params.{key}",
-                    f"unresolved placeholder(s) {unresolved}: a params value is a query "
+                    path=f"params.{key}",
+                    message=f"unresolved placeholder(s) {unresolved}: a params value is a query "
                     "parameter, sent as written",
                     kind="unresolved",
                     fix="write the value to send; a value to fill an endpoint or body "
@@ -297,8 +296,9 @@ def _check(run: Run) -> list[Problem]:
     if spec is not None and spec.param is not None and spec.param in settings.params:
         problems.append(
             Problem(
-                f"params.{spec.param}",
-                f"paginate.param sends {spec.param} with every page after the first, so the "
+                path=f"params.{spec.param}",
+                message=f"paginate.param sends {spec.param} with every page after the first, so "
+                f"the "
                 "mission does not send it too",
                 kind="name_taken",
                 fix=f"remove params.{spec.param}: the crawl sets it",

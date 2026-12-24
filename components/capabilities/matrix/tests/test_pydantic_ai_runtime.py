@@ -16,9 +16,10 @@ import subprocess
 import sys
 import uuid
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import pytest
+from gnx.errors import ConfigError
 from opentelemetry.sdk.metrics import MeterProvider
 from opentelemetry.sdk.metrics.export import InMemoryMetricReader
 from opentelemetry.sdk.trace import TracerProvider
@@ -32,13 +33,11 @@ from matrix import (
     AgentDefinition,
     AgentRuntime,
     AgentRuntimeError,
-    ConfigError,
     MatrixConfig,
     ModelCall,
     ModelRequest,
     ModelRuntime,
     ModelRuntimeError,
-    Registry,
     Session,
     SupportsAclose,
     TokenUsage,
@@ -49,12 +48,16 @@ from matrix import (
     compose,
     default_registry,
     pydantic_ai_model,
+    stands_in,
 )
 from matrix.adapters._in.cli import main
 from matrix.adapters._out.observers.otel import OtelObserver
 from matrix.adapters._out.runtime.pydantic_ai import PydanticAiRuntime, PydanticAiRuntimeConfig
 from matrix.domain.session import CURRENT_SESSIONS
 from matrix.testing import ModelRuntimeConformance
+
+if TYPE_CHECKING:
+    from gnx.registry import Registry
 
 #: Every word looked up, by every session in this module.
 LOOKED_UP: list[str] = []
@@ -329,7 +332,7 @@ def test_it_is_registered_saying_what_it_drives_and_needs() -> None:
     registry = default_registry(discover=False)
     entry = registry.entry("agent-runtime", "matrix.v1.agent-runtime.pydantic-ai")
     assert entry.drives == ("pydantic-ai-slim",)
-    assert not entry.stand_in and entry.needs == frozenset({"model_runtimes"})
+    assert not stands_in(entry) and entry.needs == frozenset({"model_runtimes"})
     assert entry.config is PydanticAiRuntimeConfig
     assert set(PydanticAiRuntimeConfig.model_fields) == {
         "model_runtime", "default_model", "tools", "temperature", "max_tokens",

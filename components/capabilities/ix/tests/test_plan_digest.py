@@ -2,7 +2,7 @@
 
 A registration persists for the life of an experiment, and its ``plan_digest`` gates every
 run of it (review D4, F4). The digest is over the design in the form a registration freezes
-(``ix.v1.registered-design``, :func:`~ix.domain.registration.design_form`), built key by key,
+(``ix.v2.registered-design``, :func:`~ix.domain.registration.design_form`), built key by key,
 so a rename inside the design's records moves nothing. The literals below are the digests of
 every checked-in example and of the built-in genres' examples in ``--skill``.
 
@@ -31,43 +31,50 @@ PACKAGE = Path(ix.__file__).resolve().parents[2]
 #: The plan digest of each checked-in example, version 1 of the form.
 EXAMPLE_DIGESTS = {
     "examples/delay-server/identical.yaml": (
-        "9c53bf6a719dfb9d928d4aa26210fad0ca2127d17a6def6bd7df2c227ad834e1"
+        "021ffee0b9c8175a65c26d6c9a3f2a65f0520ec82ddb4959f3cbc07aea928ca6"
     ),
     "examples/delay-server/slower.yaml": (
-        "7b6ed29d74c6e6f87f72cf1f0340eb851b100e7e4439fdb6127d7913920b03e0"
+        "d4a6acc41d00f483bfe43223c4ca36c2bdcbb3529fb75e08234767948f7703be"
     ),
+    "examples/fuzz-function": "b1005e9b1d68ccb8190bb2a56e17a178f60aff883574ecdb6e397c2205f2163f",
     "examples/harness-integrity": (
-        "6dd748c91fb1865ba4c81d0483560b0780d57cca07ce2e4e9534aedaefd98064"
+        "2d65f52d17bddaac7c4065a1c1fa00f9a08d713d2b7b8fc59387550b4f428b15"
+    ),
+    "examples/inspect-solvers": (
+        "afbd51c2085782599ac30962bb77a48ce3d5a2137f3b3359d62a2df40963e814"
     ),
     "examples/proxy-streaming": (
-        "f4f3aa74f06de8cc4f28658b7e61e16d13e45f4987e8d27c7fdc72f1c1ec185f"
+        "e30f8e34e36b927407a21416b8fc7da9ac201ae89bf8de674f00b6ddcb9d8960"
     ),
     "examples/trials-in-flight/experiment.yaml": (
-        "f9cb319c3902815507c49831529a89e3c918874f225f08706638fae6b870f9e0"
+        "785eecfaacf51a81f535d30a2b6d16837273c847cdd542601c255c7107b525af"
     ),
     "examples/trials-in-flight/k6-control.yaml": (
-        "4957344da6a2fc5c8cc9d2441a14a8c0f31889402f5d7576bac254ae486a823a"
+        "7ba6ab569b3cef5c1a6705a90d7d3153d0eced7be4fbd045d3ea5a923a4f1eef"
     ),
 }
 
 #: The plan digest of the ``--skill`` example of each built-in genre.
 GENRE_EXAMPLE_DIGESTS = {
-    "evaluate": "e88d7a384c2c746e5c336a35062f1c662104e03eba293c2c252cc426b1e76602",
-    "compare": "2bbbb148545a0c1eef86e29a2d175f493cf514a4815c5e7184d9a138dadebfa7",
-    "characterize": "f72a898992fa4b0edc8adbebc1b4dd7ff45e8e6e12dd94d9b3ca99b2a1053c56",
-    "regress": "548632584889711fad4e39bf15d99b98de1023534ee7b29731505b2aa801c5dd",
-    "check": "0df23bff15d3b5093d74a563d3acaaf402ade9fa12786cec7df6f5bff30069e6",
+    "evaluate": "cb1ce6594e0086c1a48670b9b5853b05471c2a72e4f3fe03d2c779e9000ed06b",
+    "compare": "9b10f4b5b792db7ecf39f7e40d1db8111babbd4e71fb77188c14e24c5eb88cfd",
+    "characterize": "20583abf3bdbebf4f4c9f19d284df96a577f1e02c07a9ab77fce60982a621d6e",
+    "regress": "2f8998d3bd08649c512ce083e1249cef48bbee06c41f176d33bbe962b05802ce",
+    "check": "876b8d21102f6c8ced06d37a512321cb9553156acd9744765994311563d9ff3f",
+    "mutation-score": "b86cbee7970fba229666f3e7d9c060547296c96122f46429443fe435586cd32e",
+    "mutation-regress": "148350b1a250c14c57c93bc8c3b104ddd617784a699b59fdcd4ef13490e96da5",
+    "fuzz": "a5506c6f65664afd98e1193fa5ab7cf2be1b6091f937e350970f029bfc342b58",
 }
 
 #: The registered form of examples/delay-server/slower.yaml, whole: every key the form
 #: declares that this design uses, under its declared name.
 SLOWER_FORM: dict[str, Any] = {
-    "schema": "ix.v1.registered-design",
+    "schema": "ix.v2.registered-design",
     "experiment": "delay-slower",
     "genre": "ix.v1.genre.compare",
     "roles": [
-        {"subject": "baseline", "role": "control", "kind": "process"},
-        {"subject": "candidate", "role": "variant", "kind": "process"},
+        {"subject": "baseline", "role": "control", "type": "process"},
+        {"subject": "candidate", "role": "variant", "type": "process"},
     ],
     "control": "baseline",
     "primary": {"metric": "latency", "statistic": "p50", "estimator": "mean"},
@@ -84,7 +91,7 @@ SLOWER_FORM: dict[str, Any] = {
         }
     ],
     "sensors": [
-        {"kind": "ix.v1.sensor.timing", "metrics": ["latency"], "options": {}, "origin": "ix"}
+        {"type": "ix.v1.sensor.timing", "metrics": ["latency"], "options": {}, "origin": "ix"}
     ],
     "defaults": {
         "subjects.baseline": {"cwd": ".", "startup_timeout": "30s"},
@@ -96,6 +103,7 @@ SLOWER_FORM: dict[str, Any] = {
     "trials_in_flight": 1,
     "order": "interleaved",
     "calibration": "aa",
+    "shared": [],
     "analysis": {"id": "ix.v1.analysis.compare", "params": {}},
     "verdict_form": "three-way",
     "report": ["question", "design", "estimates", "calibration", "failures", "warrant", "raw"],
@@ -107,7 +115,7 @@ def test_each_example_plans_to_its_pinned_digest(example: str) -> None:
     assert ix.plan(PACKAGE / example).digest == EXAMPLE_DIGESTS[example]
 
 
-@pytest.mark.parametrize("genre", sorted(GENRE_EXAMPLE_DIGESTS))
+@pytest.mark.parametrize("genre", sorted(EXAMPLES))
 def test_each_genres_skill_example_plans_to_its_pinned_digest(genre: str, tmp_path: Path) -> None:
     (tmp_path / "experiment.yaml").write_text(EXAMPLES[genre])
     assert ix.plan(tmp_path).digest == GENRE_EXAMPLE_DIGESTS[genre]

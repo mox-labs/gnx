@@ -14,7 +14,7 @@ package, then shows what each step does. It calls no model.
   `--with`:
 
   ```bash
-  uv tool install "git+https://github.com/mox-labs/gnx@ix-v0.12.0#subdirectory=components/capabilities/ix" --with "git+https://github.com/mox-labs/gnx@ix-cosmic-ray-v0.2.2#subdirectory=components/capabilities/ix-cosmic-ray"
+  uv tool install "git+https://github.com/mox-labs/gnx@ix-v0.13.0#subdirectory=components/capabilities/ix" --with "git+https://github.com/mox-labs/gnx@ix-cosmic-ray-v0.2.3#subdirectory=components/capabilities/ix-cosmic-ray"
   ```
 
   From a clone, `uv --project components/capabilities run ix …` has it already.
@@ -37,7 +37,7 @@ question: Do the tests fail when calc.ops is wrong?
 genre: mutation-score
 subjects:
   tests:
-    kind: test-suite
+    type: test-suite
     root: .
     command: [.venv/bin/python, -m, pytest, tests, -q]
     tests: [tests]
@@ -93,7 +93,7 @@ map, and then it registers and runs (a long run: `ix run --detach`, then `ix sta
 ```yaml
 subjects:
   recon:
-    kind: test-suite
+    type: test-suite
     root: ../../../components/capabilities
     command: [.venv/bin/python, -m, pytest, recon/tests, -q, -p, no:cacheprovider]
     tests: [../../../components/capabilities/recon/tests]

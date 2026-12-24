@@ -15,7 +15,7 @@ the trials out, and this sensor hands each one to an evaluator as pydantic-evals
   session, and whatever a model runtime or a library reports inside them. They are kept in
   the interaction (``watched``), so a run read back later is read the same way.
 
-**The spans need no export.** The sensor is a :class:`~ix.domain.ports.SpanReader`: it says
+**The spans need no export.** The sensor is a :class:`~ix.extension.SpanReader`: it says
 whether its evaluator reads spans (every evaluator but those known to read none, so one
 pydantic-evals adds is taken to). A run whose sensors read spans keeps them in the process: the
 composition root uses the tracer provider installed (the command's, when the ``OTEL_*``
@@ -60,41 +60,45 @@ from collections.abc import Mapping
 from contextlib import asynccontextmanager, contextmanager
 from datetime import UTC, datetime
 from functools import cache
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Annotated, Any
+
+from gnx.config import Config
+from pydantic import Field
 
 from ix.adapters._out.matrix_agents import STAND_IN, released, runtime_requirement
-from ix.domain.kind import placeholders
-from ix.domain.ports import Requirement, Sensed, StoodIn
-from ix.domain.problem import Problem, problem
-from ix.extension import MODEL_RUNTIME
+from ix.extension import (
+    MODEL_RUNTIME,
+    DefaultFrom,
+    Requirement,
+    Response,
+    Sensed,
+    StoodIn,
+    problem,
+)
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator, Iterator, Sequence
     from contextlib import AbstractAsyncContextManager
 
+    from gnx.problems import Problem
     from pydantic_evals.evaluators import Evaluator
     from pydantic_evals.otel import SpanTree, SpanTreeRecordingError
 
-    from ix.domain.ports import Surroundings
-    from ix.domain.run import Interaction, Target
-    from ix.extension import JudgeModels, Runtimes
+    from ix.extension import Interaction, JudgeModels, Runtimes, Surroundings, Target
 
-#: The kind this sensor carries out, and the key its watch is kept under in an interaction.
-KIND = "ix.v1.sensor.evaluator"
+#: The key this sensor's watch is kept under in an interaction: its type.
+WATCHED = "ix.v1.sensor.evaluator"
 
 #: The metrics, by whether the evaluator calls a model.
 PASSED, SCORE = "eval_passed", "eval_score"
 JUDGED = "judged_"
 
 #: The metric of an evaluator that reads how long the probe took, in place of ``eval_passed``:
-#: a time, which the kind declares contended, so it never decides a run with trials in flight.
+#: a time, declared contended, so it never decides a run with trials in flight.
 DURATION_PASSED = "eval_duration_passed"
 
 #: pydantic-evals' evaluators that read how long the probe took.
 READS_DURATION = frozenset({"MaxDuration"})
-
-#: The options that say where a judge evaluator's model comes from.
-JUDGE_OPTIONS = ("model_runtime", "model", "runtime_options")
 
 #: pydantic-evals' evaluators that read no span: the reply, the probe's truth, its duration,
 #: or a model's judgement of them. Any other is taken to read the trial's spans.
@@ -108,6 +112,43 @@ TAKES_A_FUNCTION = frozenset({"FunctionEvaluator"})
 
 #: Why a trial's spans are not there, when the watch kept none and said nothing.
 UNWATCHED = "no spans were kept for this trial: the evaluator sensor did not watch it"
+
+
+class EvaluatorConfig(Config):
+    """The ``evaluator`` sensor's options."""
+
+    evaluator: str = Field(
+        description="the pydantic-evals evaluator, by its name: Equals, EqualsExpected, Contains, "
+        "IsInstance, MaxDuration, HasMatchingSpan, ToolCorrectness, TrajectoryMatch, "
+        "ArgumentCorrectness, MaxToolCalls and MaxModelRequests call no model; LLMJudge and GEval "
+        "call one"
+    )
+    arguments: dict[str, Any] = Field(
+        default={},
+        description="the evaluator's own arguments, by name, as pydantic-evals documents them: "
+        "{value: Paris} for Contains, {expected_tools: [Read, Grep]} for ToolCorrectness. A "
+        "judge's model is never one of them",
+    )
+    result: str | None = Field(
+        default=None,
+        description="the one result to read, by its name, when the evaluator gives more than one "
+        "score; every assertion it gives is read when absent",
+    )
+    model_runtime: str | None = Field(
+        default=None,
+        description="for an evaluator that calls a model (LLMJudge, GEval): the matrix model "
+        "runtime its model comes from, as pydantic-ai's model over that runtime (on hardline's, "
+        "the registry row `model` names). There is no default, and pydantic-evals' own default "
+        "model is never used, so a model provider is never called implicitly",
+    )
+    model: Annotated[str | None, DefaultFrom(("model_runtime",))] = Field(
+        default=None,
+        description="the model such an evaluator calls, as its model runtime names it; left out, "
+        "the runtime's own",
+    )
+    runtime_options: dict[str, Any] = Field(
+        default={}, description="the model runtime's own config, passed through as written"
+    )
 
 
 class NoSpansError(ValueError):
@@ -139,29 +180,18 @@ def _calls_a_model(cls: type) -> bool:
     )
 
 
-def _evaluator_class(options: Mapping[str, Any]) -> type[Evaluator[Any, Any, Any]]:
-    """The evaluator class ``options`` names. Raises ValueError for a name ix does not offer:
-    one pydantic-evals does not export, or one that takes a function."""
-    name = str(options.get("evaluator", ""))
+def _evaluator_class(name: str) -> type[Evaluator[Any, Any, Any]]:
+    """The evaluator class named ``name``. Raises ValueError for one ix does not offer: one
+    pydantic-evals does not export, or one that takes a function."""
     known = evaluator_classes()
-    if name in TAKES_A_FUNCTION:
-        raise ValueError(
-            f"{name} takes a Python function, which a spec cannot give; "
-            f"the evaluators a spec can name are {', '.join(sorted(known))}"
-        )
     if name not in known:
-        raise ValueError(
-            f"pydantic-evals has no evaluator named {name!r}; "
-            f"the evaluators a spec can name are {', '.join(sorted(known))}"
+        why = (
+            f"{name} takes a Python function, which a spec cannot give"
+            if name in TAKES_A_FUNCTION
+            else f"pydantic-evals has no evaluator named {name!r}"
         )
+        raise ValueError(f"{why}; the evaluators a spec can name are {', '.join(sorted(known))}")
     return known[name]
-
-
-def _arguments(options: Mapping[str, Any]) -> dict[str, Any]:
-    given = options.get("arguments") or {}
-    if not isinstance(given, Mapping):
-        raise ValueError(f"arguments is a mapping of the evaluator's arguments; got {given!r}")
-    return {str(key): value for key, value in given.items()}
 
 
 @cache
@@ -320,29 +350,26 @@ def _values(
 
 
 class EvaluatorSensor:
-    """One pydantic-evals evaluator over each trial: see the module docstring.
+    """One pydantic-evals evaluator over each trial: see the module docstring. A
+    :class:`~ix.extension.Review`, a :class:`~ix.extension.Preflight` (a judge evaluator's model
+    can be had), a :class:`~ix.extension.StandIn` and :class:`~ix.extension.ModelCalls`."""
 
-    Options: ``evaluator`` (required), ``arguments``, ``result``; for an evaluator that
-    calls a model, ``model_runtime`` (required), ``model`` and ``runtime_options``. A
-    :class:`~ix.domain.ports.Review`, a :class:`~ix.domain.ports.Preflight` (a judge
-    evaluator's model can be had), a :class:`~ix.domain.ports.StandIn` and
-    :class:`~ix.domain.ports.ModelCalls`."""
-
-    def __init__(self, runtimes: Runtimes, judge_models: JudgeModels) -> None:
+    def __init__(
+        self, config: EvaluatorConfig, runtimes: Runtimes, judge_models: JudgeModels
+    ) -> None:
+        self._config = config
         self._runtimes = runtimes
         self._judge_models = judge_models
 
     # --- reading the experiment ---
 
-    def review(self, options: Mapping[str, Any], around: Surroundings) -> Sequence[Problem]:
+    def review(self, around: Surroundings) -> Sequence[Problem]:
         """An evaluator pydantic-evals does not have, arguments it would refuse, a model in
         its arguments, a judge evaluator with no model runtime, model options for one that
         calls no model, and a metric the evaluator cannot give."""
-        if any(placeholders(options.get(key)) for key in ("evaluator", "arguments")):
-            return []
-        at = around.path
+        at, config = around.path, self._config
         try:
-            cls = _evaluator_class(options)
+            cls = _evaluator_class(config.evaluator)
         except ValueError as error:
             return [
                 problem(
@@ -351,13 +378,13 @@ class EvaluatorSensor:
                     message=str(error),
                     fix="name one of pydantic-evals' evaluators",
                     allowed=sorted(evaluator_classes()),
-                    got=options.get("evaluator"),
+                    got=config.evaluator,
                 )
             ]
-        name = cls.get_serialization_name()
+        name = config.evaluator
         judge = _calls_a_model(cls)
         found: list[Problem] = []
-        if "model" in (options.get("arguments") or {}):
+        if "model" in config.arguments:
             found.append(
                 problem(
                     f"{at}.arguments.model",
@@ -369,8 +396,8 @@ class EvaluatorSensor:
                 )
             )
         else:
-            found += self._instantiable(cls, options, at)
-        if judge and not options.get("model_runtime"):
+            found += self._instantiable(cls, at)
+        if judge and not config.model_runtime:
             found.append(
                 problem(
                     f"{at}.model_runtime",
@@ -390,20 +417,17 @@ class EvaluatorSensor:
                     message=f"{name} calls no model, so {key} has nothing to set",
                     fix=f"remove {key}",
                 )
-                for key in JUDGE_OPTIONS
-                if key in options
+                for key in ("model_runtime", "model", "runtime_options")
+                if getattr(config, key)
             ]
         found += _unprovided(name, judge, around, at)
         return found
 
-    def _instantiable(
-        self, cls: type[Evaluator[Any, Any, Any]], options: Mapping[str, Any], at: str
-    ) -> list[Problem]:
+    def _instantiable(self, cls: type[Evaluator[Any, Any, Any]], at: str) -> list[Problem]:
         """The arguments refused by the evaluator they are for; a judge's model stands in as
         None, as the root gives it only when the trial is read."""
         try:
-            arguments = _arguments(options)
-            cls(**arguments)
+            cls(**self._config.arguments)
         except Exception as error:
             return [
                 problem(
@@ -415,63 +439,50 @@ class EvaluatorSensor:
             ]
         return []
 
-    def requirements(self, options: Mapping[str, Any], *, base: str) -> list[Requirement]:
+    def _judges(self) -> bool:
+        """Whether the evaluator calls a model. Raises ValueError for one that is not there."""
+        return _calls_a_model(_evaluator_class(self._config.evaluator))
+
+    def requirements(self, *, base: str) -> list[Requirement]:
         """That a judge evaluator's model can be had from the model runtime it names. Nothing
-        for an evaluator that calls no model, one the review refuses, or options that hold a
-        placeholder."""
-        if any(placeholders(value) for value in options.values()):
+        for an evaluator that calls no model."""
+        if not self._judges():
             return []
-        try:
-            judge = _calls_a_model(_evaluator_class(options))
-        except ValueError:
-            return []
-        name = options.get("model_runtime")
-        if not judge or not name:
-            return []
-        return [
-            runtime_requirement(
-                f"the {options['evaluator']} evaluator's model runtime {name!r} gives it a model",
-                lambda: self._judge_model(options),
-            )
-        ]
+        need = f"the {self._config.evaluator} evaluator's model runtime "
+        need += f"{self._config.model_runtime!r} gives it a model"
+        return [runtime_requirement(need, self._judge_model)]
 
-    def model_calls(self, options: Mapping[str, Any]) -> int:
+    def model_calls(self) -> int:
         """One judge's agent run a reading for an evaluator that calls a model, on a model
-        runtime that is not a stand-in; none otherwise. Raises for an evaluator
-        pydantic-evals does not have, and for a runtime nothing registered."""
-        if not _calls_a_model(_evaluator_class(options)) or not options.get("model_runtime"):
+        runtime that is not a stand-in; none otherwise. Raises for a runtime nothing
+        registered."""
+        name = self._config.model_runtime
+        if not self._judges() or not name:
             return 0
-        return 0 if self._runtimes.stand_in(MODEL_RUNTIME, str(options["model_runtime"])) else 1
+        return 0 if self._runtimes.stand_in(MODEL_RUNTIME, name) else 1
 
-    def stand_in(self, options: Mapping[str, Any]) -> StoodIn:
+    def stand_in(self) -> StoodIn:
         """A judge evaluator on the stand-in model runtime, whose model is pydantic-ai's
         ``TestModel``: its readings say nothing. An evaluator that calls no model stays as it
         is, reading the stand-in's replies as it would a model's."""
-        try:
-            judge = _calls_a_model(_evaluator_class(options))
-        except ValueError:
-            judge = False
-        if not judge:
-            return StoodIn(options=options)
-        kept = {key: value for key, value in options.items() if key != "runtime_options"}
+        if not self._judges():
+            return StoodIn()
         return StoodIn(
-            options={**kept, "model_runtime": STAND_IN},
+            options={"model_runtime": STAND_IN},
+            without=("runtime_options",),
             notes=(
-                f"{options['evaluator']} judged by pydantic-ai's TestModel, which calls no "
+                f"{self._config.evaluator} judged by pydantic-ai's TestModel, which calls no "
                 "model: the readings say nothing",
             ),
         )
 
-    def reads_spans(self, options: Mapping[str, Any]) -> bool:
-        """Whether the evaluator ``options`` name reads the trial's spans: every one but those
-        known to read none; a name still to be filled in is taken to."""
-        return str(options.get("evaluator", "")) not in READS_NO_SPANS
+    def reads_spans(self) -> bool:
+        """Every evaluator but those known to read no span."""
+        return self._config.evaluator not in READS_NO_SPANS
 
     # --- reading a trial ---
 
-    def watch(
-        self, target: Target, options: Mapping[str, Any]
-    ) -> AbstractAsyncContextManager[dict[str, Any]]:
+    def watch(self, target: Target) -> AbstractAsyncContextManager[dict[str, Any]]:
         """While the probe runs: how long it takes, and every span that ends in the trial."""
         return self._watching()
 
@@ -492,37 +503,30 @@ class EvaluatorSensor:
         else:
             seen["spans_unavailable"] = tree.message
 
-    def _judge_model(self, options: Mapping[str, Any]) -> Any:
+    def _judge_model(self) -> Any:
         """A judge evaluator's model, from the model runtime its options name: pydantic-ai's
         ``TestModel`` on a stand-in, the root's otherwise."""
-        name = options.get("model_runtime")
-        if not name:
+        config = self._config
+        if not config.model_runtime:
             raise ValueError(
-                f"{options.get('evaluator')} calls a model, and the sensor names no "
-                "model_runtime: there is no default"
+                f"{config.evaluator} calls a model, and the sensor names no model_runtime: there "
+                "is no default"
             )
-        if self._runtimes.stand_in(MODEL_RUNTIME, str(name)):
+        if self._runtimes.stand_in(MODEL_RUNTIME, config.model_runtime):
             from pydantic_ai.models.test import TestModel
 
             return TestModel()
-        model = options.get("model")
-        return self._judge_models.model(
-            str(name),
-            None if model is None else str(model),
-            dict(options.get("runtime_options") or {}),
-        )
+        return self._judge_models.model(config.model_runtime, config.model, config.runtime_options)
 
-    async def sense(
-        self, interaction: Interaction, *, truth: Mapping[str, Any], options: Mapping[str, Any]
-    ) -> Sensed:
-        cls = _evaluator_class(options)
+    async def sense(self, interaction: Interaction, *, truth: Mapping[str, Any]) -> Sensed:
+        cls = _evaluator_class(self._config.evaluator)
         judge = _calls_a_model(cls)
-        arguments = _arguments(options)
-        model = self._judge_model(options) if judge else None
+        arguments = dict(self._config.arguments)
+        model = self._judge_model() if judge else None
         if judge:
             arguments["model"] = model
         try:
-            return await self._read(cls(**arguments), interaction, truth, options, judged=judge)
+            return await self._read(cls(**arguments), interaction, truth, judged=judge)
         finally:
             await released(model)  # its calls' connections, in this loop
 
@@ -531,19 +535,18 @@ class EvaluatorSensor:
         evaluator: Evaluator[Any, Any, Any],
         interaction: Interaction,
         truth: Mapping[str, Any],
-        options: Mapping[str, Any],
         *,
         judged: bool,
     ) -> Sensed:
-        response = interaction.observations["response"]
-        seen = interaction.watched.get(KIND, {})
+        response = Response.of(interaction)
+        seen = interaction.watched.get(WATCHED, {})
         spans = _tree(seen)
         context = _context_class()(
             name=interaction.probe,
-            inputs=str(response.get("prompt", "")),
+            inputs=response.prompt,
             metadata=truth.get("metadata"),
             expected_output=truth.get("expected_output"),
-            output=str(response.get("text", "")),
+            output=response.text,
             duration=float(seen.get("duration_s", interaction.duration_ns / 1_000_000_000)),
             _span_tree=spans,
             attributes={},
@@ -559,8 +562,7 @@ class EvaluatorSensor:
         results = _results(output, name)
         if not results:
             raise ValueError(f"{name} gave no result for probe {interaction.probe}")
-        result = options.get("result")
-        values = _values(results, judged=judged, result=None if result is None else str(result))
+        values = _values(results, judged=judged, result=self._config.result)
         if evaluator.get_serialization_name() in READS_DURATION:
             values = {DURATION_PASSED: passed} if (passed := values.get(PASSED)) is not None else {}
         detail: dict[str, Any] = {
@@ -607,7 +609,10 @@ def _unprovided(name: str, judge: bool, around: Surroundings, at: str) -> list[P
         else f"{'calls a' if judge else 'calls no'} model"
     )
     named = [
-        metric for sensor in around.sensors if sensor.kind == KIND for metric in sensor.metrics
+        metric
+        for sensor in around.sensors
+        if isinstance(sensor.config, EvaluatorConfig)
+        for metric in sensor.metrics
     ]
     return [
         problem(
