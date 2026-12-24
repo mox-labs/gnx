@@ -178,7 +178,7 @@ def test_a_run_killed_mid_stream_keeps_every_act_it_sealed(tmp_path: Path) -> No
 
 def test_a_harness_that_schedules_recon_itself_gives_the_spans(tmp_path: Path) -> None:
     """A kind with no provider is a run input: a harness leaves ``plan`` out and gives
-    ``recon.v1.span`` rows of its own (the owner's "something using recon, could write an
+    ``recon.v1.span`` rows of its own (yzavyas's "something using recon, could write an
     adapter, to produce the actual collection, and then schedule it")."""
     _mission(tmp_path, RANGED)
     session = _session(tmp_path, VirtualClock(datetime(2026, 11, 6, 12, 0, tzinfo=UTC)))

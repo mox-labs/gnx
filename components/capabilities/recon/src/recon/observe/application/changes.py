@@ -1,4 +1,4 @@
-"""Change detection (rulings C1-C7, and the owner's of 2026-10-24): what changed in a table
+"""Change detection (rulings C1-C7, and yzavyas's of 2026-10-24): what changed in a table
 since what its earlier tables told, as a table of its own (``<output>.changes``), and the told
 index each table keeps beside it.
 
