@@ -116,9 +116,19 @@ class TestCollectorEntry:
         assert CollectorEntry(name="x", type="cli").type_url == "recon.v1.records"
 
     @pytest.mark.parametrize(
-        "value", ["acme.papers.v2.search-hit", "recon.v1.records", "x.v10.a-b-c"]
+        "value",
+        [
+            "acme.papers.v2.search-hit",
+            "recon.v1.records",
+            "x.v10.a-b-c",
+            "acme-tools.v1.records",
+            "acme.v1beta1.records",
+            "acme.v1.mail.message",
+        ],
     )
-    def test_type_url_accepts_the_dotted_grammar(self, value: str) -> None:
+    def test_type_url_is_any_versioned_type_url_of_gnx_s(self, value: str) -> None:
+        """Regression: recon judged it by a grammar of its own, so the kind of an installed
+        package's (``acme-tools``) could not be what a table's records are."""
         assert CollectorEntry(name="x", type="cli", type_url=value).type_url == value
 
     @pytest.mark.parametrize(
@@ -129,7 +139,8 @@ class TestCollectorEntry:
             "recon.records",  # no version
             "v1.records",  # empty namespace
             "recon.v1",  # version-terminal
-            "recon.v1.a.b",  # two resource segments
+            "recon.v0.records",  # versions start at 1
+            "acme.v1.agent",  # a component kind's name
             "Recon.v1.records",  # uppercase namespace
             "recon.v1.Records",  # resource not kebab
             "recon.v1.search_hit",  # underscore

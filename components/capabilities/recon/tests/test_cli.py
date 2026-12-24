@@ -24,6 +24,7 @@ import yaml
 from click import unstyle
 from click.testing import CliRunner, Result
 from gnx.problems import Problem
+from gnx.type_urls import versioned_problem
 
 import recon
 from recon.adapters._in.cli import main
@@ -32,7 +33,6 @@ from recon.composition import load_plugins, root
 from recon.core.domain import documents as documents_module
 from recon.core.domain.collector import BrokenPlugin, InstalledType, Record
 from recon.core.domain.errors import CollectionError, ErrorKind
-from recon.core.domain.type_url import is_type_url
 from tests.recon_fakes import FakeCollector, LandedThrough, WrappingArchives, building, installed
 
 if TYPE_CHECKING:
@@ -92,7 +92,7 @@ class _Raising:
 
 def _doc(result: Result) -> dict[str, Any]:
     doc: dict[str, Any] = json.loads(result.stdout)
-    assert is_type_url(doc["schema"]), doc["schema"]
+    assert versioned_problem(doc["schema"]) is None, doc["schema"]
     return doc
 
 

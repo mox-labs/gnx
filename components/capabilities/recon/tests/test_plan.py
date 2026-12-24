@@ -147,7 +147,7 @@ class TestEveryProblemWithAPath:
         assert "source 'nowhere' not in catalog" in paths["collectors.1.source"]
         assert "unknown transform $nope" in paths["collectors.2.normalize.t"]
         assert "collectors.3.method" in paths
-        assert "slash form" in paths["collectors.4.type_url"]
+        assert "'/' is not part of the grammar" in paths["collectors.4.type_url"]
         assert "endpoint" in paths["collectors.5.endpoint"]
         assert "duplicate source name" in paths["catalog.1.name"]
         assert "unknown key" in paths["preserve-raw"]

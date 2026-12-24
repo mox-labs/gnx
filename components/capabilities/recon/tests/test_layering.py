@@ -97,8 +97,9 @@ LAYER_STDLIB = {
 #: Third-party packages an inner layer may import.
 THIRD_PARTY = frozenset({"pydantic"})
 
-#: What gnx gives an inner layer: the one problem record and error base every component shares.
-KERNEL = frozenset({"gnx.errors", "gnx.problems"})
+#: What gnx gives an inner layer: the one problem record, error base and type URL grammar every
+#: component shares.
+KERNEL = frozenset({"gnx.errors", "gnx.problems", "gnx.type_urls"})
 
 #: recon packages an inner layer may import, by layer. The observe layer's ``recon.core`` is
 #: the core's public names alone (:func:`test_the_observe_layer_reaches_the_core_by_its_api`).

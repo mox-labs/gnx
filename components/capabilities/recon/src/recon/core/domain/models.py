@@ -15,6 +15,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from gnx.type_urls import versioned_problem
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from recon.core.domain.changes import ChangesSpec  # noqa: TC001
@@ -28,7 +29,9 @@ from recon.core.domain.ratelimit import wait_for_token
 from recon.core.domain.schedule import ScheduleSpec  # noqa: TC001
 from recon.core.domain.stream import BufferSpec, Retain, WindowSpec  # noqa: TC001
 from recon.core.domain.subscriptions import SubscriptionSpec  # noqa: TC001
-from recon.core.domain.type_url import DEFAULT_RECORDS_TYPE_URL, type_url_problem
+
+#: What a table's records are, unless its collector's ``type_url`` says.
+DEFAULT_RECORDS_TYPE_URL = "recon.v1.records"
 
 #: The largest response body a source may return unless its entry says otherwise. Large
 #: enough for a long PDF or a full page of API results; small enough that one bad URL
@@ -216,7 +219,7 @@ class CollectorEntry(BaseModel):
     @field_validator("type_url")
     @classmethod
     def _type_url_grammar(cls, value: str) -> str:
-        problem = type_url_problem(value)
+        problem = versioned_problem(value)
         if problem:
             raise ValueError(f"{value!r} is not a type_url: {problem}")
         return value
