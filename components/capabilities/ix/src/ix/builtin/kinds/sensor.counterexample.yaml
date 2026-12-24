@@ -1,0 +1,9 @@
+schema: ix.v1.kind
+name: ix.v1.sensor.counterexample
+summary: What one campaign of a search found, whatever tool ran it.
+overlap: allowed
+needs: [campaign]
+metrics:
+  - {name: property_held, direction: higher, shape: boolean, description: "no input broke the property; false when one did and broke it every time it was run again, and no reading when none did again"}
+  - {name: distinct_failures, direction: lower, shape: scalar, description: "how many different failures the campaign found, as its tool tells them apart"}
+  - {name: inputs_tried, unit: inputs, direction: neither, shape: scalar, description: "how many inputs the campaign tried, as its tool counts them, so it does not compare across tools"}

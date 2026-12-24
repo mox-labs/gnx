@@ -17,7 +17,7 @@ said in the changelog.
 **Stability: public.** The module's name is provisional until the owner picks one (ruling
 Q3). `JudgeModels` and `SpanReader` have one built-in user each and may change without a
 deprecation until a second arrives; so may the mutant-source point and `MutantSources`, until a
-second source registers there. Pinned by `tests/test_extension.py`.
+second source registers there, and the facet `inspect_scores`, which one probe leaves. Pinned by `tests/test_extension.py`.
 
 **The decision it hides.** How ix builds, wires and drives an adapter: the registry, the
 composition root, the run loop, the store. An adapter author writes against this module alone,
@@ -37,6 +37,7 @@ as ix's own adapters do, and never imports an `ix.adapters` module.
 | `MutantSources` | given for `mutant_sources`: `names()` of the sources installed, `source(name)` built, `drives(name)` with versions |
 | `MUTANT_SOURCE`, `MutantSource`, `Mutation`, `Mutations`, `Unmade` | the mutant-source point, its port and its records: its own section below |
 | optional roles | `Preflight` (`requirements`), `Review` (`review`), `StandIn` (`stand_in`), `ModelCalls` (`model_calls`), `SpanReader` (`reads_spans`), `Liveness` (`lost`); for a scope, `Traced`, `Recorded` and its `Attribution` |
+| `FACETS`, `Campaign`, `Counterexample`, `InspectScores`, `InspectScore` | the facets whose shape is published, and their records: the section below |
 | records and errors | `Target`, `Interaction`, `Bindings`, `Measured`, `Sensed`, `Requirement`, `Surroundings`, `StoodIn`, the entry configs, `SelectedSensor`; `SubjectError`, `HarnessError`, `TrialError` |
 | helpers | `seconds`, `duration_of`, `arrivals`, `placeholders`, `problem`, which makes a `gnx.problems.Problem` of one of ix's kinds |
 
@@ -59,6 +60,69 @@ experiment's directory.
 - A review, a preflight or `model_calls` that raises is reported, never escapes: a problem at
   the entry (`adapter_failed`), a requirement that does not hold, an entry the work does not
   count.
+
+## The published facets, `campaign` and `inspect_scores`
+
+**Stability: public**; `inspect_scores` provisional until a second probe leaves it. Each is a closed
+record under a versioned schema (`ix.v1.campaign`, `ix.v1.inspect-scores`): a field is added under
+the same schema only with a default that reads as before, and any other change takes a new one.
+Pinned by `tests/test_fuzz.py` and `tests/test_inspect.py`.
+
+**The decision they hide.** Which tool searched, and how its output is read; what Inspect's log looks
+like.
+
+- **`Campaign`**: `tool`, `version`, `seed`, `inputs_tried` (None when the tool did not say),
+  `property_held`, `distinct_failures`, `counterexamples`, `notes`. `property_held` is what the
+  counterexamples say: true with none, false when one failed every time it was run again, None when none did.
+- **`Counterexample`**: `key` (what makes two the same failure), `input` as text, `failure`,
+  `repeat` (the command), `repeated`, and `artifact`, the file that holds an input that is bytes.
+- **`InspectScores`**: `sample_digest`; `scorers`, each an `InspectScore` by name (`value`, `unscored`, `answer`,
+  `explanation`, `graded_by`, `self_graded`), and `aggregates`: what the task computes over epochs or
+  its dataset.
+
+**`distinct_failures`** is what each tool tells apart: Schemathesis's own unique failures; for a
+Hypothesis test, the exception and where it was raised; for a libFuzzer target, the frame a
+sanitizer names or the exception raised, and with neither, the input's hash.
+
+**Failure behaviour.** The run holds what a probe returns to the record. What does not fit is the
+harness's failure (`facet`), and no sensor reads it. A campaign that says the property held and
+tried no input does not fit.
+
+## Fuzzing: `fuzz`, its kinds and its verdict
+
+**Stability: public.** Pinned by `tests/test_fuzz.py`, `tests/test_fuzz_probes.py`,
+`tests/test_kinds.py` and `tests/test_genre.py`.
+
+**The decision it hides.** How a campaign is kept apart from the next, how a failure is run again, and
+what a clean run shows.
+
+- **`ix.v1.genre.fuzz`**: one subject, a boolean primary, repeats 10 (at least 1), overlap forbidden,
+  `verdict_form: falsify`, analysis `ix.v1.analysis.falsify`.
+- **Outcomes.** `Outcome` gains `falsified` (exit 17) and `not falsified` (exit 0). No other genre
+  gives them, and `fuzz` never gives `holds` or `fails`.
+- **`Finding.searches`**: for each probe, `outcome`, `reason`, `campaigns`, `clean`, `found`, `limit`
+  and `counterexample`. `limit` is `1 - 0.05^(1/n)` for `n` clean campaigns of that probe, and None
+  when the design's `shared` names what they share.
+- **`fresh`** on a subject or environment kind is what `shared` is made from; false when unsaid.
+
+**Failure behaviour.** Each of these is the harness's failure, never a counterexample and never a
+clean campaign: `tool_failed`, `timeout`, `no_inputs`, `campaign_failed`, `not_one_test`,
+`not_a_property`, `replay_failed`.
+
+## Inspect AI: `inspect`, `inspect-sample`, `inspect-score`
+
+**Stability: public, provisional.** Inspect has no published way to load a task by its name, so
+`inspect_side/read_inspect_task.py` calls the function `inspect eval` calls
+(`inspect_ai._eval.loader.load_tasks`), and a release of Inspect may move it: the plan then says the
+task cannot be loaded. Written against Inspect 0.3.298. Pinned by `tests/test_inspect.py`.
+
+**The decision it hides.** How one sample is run once, and what its log says.
+
+**Failure behaviour.** The subject's: `solver_failed`, and `limit` for a sample stopped unscored. The
+harness's: `tool_missing`, `tool_failed`, `timeout`, `task_unread`, `no_sample`, `not_one_sample`,
+`sample_changed`, `sandbox_local`, `sample_failed`, `scorer_failed`, `model_call_failed`. A score
+that is no number, one the model under test gave itself, and one a model gave where the sensor says
+none did, are missing readings with their reason.
 
 ## The mutant-source point, `ix.mutant-source`
 

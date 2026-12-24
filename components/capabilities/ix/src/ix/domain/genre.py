@@ -33,7 +33,7 @@ CONTROL = "control"
 FactorPolicy = Literal["forbidden", "allowed", "required"]
 Order = Literal["interleaved", "sequential"]
 Calibration = Literal["aa", "none"]
-VerdictForm = Literal["three-way", "none"]
+VerdictForm = Literal["three-way", "falsify", "none"]
 
 MUST_SETTABLE: frozenset[str] = frozenset(
     {
@@ -135,7 +135,9 @@ class Genre(Record):
     default_comparison: str | None = None
     design: GenreDesign
     analysis: AnalysisRef
-    #: ``three-way``: holds, fails or inconclusive. ``none``: estimates only.
+    #: ``three-way``: holds, fails or inconclusive. ``falsify``: falsified, not
+    #: falsified or inconclusive, for a search that can find a claim wrong and never right.
+    #: ``none``: estimates only.
     verdict_form: VerdictForm
     #: Section ids the report must contain.
     report: tuple[str, ...] = Field(min_length=1)

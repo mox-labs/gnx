@@ -2,8 +2,41 @@
 
 ## 0.13.0 — 2026-12-24
 
+### Added
+
+- **Fuzzing: the genre `fuzz`.** Each trial is one campaign, a search from a seed of its own for an
+  input that breaks a property. Its verdicts are its own: `falsified` (exit 17, a new code), once an
+  input breaks the property every one of the 5 times it is run again, or the program under test dies
+  in two campaigns; `not falsified` (exit 0), with the one-sided 95% upper limit
+  on the chance that one such campaign finds something, for each probe alone; and `inconclusive`. It
+  never says `holds`. `ix plan` says what a clean run could show before it runs.
+  - Probes: `property` (a Hypothesis test, by the project's own pytest), `api-fuzz` (Schemathesis,
+    against a subject that offers `url`), `fuzz-target` (a program that keeps libFuzzer's protocol).
+    The last has been run only against a small program that keeps the protocol, not against a target
+    built with libFuzzer, Atheris or cargo-fuzz.
+  - Sensor `counterexample` (`property_held`, `distinct_failures`, `inputs_tried`) and subject
+    `code`, for code that nothing has to start.
+- **Inspect AI's tasks as trials**: subject `inspect`, probe `inspect-sample`, sensor
+  `inspect-score`. One trial is one sample, run once by Inspect in the task's own environment. A
+  scorer not known to call no model is read as judged, and never decides; the model under test never
+  grades itself; a `local` sandbox is refused unless the subject names it. ix depends on none of
+  Inspect, Hypothesis and Schemathesis.
+- **A command's wall time**: the `command` probe keeps `duration_s` in its `output`, and the new
+  sensor `wall-time` reads it as `wall_time`, in ms. `timing` still reads a load probe alone.
+- **Two facets have a published shape** (`ix.extension.FACETS`: `campaign`, `inspect_scores`), and
+  the run holds what a probe returns under those names to it.
+- A subject or environment kind may say `fresh: true`, that a trial leaves nothing in it for the next.
+  A `string` option may be `within` a directory option, as a `command` may.
+- `ix --skill -r fuzzing` and `ix --skill -r inspect`, a how-to for each, and three examples with
+  something to find: `examples/fuzz-function`, `examples/fuzz-api`, `examples/inspect-solvers`.
+
 ### Changed
 
+- **A subject whose program ends during a probe fails with the reason `died`**, not `exited`, which now
+  means only that it ended before it was up.
+- **`Outcome` and `VerdictForm` have new values** (`falsified`, `not falsified`; `falsify`), and
+  `ix.v1.report` has `analysis.findings[].searches`, `ix.v1.design` `shared`. A reader that matches
+  every outcome meets two it does not know, on a `fuzz` run alone.
 - **`ix.Problem` and `ix.extension.Problem` are `gnx.problems.Problem`**, the one record every
   component shares. `ix.extension.problem` still makes one, and refuses a kind ix does not have.
 - **`IxError` is a `gnx.errors.GnxError`.** An adapter that builds a runtime catches `GnxError` where
@@ -13,6 +46,11 @@
   `Runtimes` answers as it did.
 - **`Root(registry=...)` closes the registry it is given.** Register your adapters first.
 - Requires matrix 0.14 and gnx 0.4. The `ix.genre` and `ix.kind` groups are as they were.
+
+### Removed
+
+- **The probe kind `inspect-task`**, which was declared and never had an adapter. An experiment that
+  named it could be planned and never run; `inspect-sample` is what runs.
 
 ## 0.12.0 — 2026-12-18
 

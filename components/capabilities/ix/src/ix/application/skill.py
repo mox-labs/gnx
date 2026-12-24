@@ -45,7 +45,8 @@ DESCRIPTION = (
     'skill should be used when the user asks to "write an ix experiment", "evaluate an '
     'agent", "check whether a skill fires", "compare two prompts or agent setups", '
     '"grade an agent with tests", "compare two builds", "gate a release on latency", '
-    '"check for a performance regression", or runs ix validate, ix plan, ix register or '
+    '"check for a performance regression", "fuzz this function or API", "run an Inspect task", '
+    "or runs ix validate, ix plan, ix register or "
     "ix run."
 )
 
@@ -95,7 +96,7 @@ COMMANDS: tuple[tuple[str, str], ...] = (
     ),
     (
         "ix mutants map <path>",
-        "make each test-suite's selection map alone, for mutant probe files another tool wrote",
+        "a test-suite's selection map alone, for mutant probe files another tool wrote",
     ),
     (
         "ix mutants read <run>",
@@ -104,7 +105,7 @@ COMMANDS: tuple[tuple[str, str], ...] = (
     ("ix genres", "the genres installed, and any genre file ix refused"),
     (
         "ix kinds",
-        "the kinds installed, each kind's overlap, which metrics trials in flight move "
+        "the kinds installed, their overlap, the metrics trials in flight move "
         "(contended), and which run here",
     ),
 )
@@ -115,15 +116,16 @@ REFERENCE_COMMAND = ("ix --skill -r <name>", "one reference; References, below, 
 #: The references ``ix --skill -r <name>`` prints, in the order the skill lists them.
 REFERENCES: dict[str, str] = {
     "prompts": "two system prompts compared (A/B), complete; grading what needs judgement (a "
-    "refusal, a tone); a grader function of your own; each probe's grades",
+    "refusal, a tone); your own grader function; each probe's grades",
     "experiment": "every key of the experiment file, the value forms, the rules validate applies",
-    "genres": "each genre: what it decides, what it needs, its guidance and a minimal example",
-    "kinds": "each subject kind, probe kind, sensor and environment kind: options and metrics",
+    "genres": "each genre: what it decides and needs, its guidance, a minimal example",
+    "kinds": "every kind of subject, probe, sensor and environment: options and metrics",
     "running": "registration, running, the run record, and how a verdict is reached",
-    "agents": "evaluating an agent end to end: sessions, probe files, sensors, skills, dry "
-    "runs, screens, the judge, and reading the report",
-    "mutation": "testing a test suite: sampling mutants, running them, reading the survivors, "
-    "pruning tests, and what each trial leaves",
+    "agents": "evaluating an agent end to end: sessions, probe files, sensors, skills, the "
+    "judge, the report",
+    "mutation": "testing a test suite: mutants, survivors, pruning tests",
+    "fuzzing": "a search for an input that breaks a function, an API or a parser",
+    "inspect": "running Inspect AI's tasks and scorers",
     "problems": "every problem kind validate reports",
 }
 
@@ -156,6 +158,15 @@ PREREQUISITES: dict[str, str] = {
     "comes with gnx-sdk). `ix plan` "
     "lists a selection map that is missing or stale under `Runnable: no`, with the command "
     "that makes it",
+    "property": "runs the project's own Python (`python`), which needs pytest and Hypothesis "
+    "6.138 or later in its environment",
+    "api-fuzz": "runs `schemathesis` from `PATH` or at the path it is given "
+    "(`uv tool install schemathesis`)",
+    "fuzz-target": "runs a program that keeps libFuzzer's protocol: one you built, or Atheris "
+    "under the project's Python",
+    "inspect-sample": "runs Inspect AI in the task's own environment (`python`, or the "
+    "`inspect` on `PATH`); `ix plan` loads each task there once, and lists a sample it does not "
+    "have under `Runnable: no`",
     "compose": "runs `docker compose` against a daemon that answers: `ix plan` checks docker, "
     "the daemon, compose and the file, and lists what fails under `Runnable: no`. A dry run "
     "brings the stack up for real",
@@ -353,6 +364,19 @@ probes:
     command: [curl, -fsS, "{url}/healthz"]
 primary: {metric: exited_ok}
 """,
+    "fuzz": """\
+name: dedupe-order
+question: Is there a list whose first-seen order dedupe loses?
+genre: fuzz
+subjects:
+  dedupe: {kind: code, files: [src/dedupe.py, tests/test_dedupe.py]}
+probes:
+  - id: keeps-order
+    kind: property
+    test: tests/test_dedupe.py::test_keeps_first_seen_order
+    python: .venv/bin/python
+primary: {metric: property_held}
+""",
 }
 
 #: From the question a person asks to the genre that answers it, in the person's words.
@@ -371,13 +395,17 @@ QUESTION_TO_GENRE: tuple[tuple[str, str], ...] = (
     ('"Are A and B the same?"', "`compare`, `comparison: equivalence`, with a `margin`"),
     ('"How does X change with Y?"', "`characterize`, Y a factor; estimates, no verdict"),
     (
-        '"Do my tests fail when the code is wrong?", "are my tests effective?"',
+        '"Do my tests fail when the code is wrong?"',
         "`mutation-score` over sampled mutants (`ix mutants sample` first): a kill rate, no "
         "verdict; `ix --skill -r mutation`",
     ),
     (
-        '"May I prune these tests?", "is the changed suite as strong?"',
+        '"May I prune these tests?"',
         "`mutation-regress`, the same mutants for both suites, a `margin` set before the run",
+    ),
+    (
+        '"Can any input break it?" (a function, an API, a parser)',
+        "`fuzz`; `ix --skill -r fuzzing`",
     ),
     (
         '"Does X do it, here, now?" (a command exits 0, a reply holds a fact)',
@@ -656,6 +684,38 @@ threshold: {op: ">=", value: 0.7}
 metrics: [text_matched]
 """,
 }
+
+#: An API searched, and an Inspect task's samples compared: the references' own examples, each
+#: validated and planned as written by the test suite.
+API_FUZZ_EXAMPLE = """\
+name: orders-api
+question: Is there a request the orders API describes that makes it fail?
+genre: fuzz
+subjects:
+  api:
+    kind: process
+    command: [.venv/bin/uvicorn, "orders:app", --port, "8089"]
+    url: http://127.0.0.1:8089
+    ready: http://127.0.0.1:8089/openapi.json
+probes:
+  - {id: every-operation, kind: api-fuzz, spec: "{url}/openapi.json"}
+primary: {metric: property_held}
+"""
+
+INSPECT_EXAMPLE = """\
+name: solver-choice
+question: Does the reasoning solver pass more of these samples than the task's own?
+genre: compare
+subjects:
+  own: {kind: inspect, model: anthropic/claude-sonnet-4-5}
+  reasoning: {kind: inspect, model: anthropic/claude-sonnet-4-5, solver: solvers.py@reasoning}
+sensors: [{kind: inspect-score, scorer: match}]
+probes:
+  - {id: s1, kind: inspect-sample, task: sums.py@sums, sample: s1, python: .venv/bin/python}
+  - {id: s2, kind: inspect-sample, task: sums.py@sums, sample: s2, python: .venv/bin/python}
+primary: {metric: inspect_passed}
+comparison: superiority
+"""
 
 #: The first line of a YAML block that shows the shape of the file rather than a file.
 SHAPE_MARK = "# The shape of the file, not a file to validate."
@@ -993,18 +1053,17 @@ def _errors() -> str:
             f"{_keys(list(ERROR_KINDS))}. `complete`, `details`, `problems` and `deviations` "
             "are always present; `details` holds the wrong value (`value`) and where it is "
             "(`path`) when there is one. The envelope and the shared kinds are the same in "
-            "every gnx tool (matrix, recon, hardline).",
+            "every gnx tool.",
             "- A problem is `{path, kind, message, fix, allowed, got, source}`: `allowed` lists "
             "the legal values where the set is closed, `got` is what was written. "
-            '`"complete": false` (in a validation, or an error) means checking stopped at the '
+            '`"complete": false` means checking stopped at the '
             "file's shape: fix those problems and check again. Warnings travel inside the "
             "document as `warnings` (`ix.v1.validation`, `ix.v1.plan`).",
             "- Some outcomes are not failures, yet exit non-zero: an invalid experiment from "
             "`ix validate`, deviations found, and a run that fails, is inconclusive, was not "
             "held to a registration it moved away from, was answered by a stand-in where a "
-            "gate was asked for (a gate is a registered run whose verdict a decision waits "
-            "on), stopped, could not finish or is still running. Each prints its own document "
-            "on stdout.",
+            "gate (a registered run) was asked for, stopped, could not finish or is still "
+            "running. Each prints its own document on stdout.",
             "- Tolerate an error kind, a problem kind or a document field you do not know: "
             "each set grows. Refuse a `schema` whose major is not `v1`.",
             "",
@@ -1393,7 +1452,11 @@ def _kinds(kinds: Kinds) -> str:
         blocks.append(f"### {titles[family]}\n\n{lines}")
     families = "\n\n".join(blocks)
     startup = _default(kinds, "subject", "process", "startup_timeout")
-    shared = [key for key in SubjectKind.model_fields if key != "schema_"]
+    shared = [
+        key
+        for key in SubjectKind.model_fields
+        if key != "schema_" and all(key in record.model_fields for record in KIND_RECORDS.values())
+    ]
     added = []
     for family, record in KIND_RECORDS.items():
         keys = ", ".join(
@@ -1506,7 +1569,8 @@ experiment writes `trials_in_flight`. It prints progress on stderr and then the 
   {EXIT_CODES["unregistered"]}). `--exploratory` runs it anyway; such a run gives **no
   verdict**: its report says what it found as an *indication* and exits {EXIT_CODES["ok"]}.
 - **The exit code is the verdict**: {EXIT_CODES["ok"]} holds (or there is no verdict to give),
-  {EXIT_CODES["fails"]} fails, {EXIT_CODES["inconclusive"]} inconclusive. Inconclusive does
+  {EXIT_CODES["fails"]} fails, {EXIT_CODES["inconclusive"]} inconclusive; of a search (`fuzz`),
+  {EXIT_CODES["falsified"]} falsified and {EXIT_CODES["ok"]} not falsified. Inconclusive does
   not pass a gate (a registered run whose verdict a decision waits on). After the report,
   stderr says the code, what it means and the next step
   (`exit` in `--json`: `code`, `kind`, `meaning`, `next`).
@@ -2199,6 +2263,121 @@ suite: for a code refactor, run `mutation-score` on each tree, each with its own
 """
 
 
+def _fuzzing() -> str:
+    return f"""\
+## What a search can decide
+
+`fuzz` looks for one input that breaks a property. Each repeat is one **campaign**: a whole
+search by a tool, from a seed of its own, for a set effort. The primary is `property_held`
+(the `counterexample` sensor), and the verdict is one of three:
+
+- `falsified` (exit {EXIT_CODES["falsified"]}): a campaign found an input that broke the
+  property, and broke it each of the 5 times it was run again in a new process. The finding
+  gives the shortest such input, what failed, and the command that repeats it. Or the program
+  under test died in two campaigns or more, and the finding gives how it ended.
+- `not falsified` (exit {EXIT_CODES["ok"]}): every campaign was carried out and none found one.
+  Never tell the person that the property holds, or that the code is correct. What it shows is
+  a limit, for each probe alone: "if one such campaign had a 26% chance or more of finding
+  something, ten clean ones in a row would happen less than one time in twenty".
+- `inconclusive` (exit {EXIT_CODES["inconclusive"]}): a campaign could not be carried out (a
+  tool missing, a timeout, no input tried), or what it found did not break the property every time.
+  The reason names it; an input that failed once is worth reading.
+
+`ix plan` says under `Sensitivity` what a clean run could show, before it runs. More `repeats`
+lower the limit (10 leave 26%, 59 under 5%); a larger effort makes each campaign search further.
+
+## The probes
+
+- `property`: a function that has a Hypothesis test, run by the project's own pytest. Its effort
+  is `max_examples`.
+- `api-fuzz`: a service that has an OpenAPI or GraphQL specification, by Schemathesis. Its effort
+  is `max_examples`, for each operation.
+- `fuzz-target`: a parser that has a fuzz target, by libFuzzer's protocol (a libFuzzer build,
+  Atheris, a cargo-fuzz binary). Its effort is `runs`.
+
+{_yaml(EXAMPLES["fuzz"])}
+
+{_yaml(API_FUZZ_EXAMPLE)}
+
+- Code that nothing has to start is a `code` subject: its `files` are digested as what was
+  tested, so a change to one after registration is a deviation. List the test's own file too.
+- `property` runs one test (`file.py::test`) in a fresh copy of `cwd`, with its own seed. The
+  test's `max_examples`, `derandomize`, `@seed` and example database are replaced; its strategies
+  and its `deadline`, where it sets one, are kept.
+- `api-fuzz` sends requests to the subject's `url` and to no server the specification names.
+  `checks` defaults to `not_a_server_error`; `all` also fails an API for being loosely described.
+- For cargo-fuzz, build once (`cargo fuzz build`) and name the binary as `command`.
+- An input that broke a `fuzz-target` is kept as a file under `.ix/artifacts` in its `cwd`.
+
+## What breaks the limit
+
+It holds only where campaigns share nothing. ix gives each its own seed, scratch directory and
+example database, and runs them one at a time. What it cannot see is state your own code keeps:
+a file outside `cwd`, a database. Against an `http` subject, or with an `environment`, what one
+campaign leaves behind reaches the next, so ix gives no limit and says why.
+
+Say effort in inputs, not in time: a campaign limited by time tries less on a busy machine. Once
+an input is known, keep it as a test: finding it again is a `check`, not a search.
+"""
+
+
+def _inspect() -> str:
+    return f"""\
+## Inspect AI's tasks as trials
+
+One trial is one sample of an Inspect task, run once by Inspect itself in the task's own
+environment. Inspect keeps its solvers, tools, sandboxes and scorers; ix keeps the design: the
+order, the repeats, the A/A check, the verdict. For thousands of cheap samples in one go, use
+Inspect alone: each trial starts Inspect again, which takes a second or two.
+
+{_yaml(INSPECT_EXAMPLE)}
+
+- **Subject `inspect`**: what is under test. `model` is required and named as Inspect names it;
+  `solver`, `generate`, `model_args`, `sandbox` change the rest. Compare two by one of these.
+- **Probe `inspect-sample`**: one sample by its whole `id`. `task` is `file.py@task`, relative to
+  `cwd`, or a registered name. It leaves `response` and `usage` too, so `text-match` and `usage`
+  read it as they read an agent session; `usage` is the subject's calls alone, never a grader's.
+- **Sensor `inspect-score`**: one scorer. Name it, unless the sample has only one.
+
+## Which score may decide
+
+`inspect_passed` and `inspect_score` are given for Inspect's scorers that call no model (`answer`,
+`choice`, `exact`, `f1`, `includes`, `match`, `math`, `pattern`). Any other scorer is read as
+`judged_inspect_passed` and `judged_inspect_score`, which never decide. For a scorer of your own
+that calls no model, write `judged: false`; the log shows what a scorer called, so one that did
+call a model is refused all the same. A score that is a list, a mapping, a word or missing is no
+reading, and its reason says so.
+
+A scorer that asks a model to grade uses the role `grader`. Name one,
+`model_roles: {{grader: <provider/model>}}`: without it Inspect lets the model under test grade
+itself, and ix refuses that reading.
+
+## Before it costs money
+
+- `ix plan` loads each task once, in its environment, and says whether the sample is there and
+  which sandbox it would run in.
+- A sample whose sandbox is `local` runs what the model wrote on this machine. It is refused
+  before it runs, unless the subject says `sandbox: local`.
+- `model: mockllm/model` calls no provider. A run on it is a dry run and gives no verdict;
+  `--dry-run` itself is refused for this subject, since a task may name a model of its own that ix
+  cannot replace.
+- Every `INSPECT_EVAL_*` variable is kept from Inspect: what a trial does is in the file.
+
+## Reading the failures
+
+The solver raising is the subject's failure. Inspect not starting, a task that does not load, a
+sandbox that does not come up, a scorer that raises and a call to a provider that fails are the
+harness's. A sample stopped at a limit is scored as it stands and reads `hit_limit`; `timeout`
+sets its time limit, so one that runs long is scored, not lost.
+
+The report flags a task that computes something over several epochs (`pass_at`) or over its whole
+dataset (`grouped`): ix runs a sample once a trial and combines trials its own way, so its numbers
+are not the ones Inspect prints for that task. `seed` reaches the provider only where the provider
+takes one. A sample with no id is known by its number; if the task shuffles without a seed the
+number means another question each time, and every trial says so (`sample_changed`).
+"""
+
+
 def _problems() -> str:
     kinds = ", ".join(f"`{kind}`" for kind in sorted(PROBLEM_KINDS))
     return f"""\
@@ -2246,6 +2425,10 @@ def render(
             body = _agents(kinds)
         case "mutation":
             body = _mutation()
+        case "fuzzing":
+            body = _fuzzing()
+        case "inspect":
+            body = _inspect()
         case _:
             body = _problems()
     return f"# ix {version} reference: {reference}\n\n{body}"

@@ -15,7 +15,7 @@ command's arguments; every command takes `--json`.
 | **factor** | A condition varied on purpose. Every combination of the factors' levels is a **cell**. |
 | **trial** | One subject, one probe, one cell, one repeat. The plan fixes the order of the trials before anything runs. |
 | **reading** | One metric of one trial. |
-| **verdict** | What the readings say about the decision: `holds`, `fails` or `inconclusive`. It rests on 95% intervals, never on a point estimate. A run that is not held to a registration gives an **indication** in its place, which is information and never a gate result. |
+| **verdict** | What the readings say about the decision: `holds`, `fails` or `inconclusive`. It rests on 95% intervals, never on a point estimate. A search (`fuzz`) gives `falsified`, `not falsified` or `inconclusive`: it can find a claim wrong and never right. A run that is not held to a registration gives an **indication** in its place, which is information and never a gate result. |
 
 ## The sequence
 

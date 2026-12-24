@@ -1,0 +1,11 @@
+schema: ix.v1.kind
+name: ix.v1.probe.fuzz-target
+summary: One run as one campaign of a program that keeps libFuzzer's protocol (a libFuzzer build, an Atheris script, a cargo-fuzz binary); an input that breaks it is run again before it counts.
+overlap: forbidden
+options:
+  command: {type: command, required: true, within: cwd, description: "the target and its arguments: [./fuzz_parse], [.venv/bin/python, fuzz_x.py]; the program, and each file an argument names, relative to cwd, are digested as what was tested. For cargo-fuzz, the binary `cargo fuzz build` leaves. ix adds a corpus, -seed, -runs, -artifact_prefix and -print_final_stats"}
+  cwd: {type: string, default: ".", description: "the directory the command's files are relative to, itself relative to the experiment; an input that breaks the target is kept there, under .ix/artifacts"}
+  corpus: {type: path, left_out: each campaign starts from no input, description: "a folder of inputs each campaign starts from, relative to the experiment; copied, and never written"}
+  runs: {type: integer, default: 100000, description: "the campaign's effort: how many inputs it tries. Counted and not timed on purpose: a campaign limited by time (-max_total_time in command) tries more on a faster machine"}
+  timeout: {type: duration, default: 10m, description: "how long the campaign may take, the replay of what it finds included; one that runs past it was not carried out (timeout)"}
+offers: [campaign]

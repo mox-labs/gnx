@@ -75,7 +75,8 @@ read at the same width, one at a time for a kind that forbids overlap.
 - **Register first.** `ix run` refuses an unregistered experiment (exit 15).
   `--exploratory` runs it anyway; that run gives no verdict, its report shows what it found
   as an *indication*, and it exits 0.
-- **The exit code is the verdict**: 0 holds, 10 fails, 11 inconclusive. After the report,
+- **The exit code is the verdict**: 0 holds, 10 fails, 11 inconclusive; for a search (`fuzz`), 17
+  falsified and 0 not falsified. After the report,
   stderr says the code, what it means and the next step; `exit` in `--json`. A run with no
   verdict exits 0 only when none was asked for (`--exploratory`, `--dry-run`), or when its
   genre gives estimates only. A run that exits 0 names the step it calls for: for a genre

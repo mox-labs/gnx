@@ -31,7 +31,7 @@ over.
 
 | Exit | Kind | Meaning |
 |------|------|---------|
-| 0 | `ok` | done; for validate, the experiment is valid; for run and report, the verdict holds, or there is no verdict to give and none was asked for (exploratory or dry); for status, events and stop, the run completed, which is no verdict |
+| 0 | `ok` | done; for validate, the experiment is valid; for run and report, the verdict holds or is not falsified, or there is no verdict to give and none was asked for (exploratory or dry); for status, events and stop, the run completed, which is no verdict |
 | 1 | `unknown` | a failure ix did not classify |
 | 2 | `usage` | a bad flag or argument |
 | 3 | `config` | the experiment is invalid, or it cannot be carried out here as written (a kind with no adapter, a subject that cannot start, an unsupported analysis): read the message and the fix |
@@ -45,6 +45,7 @@ over.
 | 14 | `deviations` | the experiment differs from its registration (ix deviations); a run of it gave no gate result |
 | 15 | `unregistered` | ix run needs a registration, or --exploratory |
 | 16 | `simulated` | a stand-in (a mock runtime) answered a run held to its registration: it measured the harness, not the subject, and gives no gate result |
+| 17 | `falsified` | the verdict is falsified: an input broke the property, and did again |
 | 130 | `interrupted` | the command itself was interrupted (Ctrl-C) before it finished: run it again |
 
 `run_interrupted` (12) is a run that was stopped and reported: `ix run` stopped by Ctrl-C

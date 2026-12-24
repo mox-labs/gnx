@@ -20,6 +20,7 @@ from __future__ import annotations
 import asyncio
 from contextlib import asynccontextmanager
 from functools import cache
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from matrix import default_registry
@@ -34,7 +35,7 @@ from ix.domain.run import HarnessError, SubjectError, Target
 from ix.extension import POINTS
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncIterator, Mapping
+    from collections.abc import AsyncIterator, Callable, Mapping, Sequence
 
     from gnx.registry import Registry
 
@@ -60,6 +61,50 @@ def carried(family: str, kind: str, options: Mapping[str, Any]) -> dict[str, Any
     return merged(declared.defaults(options), options)
 
 
+def declare_a_probe(lab: Path) -> None:
+    """Declare the probe kind ``lab.v1.probe.ask`` beside an experiment, with no adapter: what a
+    lab has that wrote the declaration alone."""
+    (lab / "kinds").mkdir()
+    (lab / "kinds" / "ask.yaml").write_text(
+        "{name: lab.v1.probe.ask, summary: A question., needs: [respondent], "
+        "offers: [response, usage]}"
+    )
+
+
+class _Finished:
+    """A process that has written what it wrote and exited."""
+
+    def __init__(self, code: int, stdout: str, stderr: str) -> None:
+        self.returncode = code
+        self.stdout, self.stderr = asyncio.StreamReader(), asyncio.StreamReader()
+        for stream, text in ((self.stdout, stdout), (self.stderr, stderr)):
+            stream.feed_data(text.encode())
+            stream.feed_eof()
+
+    async def wait(self) -> int:
+        return self.returncode
+
+
+class Programs:
+    """A :class:`~ix.extension.Launcher` that starts nothing: ``program`` is called with each
+    command, its environment and its directory, writes the files the real one would, and
+    returns ``(exit code, stdout, stderr)``. ``started`` keeps what each was given."""
+
+    def __init__(
+        self, program: Callable[[list[str], dict[str, str], Path], tuple[int, str, str]]
+    ) -> None:
+        self._program = program
+        self.started: list[tuple[list[str], dict[str, str], Path]] = []
+
+    async def start(self, argv: Sequence[str], **options: Any) -> Any:
+        given = (list(argv), dict(options["env"]), Path(options["cwd"]))
+        self.started.append(given)
+        return _Finished(*self._program(*given))
+
+    async def stop(self, process: Any, *, grace_s: float = 5.0) -> None:
+        return None
+
+
 class FakeSubject:
     def __init__(self) -> None:
         self.reached = 0
@@ -75,7 +120,7 @@ class FakeSubject:
         finally:
             LOG.append(f"release {name}")
         if _fails(env, "dies", seq):
-            raise SubjectError("exited", f"{name} exited during the probe")
+            raise SubjectError("died", f"{name} exited during the probe")
 
 
 def _fails(env: Mapping[str, str], what: str, seq: int) -> bool:

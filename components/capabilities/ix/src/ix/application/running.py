@@ -77,6 +77,7 @@ if TYPE_CHECKING:
     )
     from ix.domain.registration import Registration
     from ix.domain.run import Bindings, Target
+    from ix.domain.schema import Record
 
 #: Events a run emits through its scope. Telemetry: progress is read from these, results
 #: never are.
@@ -101,6 +102,9 @@ class Kit:
     environments: Mapping[str, Environment]
     clock_ns: Callable[[], int]
     kinds: Mapping[str, Kind] = field(default_factory=dict)
+    #: The record of each facet whose shape is published, by its name: what a probe returns
+    #: under that name is held to it.
+    facets: Mapping[str, type[Record]] = field(default_factory=dict)
     #: Spans of ix's own work; None traces nothing.
     tracer: Traced | None = None
     #: How long one check that the environment is still up may take; one that takes longer
@@ -478,6 +482,26 @@ async def _apply(
                 await task
 
 
+def _held(
+    observations: dict[str, dict[str, Any]], facets: Mapping[str, type[Record]], probe: str
+) -> dict[str, dict[str, Any]]:
+    """What a probe of kind ``probe`` returned, each facet whose shape is published read as
+    its record and kept as that writes itself. One that does not fit is the probe's defect, so
+    the harness's failure (``facet``), and no sensor reads it."""
+    held = dict(observations)
+    for name in observations.keys() & facets.keys():
+        try:
+            held[name] = facets[name].model_validate(observations[name]).document()
+        except ValidationError as error:
+            wrong = "; ".join(
+                f"{'.'.join(map(str, one['loc'])) or name}: {one['msg']}" for one in error.errors()
+            )
+            raise HarnessError(
+                "facet", f"probe kind {probe} returned a {name} that is not one: {wrong}"
+            ) from error
+    return held
+
+
 @dataclass(frozen=True)
 class _Adapters:
     """The adapters one trial uses, looked up before it starts: a lookup that fails is a
@@ -594,7 +618,8 @@ async def _carried(
             filled_probe = fill_options(probe.options, known, probe_kind)
             if probe_kind is not None:
                 filled_probe = placed(probe_kind, filled_probe, setup.base)
-            observations = await _apply(adapters.probe, filled_probe, target, trial.seed, stopping)
+            seen = await _apply(adapters.probe, filled_probe, target, trial.seed, stopping)
+            observations = _held(seen, kit.facets, probe.kind)
         except Exception as error:
             failure = _failure(error)
     # Watchers exit before the subject is released: the stack unwinds in reverse.

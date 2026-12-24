@@ -61,6 +61,13 @@ an adapter holds no default of its own. A sensor's options
 also have each ``path`` option resolved against the experiment's directory; a subject, an
 environment and a preflight are given that directory as ``base``.
 
+**Two facets have a published shape** (:data:`FACETS`): ``campaign``, what one search for an
+input that breaks a property found (:class:`Campaign`), and ``inspect_scores``, what Inspect's
+scorers said of one sample (:class:`InspectScores`). Each is a closed record under a versioned
+schema. A probe that offers one returns the record's ``document()``, and the run holds what it
+returned to the record, so a sensor that needs the facet reads it whatever probe left it. Any
+other facet is a mapping the probe and its sensors agree on.
+
 **Failure is part of the contract.** ``reach`` and ``apply`` raise :class:`SubjectError`
 when the subject failed and :class:`HarnessError` when the harness or its tool did; anything
 else is read as the harness's. A sensor that raises gives each of its metrics a sensor
@@ -70,7 +77,8 @@ failure. None of these fails the run.
 only with a version's breaking section in the changelog. :class:`JudgeModels` and
 :class:`SpanReader` have one built-in user each and are **provisional**: they may change
 without a deprecation until a second user arrives; so are :data:`MUTANT_SOURCE`, its records
-and :class:`MutantSources`, until a second mutant source registers there.
+and :class:`MutantSources`, until a second mutant source registers there. ``inspect_scores``
+has one probe and is provisional too; ``campaign`` has three.
 """
 
 from __future__ import annotations
@@ -78,6 +86,9 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Final, Literal, Protocol, runtime_checkable
 
+from pydantic import Field
+
+from ix.domain.campaign import Campaign, Counterexample
 from ix.domain.design import SelectedSensor
 from ix.domain.experiment import EnvironmentConfig, ProbeConfig, SubjectConfig
 from ix.domain.kind import arrivals, duration_of, placeholders, seconds
@@ -106,6 +117,7 @@ from ix.domain.ports import (
 )
 from ix.domain.problem import problem
 from ix.domain.run import Bindings, HarnessError, Interaction, SubjectError, Target, TrialError
+from ix.domain.schema import Record
 
 if TYPE_CHECKING:
     import asyncio
@@ -311,8 +323,42 @@ class MutantSources(Protocol):
         ...
 
 
+class InspectScore(Record):
+    """What one of Inspect's scorers said of one sample."""
+
+    #: The score as Inspect wrote it: ``C``, ``I``, ``P`` or ``N``, a number, a truth value, a
+    #: list or a mapping. None when the scorer gave none, and ``unscored`` says why.
+    value: Any = None
+    unscored: str = ""
+    answer: str | None = None
+    explanation: str | None = None
+    #: The models that were called while it scored: one that calls a model is a judge.
+    graded_by: tuple[str, ...] = ()
+    #: Whether the model under test graded itself: it scored on that model, and the subject
+    #: names no ``grader`` role.
+    self_graded: bool = False
+
+
+class InspectScores(Record):
+    """What Inspect's scorers said of one sample: the facet ``inspect_scores``."""
+
+    schema_: Literal["ix.v1.inspect-scores"] = Field(default="ix.v1.inspect-scores", alias="schema")
+    #: The digest of what the sample asked: ``sample_digest`` pins it.
+    sample_digest: str
+    #: Each scorer's score, by the name Inspect gives it.
+    scorers: dict[str, InspectScore]
+    #: What the task computes over a sample's epochs or over its whole dataset (``pass_at_3``,
+    #: ``grouped``), which one sample run once cannot show.
+    aggregates: tuple[str, ...] = ()
+
+
+#: The facets whose shape is published, each with the record it is held to.
+FACETS: Final[dict[str, type[Record]]] = {"campaign": Campaign, "inspect_scores": InspectScores}
+
+
 __all__ = [
     "AGENT_RUNTIME",
+    "FACETS",
     "JUDGE_MODELS",
     "LAUNCHER",
     "MODEL_RUNTIME",
@@ -324,10 +370,14 @@ __all__ = [
     "SESSIONS",
     "Attribution",
     "Bindings",
+    "Campaign",
+    "Counterexample",
     "Environment",
     "EnvironmentConfig",
     "Flag",
     "HarnessError",
+    "InspectScore",
+    "InspectScores",
     "Interaction",
     "JudgeModels",
     "Launcher",

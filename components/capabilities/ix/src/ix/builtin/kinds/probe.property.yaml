@@ -1,0 +1,12 @@
+schema: ix.v1.kind
+name: ix.v1.probe.property
+summary: One Hypothesis test run as one campaign, by the project's own Python and pytest, in a fresh copy of its tree; what it finds is run again before it counts.
+overlap: forbidden
+options:
+  test: {type: string, required: true, description: "the one test, as pytest names it, relative to cwd: tests/test_x.py::test_y. A state machine is its TestCase: tests/test_x.py::TestStore::runTest"}
+  python: {type: string, default: python3, within: cwd, description: "the project's Python, which has pytest and Hypothesis: on PATH, or a path relative to cwd (.venv/bin/python)"}
+  cwd: {type: string, default: ".", description: "the project's root, relative to the experiment: copied for each campaign, and never written"}
+  exclude: {type: string, default: ".git .venv .ix __pycache__ .mypy_cache .ruff_cache .pytest_cache node_modules", description: "the names not copied, at any depth, separated by spaces"}
+  max_examples: {type: integer, default: 1000, description: "the campaign's effort: how many inputs Hypothesis makes, whatever the test's own settings say. The seed is the trial's; the example database and derandomize are off"}
+  timeout: {type: duration, default: 10m, description: "how long the campaign may take, the replay of what it finds included; one that runs past it was not carried out (timeout)"}
+offers: [campaign]

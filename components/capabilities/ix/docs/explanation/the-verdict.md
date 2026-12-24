@@ -52,6 +52,15 @@ every verdict.
    metric never decides. ix's analyses take no parameters: a genre that gives one is warned
    about (`analysis_unimplemented`) and refused by `ix run`.
 
+7. **A search is read another way.** `fuzz` estimates nothing over the inputs a tool tried: it
+   picks each from what the earlier ones did, so they are not independent draws. Campaigns from
+   different seeds that share nothing are. One input that broke the property twice falsifies. After
+   `n` clean campaigns of one probe the report gives the exact one-sided 95% upper limit on the
+   chance `p` that one such campaign finds something: `n` clean ones happen with probability
+   `(1 - p)^n`, and the limit is the `p` at which that is 0.05, `1 - 0.05^(1/n)`. Two assumptions
+   carry it, that campaigns are independent and that each has the same chance; where ix can see
+   that they share something, it gives no limit.
+
 What the simulations show, on normal data, at the genres' minimum of 5 blocks and their
 default of 10 (10,000 runs each): the 95% interval of a difference covers 94.7% of the
 time at both; a variant worse by exactly the margin holds 2.5% of the time (nominal 2.5%);

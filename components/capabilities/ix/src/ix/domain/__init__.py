@@ -18,8 +18,10 @@ from ix.domain.analysis import (
     Finding,
     Interval,
     Outcome,
+    Searched,
     Spread,
 )
+from ix.domain.campaign import Campaign, Counterexample
 from ix.domain.design import RoleAssignment, SelectedSensor, SourcedValue
 from ix.domain.experiment import (
     EnvironmentConfig,
@@ -68,9 +70,11 @@ __all__ = [
     "Analysis",
     "AnalysisRef",
     "CalibrationCheck",
+    "Campaign",
     "Confusion",
     "ConfusionTable",
     "Content",
+    "Counterexample",
     "Decision",
     "DefaultBy",
     "Deviation",
@@ -110,6 +114,7 @@ __all__ = [
     "RoleAssignment",
     "RunSummary",
     "RuntimeOrigin",
+    "Searched",
     "SelectedSensor",
     "Sensitivity",
     "SensorConfig",

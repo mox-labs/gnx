@@ -12,26 +12,32 @@ Every family has its own record, chosen by the family segment of the kind's `nam
 (`acme.v1.sensor.x` is a sensor kind). All four declare `name`, `summary`, `options`,
 `offers`, `needs` and `overlap`; a probe kind adds `duration` (the duration options that add
 up to one trial), a sensor kind `metrics` (at least one), `truth` and `confusion`, an
-environment kind `service_keys`. A key another family's record has is refused, naming the
+environment kind `service_keys`; a subject and an environment kind say `fresh`. A key another family's record has is refused, naming the
 family that declares it. In code, `ix.Kind` is the union of the four, and each record
 (`SubjectKind`, `ProbeKind`, `SensorKind`, `EnvironmentKind`) is exported from `ix.domain`.
 
 Every kind also says whether two trials may use it at once (`overlap: allowed`, or
 `forbidden`, which a kind that says nothing is), and each metric whether what it reads moves
 with whatever runs beside the trial (`contended: true`: a time, a throughput, a memory
-peak). Of the built-ins, `agent-session`, `model-call`, `prompt`, `none` and every sensor
-that reads what a trial stored allow overlap; `process` and `http` subjects, `http-load`,
-`command`, `inspect-task` (an Inspect task may bring up sandboxes its samples share), `timing`,
-`memory` and the `process` and `compose` environments forbid it.
-Every metric of `timing` and `memory` is contended, and `usage`'s `duration` and the
+peak). Of the built-ins, `agent-session`, `model-call`, `code`, `prompt`, `none` and every sensor
+that reads what a trial stored allow overlap; `process`, `http` and `inspect` subjects,
+`http-load`, `command`, `inspect-sample` (two Inspects would build and clean up sandboxes against
+each other), `property`, `api-fuzz`, `fuzz-target`, `timing`, `memory`, `wall-time` and the
+`process` and `compose` environments forbid it.
+Every metric of `timing`, `memory` and `wall-time` is contended, and `usage`'s `duration` and the
 evaluator's `eval_duration_passed`. `ix kinds` shows both: each kind's `overlap`, and each
 metric's `judged` and `contended`.
 
+A subject kind says whether each trial starts one of its own (`fresh: true`: every built-in but
+`http`), and an environment kind whether it carries nothing from one trial to the next (`none`
+alone does). A kind that does not say is taken to carry something over. Only `fuzz` reads it: its
+limit needs campaigns that share nothing.
+
 | family | kinds |
 |---|---|
-| subject | `process`, `http`, `agent-session`, `model-call` |
-| probe | `http-load`, `prompt`, `command`, `inspect-task` |
-| sensor | `timing`, `memory`, `activation`, `tool-usage`, `function-test`, `outcome`, `text-match`, `exit-status`, `usage`, `judge`, `evaluator` |
+| subject | `process`, `http`, `agent-session`, `model-call`, `code`, `inspect`, `test-suite` |
+| probe | `http-load`, `prompt`, `command`, `property`, `api-fuzz`, `fuzz-target`, `inspect-sample`, `mutant` |
+| sensor | `timing`, `memory`, `activation`, `tool-usage`, `function-test`, `outcome`, `text-match`, `exit-status`, `wall-time`, `usage`, `judge`, `evaluator`, `counterexample`, `inspect-score`, `mutant-kill` |
 | environment | `none`, `process`, `compose` |
 
 An option a kind declares a `default` for has that value when an entry leaves it out (a
@@ -56,9 +62,15 @@ A declaration is not an adapter. ix can **run** these:
 | subject | `http` | starts nothing: an endpoint that is already up, with optional `headers` and a bearer token read from `auth: env:NAME` |
 | subject | `agent-session` | a fresh session per trial on the matrix agent runtime its required `runtime` names (`claude-sdk` calls a model provider; `pydantic-ai` runs pydantic-ai's loop with every model call on the model runtime its `runtime_options.model_runtime` names, one of `matrix.model_runtimes`; `mock` calls no model; any agent runtime installed, by type URL), in a new temporary working directory seeded from `fixtures`, `skills` and a `setup` command, removed after the trial; `runtime_options` are the runtime's config, passed through as written; a `loop` asks again for a self-review or with the tests that failed |
 | subject | `model-call` | one call per trial on the matrix model runtime its required `runtime` names (`hardline` calls a model provider through hardline; `mock` calls no model; any model runtime installed, by type URL), with its `model` resolved before anything starts; no tools, turns or working directory, so `activation`, `tool-usage`, `collect` and a `function-test` `file` are refused on it (`unobservable`) |
+| subject | `code` | starts nothing: code a probe runs itself. Its `files` are digested as what was tested, and one that is not there is refused before a run |
+| subject | `inspect` | a model and a solver as Inspect AI runs them: `model` (required, by Inspect's name; `mockllm/model` calls none), `model_args`, `model_base_url`, `model_roles`, `solver`, `solver_args`, `generate`, `sandbox`. The probe starts Inspect; the subject says what with |
 | probe | `http-load` | runs k6 for `warmup` then `duration`, with `load_model: closed` (`concurrency` clients, 1 when left out) or `open` (an arrival `rate`, with `concurrency` clients started before the load, 100 when left out; an arrival when every one is waiting is dropped, and counted an error); only the measured part is read, and each request sent in it is waited for until it is answered or its `timeout` (60s when left out) runs out |
 | probe | `prompt` | puts the prompt to the session or the call and keeps the reply; for a session also every tool call, each round's transcript and the files named in `collect` |
-| probe | `command` | runs `command` once with the subject up, in `cwd` (the experiment's directory when left out) with `env` added, its `{url}` and every other placeholder filled as a probe's are, and keeps its exit code and the last 64 KiB of what it wrote to stdout and stderr; one that cannot start or runs past its `timeout` (60s when left out) is the harness's failure. The program and each file an argument names are digested as what was tested |
+| probe | `command` | runs `command` once with the subject up, in `cwd` (the experiment's directory when left out) with `env` added, its `{url}` and every other placeholder filled as a probe's are, and keeps its exit code, the last 64 KiB of what it wrote to stdout and stderr, and how long it took; one that cannot start or runs past its `timeout` (60s when left out) is the harness's failure. The program and each file an argument names are digested as what was tested |
+| probe | `property` | runs one Hypothesis `test` as a campaign of `max_examples` inputs (1000 when left out), with the project's own `python` and pytest, in a fresh copy of `cwd` less `exclude`. The seed is the trial's, and the example database, `derandomize` and `@seed` are off; a failing input is run again alone 5 times, each in a new process, and counts when it fails every time |
+| probe | `api-fuzz` | runs Schemathesis once against the subject's `url`, on requests made from `spec`, `max_examples` for each operation (100 when left out), each answer held to `checks` (`not_a_server_error` when left out); each failure is sent again by `schemathesis replay` |
+| probe | `fuzz-target` | runs `command`, a program that keeps libFuzzer's protocol, for `runs` inputs (100,000 when left out) from a copy of `corpus`; an input that breaks it is kept under `.ix/artifacts` in `cwd` and run again 5 times |
+| probe | `inspect-sample` | runs one `sample` of an Inspect `task` once, in the task's own `python` environment, and reads the JSON log: the reply and tool calls (`response`), the subject's tokens and how it ended (`usage`), and what each scorer said (`inspect_scores`). It reads the task before any sample runs, for the sample's sandbox and a digest of what it asks |
 | sensor | `timing` | `latency`, `ttfb`, `throughput`, and `error_rate` as a count (failed requests and dropped arrivals, of those sent and dropped), from what the load probe recorded |
 | sensor | `memory` | `memory_peak`: the highest resident memory of the subject's process group, sampled with `ps` every `interval` while the probe runs |
 | sensor | `activation` | `activated_correctly`: the expected skill fired (a call of the tool the session's runtime says fires a skill, claude-sdk's `Skill`, or of the sensor's `tool`, naming it whole: `review` is fired by `review` or `plugin:review`, never by `code-review-lite`), or nothing fired for a decoy |
@@ -67,14 +79,17 @@ A declaration is not an adapter. ix can **run** these:
 | sensor | `outcome` | `outcome_score`, `outcome_passed`: the experiment's own grader functions, run in a child process; without one, the share of the truth's `expected_facts` the reply holds |
 | sensor | `text-match` | `text_matched`: the reply starts or ends with, equals, contains, excludes or matches (a regular expression) what the probe's truth or the sensor's options say; no code of your own |
 | sensor | `exit-status` | `exited_ok`: the command a probe ran exited with `code` (0 when left out) |
+| sensor | `wall-time` | `wall_time`: how long the command a probe ran took, from its start to its exit |
+| sensor | `counterexample` | `property_held`, `distinct_failures`, `inputs_tried`: what one campaign found, whatever tool ran it. An input that did not fail again gives no `property_held` |
+| sensor | `inspect-score` | `inspect_passed` (the score reached `pass_at`) and `inspect_score`, for a `scorer` of Inspect's that calls no model or one said not to (`judged: false`); `judged_inspect_passed` and `judged_inspect_score`, which never decide, for any other. A flag is raised when the task aggregates over epochs or its whole dataset |
 | sensor | `usage` | tokens, `cost`, `turns`, `tool_calls`, `duration`, `rounds`, and `hit_limit`, as the runtime reported them; what it did not report (a model call's cost or turns) is left out |
 | sensor | `judge` | a model scores the reply against a rubric, by one call on the model runtime `model_runtime` names or a one-turn session on the agent runtime `agent_runtime` names; its metrics are reported and never decide |
 | sensor | `evaluator` | one of pydantic-evals' evaluators, named by `evaluator` with its `arguments`, reads the trial: the reply, the probe's truth `expected_output` and `metadata`, how long the probe took, and the spans that ended in the trial (matrix's `execute_tool` spans, for `ToolCorrectness`, `TrajectoryMatch`, `MaxToolCalls`). Its assertions are `eval_passed` and its score `eval_score`, but `MaxDuration`'s is `eval_duration_passed`, a time and so contended; an evaluator that calls a model (`LLMJudge`, `GEval`) gives `judged_eval_passed` and `judged_eval_score`, on the model its `model_runtime` gives, never pydantic-evals' default. ix keeps the loop: `Dataset.evaluate` is not used |
 | environment | `none`, `process` | nothing; or programs started before the trials and stopped when the run ends, each bound with where it listens (`{<service>.url}`, `.host`, `.port`), which a subject's or a probe's options name |
 | environment | `compose` | a docker compose project brought up once for the run (`docker compose up -d --wait`, healthchecks included) and down after it (`down -v --remove-orphans`, deferred before `up`, so a stack that came up in part still comes down); each running service bound with its first published port (`{web.url}`) and the image id it runs, in the run's bindings row; a service found stopped or unhealthy after a trial fails the run. Without `project`, the project is named for the run, and a stack a killed run left is swept; a `project` written that already has containers is refused |
 
-`inspect-task` is declared only. An experiment that uses one is still valid:
-`ix validate` warns (`kind_unimplemented`), `ix plan` prints `Runnable: no` with the kinds,
+A kind may be declared with no adapter: a lab's own, before its adapter is written. An experiment
+that uses one is still valid: `ix validate` warns (`kind_unimplemented`), `ix plan` prints `Runnable: no` with the kinds,
 and `ix run` refuses it before anything starts. `ix kinds` marks each kind. An adapter that
 is registered but cannot be built here (a need nothing supplies) is treated the same way,
 and `ix kinds` says why under `unbuildable`. An adapter whose review of its options raises
@@ -85,6 +100,13 @@ options as its trials will have them, with one difference: every escape is kept 
 (`${{HOME}}` in a `setup` command, which a trial is given as `${HOME}`), so that a `{name}`
 the adapter reads is always one a trial still fills (an environment's `{db.url}`), and an
 adapter that skips its check on a placeholder still checks the rest.
+
+Two facets have a published shape (`ix.extension.FACETS`): `campaign`, what one search found, and
+`inspect_scores`. Each is a closed record under a versioned `schema`, and the run holds what a
+probe returns to it, so any sensor that needs the facet can read it whatever probe left it. What
+does not fit is the probe's defect: the trial is the harness's failure (`facet`). So a fourth
+fuzzing tool is a probe that returns a `Campaign`, and nothing in ix changes. Any other facet is a
+mapping its probe and its sensors agree on.
 
 An adapter plugs in through gnx's registry, as every extension of a component does. A package declares
 its kind as data at the `ix.kind` entry point, and registers the adapter from its

@@ -1,12 +1,15 @@
-"""The ``command`` probe, and the ``exit-status`` sensor that reads what it leaves.
+"""The ``command`` probe, and the two sensors that read what it leaves: ``exit-status`` and
+``wall-time``.
 
 **A command is a check of the subject.** Applying the probe runs its ``command`` once, with
 the subject up: its options are filled as any probe's are (a factor's level, an option or a
 facet of the subject, ``{url}``), and it runs in ``cwd``, which the run resolves against the
 experiment's directory, in a process group of its own that ends when it finishes or
-overruns. It leaves the facet ``output``: ``{exit_code, stdout, stderr, truncated}``, each
-stream the last :data:`OUTPUT_LIMIT` bytes it wrote, as text, and ``truncated`` true when
-either wrote more. The ``exit-status`` sensor reads ``exit_code`` against its ``code``.
+overruns. It leaves the facet ``output``: ``{exit_code, stdout, stderr, truncated,
+duration_s}``, each stream the last :data:`~ix.adapters._out.processes.OUTPUT_LIMIT` bytes it
+wrote, as text, ``truncated`` true when either wrote more, and ``duration_s`` the seconds from
+starting it to its exit. ``exit-status`` reads ``exit_code`` against its ``code``, and
+``wall-time`` reads ``duration_s``.
 
 **Whose failure.** A command that cannot be started (its program is not there) and one that
 runs past its ``timeout`` are the harness's: the check showed nothing, so a ``check`` reads
@@ -16,11 +19,10 @@ any code, is an observation: what the code means is the sensor's to say.
 
 from __future__ import annotations
 
-import asyncio
 import os
 from typing import TYPE_CHECKING, Any
 
-from ix.adapters._out.processes import startable
+from ix.adapters._out.processes import run_to_end, startable
 from ix.extension import HarnessError, Sensed, duration_of
 
 if TYPE_CHECKING:
@@ -28,29 +30,9 @@ if TYPE_CHECKING:
 
     from ix.extension import Interaction, Launcher, Requirement, Target
 
-#: The most of each stream a trial keeps, in bytes: its end, where a check says what failed.
-OUTPUT_LIMIT = 64 * 1024
-
 #: How long past a command's ``timeout`` the run waits for the probe to give up, before it
 #: records a harness timeout of its own.
 BACKSTOP_S = 10.0
-
-#: How long a command that has finished, or overrun, has to end with its group.
-GRACE_S = 1.0
-
-
-async def _tail(stream: asyncio.StreamReader | None, limit: int) -> tuple[bytes, bool]:
-    """The last ``limit`` bytes of ``stream``, read to its end, and whether it held more."""
-    if stream is None:
-        return b"", False
-    kept = bytearray()
-    cut = False
-    while chunk := await stream.read(65536):
-        kept += chunk
-        if len(kept) > limit:
-            del kept[: len(kept) - limit]
-            cut = True
-    return bytes(kept), cut
 
 
 def _limit(options: Mapping[str, Any]) -> float:
@@ -83,40 +65,21 @@ class CommandProbe:
     async def apply(
         self, options: Mapping[str, Any], target: Target, *, seed: int
     ) -> Mapping[str, Mapping[str, Any]]:
-        argv = [str(part) for part in options["command"]]
-        limit = _limit(options)
         added = {str(key): str(value) for key, value in (options.get("env") or {}).items()}
-        try:
-            process = await self._launcher.start(
-                argv,
-                cwd=str(options["cwd"]),
-                env={**os.environ, **added},
-                stdin=asyncio.subprocess.DEVNULL,
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.PIPE,
-            )
-        except OSError as error:
-            raise HarnessError(
-                "not_started", f"{argv[0]!r} could not be started: {error}"
-            ) from error
-        try:
-            async with asyncio.timeout(limit):
-                (out, out_cut), (err, err_cut) = await asyncio.gather(
-                    _tail(process.stdout, OUTPUT_LIMIT), _tail(process.stderr, OUTPUT_LIMIT)
-                )
-                code = await process.wait()
-        except TimeoutError:
-            raise HarnessError(
-                "timeout", f"{argv[0]!r} ran past its timeout of {limit:g}s"
-            ) from None
-        finally:
-            await self._launcher.stop(process, grace_s=GRACE_S)
+        ended = await run_to_end(
+            self._launcher,
+            [str(part) for part in options["command"]],
+            cwd=str(options["cwd"]),
+            env={**os.environ, **added},
+            timeout_s=_limit(options),
+        )
         return {
             "output": {
-                "exit_code": code,
-                "stdout": out.decode("utf-8", errors="replace"),
-                "stderr": err.decode("utf-8", errors="replace"),
-                "truncated": out_cut or err_cut,
+                "exit_code": ended.code,
+                "stdout": ended.stdout,
+                "stderr": ended.stderr,
+                "truncated": ended.truncated,
+                "duration_s": ended.duration_s,
             }
         }
 
@@ -137,3 +100,15 @@ class ExitStatusSensor:
             values={"exited_ok": code == int(options["code"])},
             detail={"exit_code": code, "stderr": str(output.get("stderr", ""))[-400:]},
         )
+
+
+class WallTimeSensor:
+    """How long the command a probe ran took, from being started to exiting."""
+
+    def watch(self, target: Target, options: Mapping[str, Any]) -> None:
+        return None
+
+    async def sense(
+        self, interaction: Interaction, *, truth: Mapping[str, Any], options: Mapping[str, Any]
+    ) -> dict[str, float]:
+        return {"wall_time": float(interaction.observations["output"]["duration_s"]) * 1000}

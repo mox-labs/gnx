@@ -34,8 +34,8 @@ from ix.domain.schema import DeclarationFile
 # Changed requirement (ruling Q-CHECK): check, a predicate observed on every trial.
 # Changed requirement (Q-MUT): mutation-score and mutation-regress, data only.
 BUILT_IN = (
-    "characterize", "check", "compare", "evaluate", "mutation-regress", "mutation-score",
-    "regress",
+    "characterize", "check", "compare", "evaluate", "fuzz", "mutation-regress",
+    "mutation-score", "regress",
 )  # fmt: skip
 FORMS = {
     "superiority": "{variant} is better than {control} on {metric}",
@@ -230,7 +230,7 @@ class TestBuiltInGenres:
         # Its one design choice of its own: its trials do not overlap (the next test).
         assert regress.design == compare.design.model_copy(update={"overlap": "forbidden"})
 
-    def test_only_a_gates_trials_may_not_overlap(self, builtin_genres: Genres) -> None:
+    def test_which_genres_trials_may_not_overlap(self, builtin_genres: Genres) -> None:
         """Ruling X4 (record §27): regress forbids overlap until the live validation slice
         passes, since a gate is taken up mechanically and a confound it missed would ship;
         the other genres allow it and leave it to their kinds."""
@@ -239,6 +239,8 @@ class TestBuiltInGenres:
             "characterize": "allowed", "check": "allowed", "compare": "allowed",
             "evaluate": "allowed", "mutation-regress": "allowed", "mutation-score": "allowed",
             "regress": "forbidden",
+            # Campaigns side by side share the machine, so they are not independent.
+            "fuzz": "forbidden",
         }  # fmt: skip
         assert Genre.model_validate(_genre()).design.overlap == "allowed"
 
@@ -253,7 +255,8 @@ class TestBuiltInGenres:
         """Changed requirement: the designs said "provisional: pending the experimentation
         canon"; their methods are now checked by simulation (test_calibration.py)."""
         for genre in builtin_genres.genres.values():
-            assert "design record, 2026-10-19" in genre.design.note, genre.name
+            record = "2026-12-24" if genre.label == "fuzz" else "2026-10-19"
+            assert f"design record, {record}" in genre.design.note, genre.name
 
     def test_what_each_genre_asks_of_its_author(self, builtin_genres: Genres) -> None:
         asked = {g.label: g.author_must_set for g in builtin_genres.genres.values()}
@@ -262,6 +265,7 @@ class TestBuiltInGenres:
             "check": ("primary",),
             "compare": ("primary", "comparison", "margin (for non-inferiority, equivalence)"),
             "evaluate": ("primary", "threshold"),
+            "fuzz": ("primary",),
             "mutation-regress": ("primary", "margin"),
             "mutation-score": ("primary",),
             "regress": ("primary", "margin"),
@@ -285,12 +289,12 @@ class TestBuiltInGenres:
         not also plain English)."""
         acted_on = {
             *("process", "http", "agent-session"),
-            *("prompt", "http-load", "inspect-task", "mutant"),
+            *("prompt", "http-load", "inspect-sample", "mutant"),
             *("timing", "memory", "activation", "function-test", "usage", "judge"),
             *("test-suite", "mutant-kill"),
             *("k6", "compose", "kind"),
         }
-        in_prose = {"http", "http-load", "inspect-task", "function-test", "k6", "test-suite",
+        in_prose = {"http", "http-load", "inspect-sample", "function-test", "k6", "test-suite",
                     "mutant-kill"}  # fmt: skip
         prose_fields = {"question", "hypothesis_form", "guidance", "comparisons"}
 

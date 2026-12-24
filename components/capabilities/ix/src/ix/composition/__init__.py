@@ -93,6 +93,7 @@ from ix.domain.report import summary as summarize
 from ix.domain.run import cell_key, schedule
 from ix.extension import (
     AGENT_RUNTIME,
+    FACETS,
     JUDGE_MODELS,
     LAUNCHER,
     MODEL_RUNTIME,
@@ -561,6 +562,7 @@ class Root:
             environments=built("environment"),
             clock_ns=time.time_ns,
             kinds={name: kind for name, kind in declared.kinds.items() if name in kinds},
+            facets=FACETS,
             tracer=self._tracer,
         )
 
