@@ -44,7 +44,7 @@ and the sensor from the metric: `timing` provides `latency`.
 `ix plan` shows each value and where it came from, the decision first:
 
 ```
-delay-slower  compare (ix.v1.genre.compare)  plan 57c1630a6e64
+delay-slower  compare (ix.v1.genre.compare)  plan d4a6acc41d00
 Question:     Is a server that waits 50% longer per request faster than the one it would replace?
 Decides:      candidate is better than baseline on latency p50
 Comparison:   superiority

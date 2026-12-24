@@ -67,19 +67,22 @@ no option), and then with what its registration says it ``needs``, each a keywor
 
 **What ix needs of an option beyond its type** is metadata in the field's ``Annotated``:
 :class:`Prompt` (text sent to a model, and the placeholders the adapter fills in it),
-:class:`Files` (a path of the experiment's, digested), :class:`Within` (a program or a command,
-relative to the directory another option names), :class:`DefaultBy` (a default that follows
-another option), :class:`DefaultFrom` (a default that is the runtime's own), :class:`LeftOut`
-(what leaving the option out means) and :class:`Choices` (an open set, each with what it means).
-A field's ``description`` is what ix says the option is. :data:`Duration`, :data:`Seconds`,
-:data:`Rate`, :data:`Command` and :data:`Text` read what an author writes. A rule about several
-options is a ``model_validator(mode="after")`` that raises :func:`misfit` at one of them; it
-waits for the trial where an option holds a placeholder only a trial fills.
+:class:`Files` (a path of the experiment's, digested), :class:`Within` (relative to the
+directory another option names, as a command and the files it names are), :class:`DefaultBy`
+(a default that follows another option), :class:`DefaultFrom` (a default that is the runtime's
+own), :class:`LeftOut` (what leaving the option out means) and :class:`Choices` (an open set,
+each with what it means). A field's ``description`` is what ix says the option is. An option may
+itself be a model, or a mapping of names to one: what is said on the options inside holds there.
+:data:`Duration`, :data:`Seconds`, :data:`Rate`, :data:`Command` and :data:`Text` read what an
+author writes. A rule about several options is a ``model_validator(mode="after")`` that raises
+:func:`misfit` at one of them; it waits for the trial where an option holds a placeholder only a
+trial fills.
 
 An adapter's own role is one of the four ports (:class:`Subject`, :class:`Probe`,
 :class:`Sensor`, :class:`Environment`). What else it can say is a separate optional
 Protocol, read with ``isinstance`` and never by an attribute's name: :class:`Preflight`
-(what it needs of this host), :class:`Review` (what is wrong with how an entry is written),
+(what it needs of this host), :class:`Review` (what is wrong with how an entry is written, beside
+the sensors and the probes around it: their configs, and whether a sensor reads spans),
 :class:`StandIn` (the entry on a stand-in for a dry run), :class:`ModelCalls` (how many
 model calls a trial starts, which ``ix plan`` counts as work), :class:`SpanReader` (whether a
 sensor reads a trial's spans) and :class:`Liveness` (whether an environment is still up).

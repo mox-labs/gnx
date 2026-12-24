@@ -64,7 +64,7 @@ ix run examples/harness-integrity --exploratory
 many model calls it may start:
 
 ```
-harness-integrity  evaluate (ix.v1.genre.evaluate)  plan 29513f747303
+harness-integrity  evaluate (ix.v1.genre.evaluate)  plan 2d65f52d17bd
 Question:     Do the function-test and outcome sensors grade answers of known worth as they should?
 Decides:      canned has tests_passed >= 0.5
 Verdict:      holds / fails / inconclusive

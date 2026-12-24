@@ -745,7 +745,7 @@ class TestPlaceholders:
         examined = examine(evaluate_data, vocabulary)
         assert examined.problems == ()
         (warned,) = [w for w in examined.warnings if w.kind == "unbound_placeholder"]
-        assert (warned.path, warned.got) == ("environment.services", got)
+        assert (warned.path, warned.got) == ("environment.services.up.command", got)
         assert "sent as written" in warned.message
         evaluate_data["environment"]["services"]["up"]["command"] = ["sh", "-c", "echo ${HOME}"]
         examined = examine(evaluate_data, vocabulary)
@@ -812,8 +812,8 @@ class TestPlaceholders:
         self, evaluate_data: dict[str, Any], vocabulary: Vocabulary
     ) -> None:
         """A loop's ``prompt`` is filled by the loop each round (``{prompt}``,
-        ``{response}``); the config declares them, so they are not unbound. A loop is prompt
-        text, so ``{oops}``, which nothing fills, is a warning and sent as written."""
+        ``{response}``); the config declares them, so they are not unbound. It is prompt text,
+        so ``{oops}``, which nothing fills, is a warning and sent as written."""
         evaluate_data["subjects"]["catalog"]["loop"] = {
             "strategy": "self-review", "rounds": 2, "prompt": "{prompt} / {response} / {oops}",
         }  # fmt: skip
@@ -821,9 +821,44 @@ class TestPlaceholders:
         assert examined.problems == ()
         (warned,) = examined.warnings
         assert (warned.path, warned.kind, warned.got) == (
-            "subjects.catalog.loop", "unbound_placeholder", "oops",
+            "subjects.catalog.loop.prompt", "unbound_placeholder", "oops",
         )  # fmt: skip
         assert set(warned.allowed) >= {"prompt", "response", "failures", "until"}
+
+    def test_a_placeholder_in_a_loops_own_settings_is_filled_by_a_trial(
+        self, evaluate_data: dict[str, Any], vocabulary: Vocabulary, write_experiment: Write
+    ) -> None:
+        """Regression: only a loop's text is prompt text, and its ``rounds`` was refused for the
+        placeholder a service's binding fills."""
+        services = {"db": {"command": ["db"], "url": "http://127.0.0.1:1"}}
+        evaluate_data["environment"] = {"type": "process", "services": services}
+        loop = {"strategy": "self-review", "rounds": "{db.port}"}
+        evaluate_data["subjects"]["catalog"]["loop"] = loop
+        assert _found(evaluate_data, vocabulary) == set()
+        # The plan says that how many calls it makes waits too, and blames no adapter.
+        evaluate_data["subjects"]["catalog"]["runtime"] = "claude-sdk"
+        planned = ix.plan(write_experiment(evaluate_data))
+        assert planned.waits == ("subjects.catalog: loop.rounds",)
+        assert planned.work.uncounted == ("subjects.catalog (it waits for its trial)",)
+        loop["rounds"] = "{oops}"
+        assert _found(evaluate_data, vocabulary) == {
+            ("subjects.catalog.loop.rounds", "unbound_placeholder")
+        }
+
+    @pytest.mark.parametrize("prompt", ["", " \n"])
+    def test_a_prompt_that_asks_nothing_is_refused(
+        self, evaluate_data: dict[str, Any], write_experiment: Write, prompt: str
+    ) -> None:
+        """Regression: a probe file with no body was valid, and put an empty prompt."""
+        evaluate_data["probes"] = [{"id": "p", "type": "prompt", "prompt": prompt}]
+        inline = ix.validate(write_experiment(evaluate_data, "inline")).problems
+        assert [(p.path, p.kind) for p in inline] == [("probes.0.prompt", "option_invalid")]
+        del evaluate_data["probes"]
+        lab: Path = write_experiment(evaluate_data, "folder").parent
+        (lab / "probes").mkdir()
+        (lab / "probes" / "empty.md").write_text(f"---\n---\n{prompt}")
+        (found,) = ix.validate(lab).problems
+        assert (found.path, found.kind) == ("probes.empty.prompt", "option_invalid")
 
     def test_a_subject_is_reviewed_in_every_cell(
         self, evaluate_data: dict[str, Any], write_experiment: Write

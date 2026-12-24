@@ -171,8 +171,8 @@ def design_form(design: Design) -> dict[str, Any]:
     ``margin``, each metric's ``name``, ``unit``, ``direction``, ``shape``, ``judged``,
     ``bounds`` and ``flag``, each sensor's ``type``, ``metrics``, written ``options``,
     ``origin`` and ``confusion``, the types' ``defaults`` by entry, ``repeats``, ``seed``,
-    ``trials_in_flight``, ``order``, ``calibration``, the ``analysis`` (``id``,
-    ``params``), the ``verdict_form`` and the ``report`` sections. A value that is absent
+    ``trials_in_flight``, ``order``, ``calibration``, what trials ``shared``, the ``analysis``
+    (``id``, ``params``), the ``verdict_form`` and the ``report`` sections. A value that is absent
     (None) is left out, and a key a later version adds is left out when absent, so it moves
     no digest of a design that does not use it; any other change to the form is a new
     version. Not in it: the hypothesis sentences (rendered from the genre and the values
@@ -231,6 +231,7 @@ def design_form(design: Design) -> dict[str, Any]:
         trials_in_flight=design.trials_in_flight,
         order=design.order,
         calibration=design.calibration,
+        shared=list(design.shared),
         analysis={"id": design.analysis.id, "params": dict(design.analysis.params)},
         verdict_form=design.verdict_form,
         report=list(design.report),
@@ -344,10 +345,7 @@ def deviations(registered: Registration, current: Registration) -> tuple[Deviati
 
 def _contents(registered: tuple[Content, ...], current: tuple[Content, ...]) -> list[Deviation]:
     """Each file or folder that differs from what was frozen: its digest moved, it was
-    deleted or created, or the experiment stopped or started naming it. A registration that
-    froze no contents (written before ix recorded them) is not compared."""
-    if not registered:
-        return []
+    deleted or created, or the experiment stopped or started naming it."""
     was = {content.key: content for content in registered}
     now = {content.key: content for content in current}
     found: list[tuple[Content, str, str, str]] = []

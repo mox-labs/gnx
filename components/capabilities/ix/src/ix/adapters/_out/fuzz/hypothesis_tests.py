@@ -45,6 +45,7 @@ from ix.extension import (
     Campaign,
     Counterexample,
     Duration,
+    Files,
     HarnessError,
     Requirement,
     Within,
@@ -76,7 +77,7 @@ def _one_test(value: str) -> str:
 class PropertyConfig(Config):
     """The ``property`` probe's options."""
 
-    test: Annotated[str, AfterValidator(_one_test)] = Field(
+    test: Annotated[str, AfterValidator(_one_test), Files("::"), Within("cwd")] = Field(
         description="the one test, as pytest names it, relative to cwd: tests/test_x.py::test_y. "
         "A state machine is its TestCase: tests/test_x.py::TestStore::runTest"
     )

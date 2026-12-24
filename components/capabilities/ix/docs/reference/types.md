@@ -255,12 +255,16 @@ needs to know beyond those is metadata in the field's `Annotated`:
 | marker | says |
 |---|---|
 | `Prompt(fills=(...))` | the value is text sent to a model: a name nothing fills is sent as written, and warned of. `fills` are the placeholders the adapter fills in it itself |
-| `Files()` | it names a file or a folder of the experiment, or a list of them: digested as what was tested, and given to a probe or a sensor as a path that opens |
-| `Within(directory)` | it is a program or a command, relative to the directory another option names; each file it names is digested |
+| `Files(upto)` | it names a file or a folder of the experiment, or a list of them: digested as what was tested, and given to a probe or a sensor as a path that opens. `upto` ends the path where more follows it: `Files("@")` for `task.py@name` |
+| `Within(directory)` | it is relative to the directory another option names, or, for `probe.<option>`, an option of the probes. A command has each file it names digested; so has an option that is `Files` too, where a file is there |
 | `DefaultBy(option, {value: default})` | its default follows another option's value |
 | `DefaultFrom(options)` | left out, its value is the runtime's own, which one of `options` names |
 | `LeftOut(meaning)` | leaving it out is a behaviour rather than a value: what it means |
 | `Choices({value: meaning})` | an open set of values, each with what choosing it means |
+
+An option may itself be a model (`loop: LoopConfig | None`), or a mapping of names to one
+(`services: dict[str, ServiceConfig]`). Put the markers on the options inside it. A list of models is
+refused, and so is a model that is open.
 
 `Duration`, `Seconds`, `Rate`, `Command` and `Text` read the forms an author writes (`2m`,
 `600/m`). A rule about one option goes in its type; a rule about several is a

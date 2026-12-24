@@ -54,7 +54,6 @@ from typing import TYPE_CHECKING, Annotated, Any, Self
 from gnx.config import Config
 from pydantic import AfterValidator, Field, model_validator
 
-from ix.adapters._out.evaluators import READS_NO_SPANS, EvaluatorConfig
 from ix.adapters._out.inspect_side.read_inspect_task import digest_of
 from ix.adapters._out.processes import run_to_end, startable, without_secrets
 from ix.extension import (
@@ -145,7 +144,9 @@ class InspectConfig(Config):
         "model to grade uses grader; with none, Inspect lets the model under test grade itself, "
         "and that reading is refused",
     )
-    solver: Annotated[str | None, LeftOut("the task's own solver")] = Field(
+    solver: Annotated[
+        str | None, Files("@"), Within("probe.cwd"), LeftOut("the task's own solver")
+    ] = Field(
         default=None,
         description="a solver in place of the task's own, as Inspect names it: solvers.py@react, "
         "relative to the probe's cwd",
@@ -185,7 +186,7 @@ class InspectConfig(Config):
 class InspectSampleConfig(Config):
     """The ``inspect-sample`` probe's options."""
 
-    task: str = Field(
+    task: Annotated[str, Files("@"), Within("cwd")] = Field(
         description="the task, as Inspect names it: arith.py@sums, relative to cwd, or "
         "inspect_evals/gsm8k"
     )
@@ -284,15 +285,15 @@ class InspectSubject:
             problem(
                 around.path,
                 kind="type_unfit",
-                message=f"{sensor.config.evaluator} reads the spans of a session in ix's own "
-                "process, and Inspect runs in one of its own, so it would have none to read",
+                message=f"sensor {(name := sensor.type.rsplit('.', 1)[-1])} reads the spans of a "
+                "session in ix's own process, and Inspect runs in one of its own, so it would have "
+                "none to read",
                 fix="read the trial with inspect-score, tool-usage or an evaluator that reads no "
                 "spans, or put an agent-session under test",
-                got=sensor.config.evaluator,
+                got=name,
             )
             for sensor in around.sensors
-            if isinstance(sensor.config, EvaluatorConfig)
-            and sensor.config.evaluator not in READS_NO_SPANS
+            if sensor.reads_spans
         ]
 
     def model_calls(self) -> int:
