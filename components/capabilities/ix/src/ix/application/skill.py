@@ -2348,7 +2348,8 @@ Inspect alone: each trial starts Inspect again, which takes a second or two.
 {_yaml(INSPECT_EXAMPLE)}
 
 - **Subject `inspect`**: what is under test. `model` is required and named as Inspect names it;
-  `solver`, `generate`, `model_args`, `sandbox` change the rest. Compare two by one of these.
+  `solver`, `generate`, `max_retries`, `model_args`, `sandbox` change the rest. Compare two by one
+  of these.
 - **Probe `inspect-sample`**: one sample by its whole `id`. `task` is `file.py@task`, relative to
   `cwd`, or a registered name. It leaves `response` and `usage` too, so `text-match` and `usage`
   read it as they read an agent session; `usage` is the subject's calls alone, never a grader's.
@@ -2389,7 +2390,8 @@ The report flags a task that computes something over several epochs (`pass_at`) 
 dataset (`grouped`): ix runs a sample once a trial and combines trials its own way, so its numbers
 are not the ones Inspect prints for that task. `seed` reaches the provider only where the provider
 takes one. A sample with no id is known by its number; if the task shuffles without a seed the
-number means another question each time, and every trial says so (`sample_changed`).
+number means another question each time, and every trial says so (`sample_changed`); so does
+metadata that holds a time or a random id made as the task loads.
 """
 
 

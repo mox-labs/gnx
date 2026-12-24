@@ -14,7 +14,9 @@ import json
 import os
 import sys
 import time
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
+from threading import Thread
 from typing import TYPE_CHECKING, Any
 from unittest import mock
 
@@ -39,7 +41,7 @@ Write = Any  # the write_experiment fixture
 LOGS: dict[str, Any] = json.loads(
     (Path(__file__).parent / "data" / "inspect-logs.json").read_text()
 )
-ASKED = digest_of("2+0=?", "2")
+ASKED = digest_of({"input": "2+0=?", "target": "2"})
 MOCK = InspectConfig(model="mockllm/model")
 
 
@@ -49,12 +51,23 @@ def _log(name: str, **sample: Any) -> dict[str, Any]:
     return log
 
 
-def _facets(name: str, under: InspectConfig = MOCK, **sample: Any) -> dict[str, dict[str, Any]]:
-    log = _log(name, **sample)
+def _read(log: dict[str, Any], under: InspectConfig = MOCK, **more: Any) -> dict[str, Any]:
+    """The facets of the one sample ``log`` holds, which is the one that was asked for."""
     ran = log["samples"][0]
-    one_sample(log, ran["id"], digest_of(ran["input"], ran["target"]))
-    left = read_sample(log, ran, under, reducers=(), simulated=True)
+    held = {"digest": digest_of(_event(log, "sample_init")["sample"])}
+    one_sample(log, ran["id"], held)
+    left = read_sample(log, ran, under, held["digest"], **{"reducers": (), **more}, simulated=True)
     return {name: facet.document() for name, facet in left.items()}
+
+
+def _facets(name: str, under: InspectConfig = MOCK, **sample: Any) -> dict[str, dict[str, Any]]:
+    return _read(_log(name, **sample), under)
+
+
+def _event(log: dict[str, Any], kind: str, **having: Any) -> dict[str, Any]:
+    """The last event of ``kind`` in a log's sample that has what is given."""
+    events: list[dict[str, Any]] = log["samples"][0]["events"]
+    return [e for e in events if e["event"] == kind and having.items() <= e.items()][-1]
 
 
 def _sense(facets: Mapping[str, Any], **options: Any) -> Sensed:
@@ -96,6 +109,9 @@ class TestTheLog:
             ("scorer raised", HarnessError, "scorer_failed"),
             # Inspect does not say whether the provider or the request was at fault.
             ("model call failed", HarnessError, "model_call_failed"),
+            ("a failed call raised as another", HarnessError, "model_call_failed"),
+            # The solver went on without the call, and broke by itself.
+            ("a failed call caught", SubjectError, "solver_failed"),
         ],
     )
     def test_whose_failure_an_errored_sample_is(
@@ -104,6 +120,20 @@ class TestTheLog:
         with pytest.raises(whose) as failed:
             _facets(name)
         assert failed.value.reason == reason
+
+    def test_scoring_that_breaks_before_a_scorer_starts_is_not_the_solvers(self) -> None:
+        log = _log("scorer raised")
+        log["samples"][0]["events"].remove(_event(log, "span_begin", type="scorer"))
+        with pytest.raises(HarnessError) as failed:
+            _read(log)
+        assert failed.value.reason == "scorer_failed"
+
+    def test_a_sample_that_broke_before_it_began_is_the_harnesss(self) -> None:
+        """An image that cannot be fetched: the log does not say what the sample asked."""
+        log = _log("solver raised", events=[])
+        with pytest.raises(HarnessError) as failed:
+            one_sample(log, "s2", {"digest": ASKED})
+        assert failed.value.reason == "sample_failed"
 
     def test_a_sample_stopped_at_a_limit_is_scored_and_says_so(self) -> None:
         facets = _facets("stopped at a limit")
@@ -114,24 +144,62 @@ class TestTheLog:
         assert failed.value.reason == "limit"
 
     @pytest.mark.parametrize(
-        ("change", "reason"),
+        ("asked", "began", "reason"),
         [
-            ({"id": "s3"}, "not_one_sample"),
-            ({"input": "2+1=?"}, "sample_changed"),
-            ({"target": "3"}, "sample_changed"),
+            ("s3", {}, "not_one_sample"),
+            ("s2", {"input": "2+1=?"}, "sample_changed"),
+            ("s2", {"target": "3"}, "sample_changed"),
+            ("s2", {"choices": ["2", "3"]}, "sample_changed"),
         ],
     )
     def test_a_log_of_another_question_is_the_harnesss(
-        self, change: dict[str, Any], reason: str
+        self, asked: str, began: dict[str, Any], reason: str
     ) -> None:
+        log = _log("scored")
+        _event(log, "sample_init")["sample"].update(began)
         with pytest.raises(HarnessError) as failed:
-            one_sample(_log("scored", **change), "s2", ASKED)
+            one_sample(log, asked, {"digest": ASKED})
         assert failed.value.reason == reason
         several = _log("scored")
         several["samples"] *= 2
         with pytest.raises(HarnessError) as failed:
-            one_sample(several, "s2", ASKED)
+            one_sample(several, "s2", {"digest": ASKED})
         assert failed.value.reason == "not_one_sample"
+
+
+def _said(role: str = "user", **part: Any) -> dict[str, Any]:
+    content = [{"type": "text", "text": "what is it?"}, *([part] if part else [])]
+    return {"input": [{"role": role, "content": content}], "target": "A", "choices": ["1", "2"]}
+
+
+class TestTheDigest:
+    """What a sample is pinned by, and what tells a log of another one."""
+
+    @pytest.mark.parametrize(
+        ("one", "other"),
+        [
+            (_said(type="image", image="data:image/png;base64,AA=="),
+             _said(type="image", image="data:image/png;base64,AQ==")),
+            (_said(type="image", image="https://a/1.png"),
+             _said(type="image", image="https://a/2.png")),
+            (_said("user"), _said("system")),
+            (_said(), {**_said(), "choices": ["2", "1"]}),
+            (_said(), {**_said(), "target": "B"}),
+            (_said(), {**_said(), "files": {"a.csv": ""}}),
+            (_said(), {**_said(), "setup": "make data"}),
+            (_said(), {**_said(), "metadata": {"level": 5}}),
+        ],
+        ids=["image", "address", "role", "choices", "target", "files", "setup", "metadata"],
+    )  # fmt: skip
+    def test_two_samples_that_differ_have_two(
+        self, one: dict[str, Any], other: dict[str, Any]
+    ) -> None:
+        assert digest_of(one) != digest_of(other)
+
+    def test_what_inspect_makes_for_each_load_is_not_in_it(self) -> None:
+        one, other = _said(), _said()
+        one["input"][0]["id"], other["input"][0]["id"] = "Vg2CoMkm", "AayTXaRU"
+        assert digest_of(one) == digest_of(other)
 
 
 class TestTheScore:
@@ -168,12 +236,31 @@ class TestTheScore:
         graded["model_graded_qa"]["value"] = "C"
         with pytest.raises(ValueError, match="graded by the model under test"):
             _sense(_facets("graded itself", scores=graded), scorer="model_graded_qa")
+        # Whatever name the subject gives the model, the log shows who answered and who graded.
+        under = InspectConfig(model="mockllm/model-latest")
+        with pytest.raises(ValueError, match="graded by the model under test"):
+            _sense(_facets("graded itself", under, scores=graded), scorer="model_graded_qa")
+
+    def test_a_model_called_while_scoring_graded_whatever_the_log_does_not_tell_apart(self) -> None:
+        """A call beside the scorers, or in one whose name no score has: not known to be
+        another's, it makes each score a model's, and its tokens are never the subject's."""
+        renamed, beside = _log("graded by a grader"), _log("graded by a grader")
+        _event(renamed, "span_begin", type="scorer")["name"] = "theirs/model_graded_qa"
+        scorers = _event(beside, "span_begin", type="scorers")
+        _event(beside, "model")["span_id"] = scorers["id"]
+        for log in (renamed, beside):
+            facets = _read(log)
+            assert facets["usage"]["turns"] == 1 and facets["usage"]["tokens_input"] == 4
+            with pytest.raises(ValueError, match="called mockllm/other"):
+                _sense(facets, scorer="model_graded_qa", judged=False)
 
     @pytest.mark.parametrize(
         ("value", "why"),
         [
-            (float("nan"), "gave no score"),
-            (None, "gave no score"),
+            (float("nan"), "gave no score: its value is nan .timed out"),
+            (float("inf"), "gave no score: its value is inf .timed out"),
+            (None, "gave no score: its value is None .timed out"),
+            ("inf", "no single number"),
             ({"a": 1}, "no single number"),
             ([1, 0], "no single number"),
             ("mostly", "no single number"),
@@ -186,12 +273,16 @@ class TestTheScore:
         with pytest.raises(ValueError, match=why):
             _sense(facets)
 
+    def test_an_infinite_score_passes_nothing_whoever_left_it(self) -> None:
+        facets = _facets("scored")
+        facets["inspect_scores"]["scorers"]["match"]["value"] = float("inf")
+        with pytest.raises(ValueError, match="no single number"):
+            _sense(facets, scorer="match")
+
     def test_a_task_that_aggregates_its_own_way_is_flagged(self) -> None:
         log = _log("scored")
         log["eval"]["scorers"][0]["metrics"].append({"name": "inspect_ai/grouped"})
-        left = read_sample(log, log["samples"][0], MOCK, reducers=["mean", "pass_at_3"],
-                           simulated=True)  # fmt: skip
-        facets = {name: facet.document() for name, facet in left.items()}
+        facets = _read(log, reducers=["mean", "pass_at_3"])
         assert facets["inspect_scores"]["aggregates"] == ["pass_at_3", "grouped"]
         assert _sense(facets, scorer="match").values["inspect_aggregated"] is True
 
@@ -244,6 +335,16 @@ class TestValidate:
         judged = {"metric": "judged_inspect_passed"}
         found = self._kinds(write_experiment, sensors=sensors, primary=judged)
         assert ("primary.metric", "judged_gate") in found
+
+    def test_how_often_a_call_is_tried_again_is_said_in_one_place_and_frozen(
+        self, write_experiment: Write
+    ) -> None:
+        design = ix.resolve(write_experiment(_experiment()))
+        assert design.defaults["subjects.model"]["max_retries"] == 5
+        subject = {"type": "inspect", "model": "mockllm/model", "generate": {"max_retries": 2}}
+        assert self._kinds(write_experiment, subjects={"model": subject}) == {
+            ("subjects.model.generate", "option_invalid")
+        }
 
     def test_a_known_judge_cannot_be_said_to_be_none(self, write_experiment: Write) -> None:
         sensors = [{"type": "inspect-score", "scorer": "model_graded_qa", "judged": False}]
@@ -328,6 +429,8 @@ class TestTheCommand:
         generate = inspect.configs["--generate-config"]
         # Inspect retries without end unless told; and a seed is one a provider can take.
         assert generate == {"max_retries": 5, "seed": 1, "temperature": 0}
+        inspect.run({"model": "mockllm/model", "max_retries": 0})
+        assert inspect.configs["--generate-config"]["max_retries"] == 0
 
     def test_the_seed_and_the_time_the_file_gives_stand(self, tmp_path: Path) -> None:
         inspect = _Inspect(tmp_path, time_limit=30)
@@ -412,8 +515,10 @@ def test_a_program_stopped_early_is_first_interrupted(tmp_path: Path) -> None:
 INSPECT = os.environ.get("IX_TEST_INSPECT_PYTHON", "")
 
 TASKS = """
+import base64, pathlib
 from inspect_ai import Epochs, Task, task
 from inspect_ai.dataset import MemoryDataset, Sample
+from inspect_ai.model import ChatMessageSystem, ChatMessageUser, ContentImage, ContentText
 from inspect_ai.scorer import match, model_graded_qa
 from inspect_ai.solver import generate, solver
 
@@ -441,7 +546,44 @@ def shuffled():
     data = MemoryDataset([Sample(input=f"{n}", target=f"{n}") for n in range(500)])
     data.shuffle()
     return Task(dataset=data, solver=generate(), scorer=match())
+
+@solver
+def writes():
+    async def solve(state, generate):
+        state.metadata["seen"] = True
+        return await generate(state)
+    return solve
+
+def shown(image):
+    return [ChatMessageUser(content=[ContentText(text="what is it?"), ContentImage(image=image)])]
+
+@task
+def many(address):
+    pathlib.Path("a.png").write_bytes(b"an image")
+    data = "data:image/png;base64," + base64.b64encode(b"another").decode()
+    return Task(solver=writes(), scorer=match(), dataset=[
+        Sample(id="choices", input="2+2=?", choices=["3", "4"], target="B"),
+        Sample(id="files", input="hi", target="hi", files={"a.csv": "1,2"}, setup="echo hi",
+               metadata={"level": 1, "of": None, "odds": (0.5, float("nan"))}),
+        Sample(id="long", input="hi " * 200, target=["hi", "ho"]),
+        Sample(id="roles", input=[ChatMessageSystem(content="be brief " * 40),
+                                  ChatMessageUser(content="hi")], target="hi"),
+        Sample(id="named", input=shown("a.png"), target="a cat"),
+        Sample(id="inline", input=shown(data), target="a cat"),
+        Sample(id="fetched", input=shown(address), target="a cat"),
+    ])
 """
+
+
+class _Image(BaseHTTPRequestHandler):
+    def do_GET(self) -> None:
+        self.send_response(200)
+        self.send_header("Content-Type", "image/png")
+        self.end_headers()
+        self.wfile.write(b"a third image")
+
+    def log_message(self, *args: Any) -> None:
+        return None
 
 
 @pytest.mark.skipif(
@@ -489,6 +631,24 @@ class TestAgainstInspect:
         data = {"threshold": None} if changes.get("genre") == "characterize" else {}
         report = self._run(write_experiment, "refused", **data, **changes)
         assert {(f.owner, f.reason) for f in report.analysis.failures} == {(owner, reason)}
+
+    def test_the_sample_a_log_opens_with_is_the_one_the_task_held(
+        self, write_experiment: Write
+    ) -> None:
+        """Whatever is in it, wherever Inspect puts it in its log, and whatever the solver does
+        to it: a trial that was not told so would fail (``sample_changed``)."""
+        with HTTPServer(("127.0.0.1", 0), _Image) as served:
+            Thread(target=served.serve_forever, daemon=True).start()
+            address = f"http://127.0.0.1:{served.server_port}/a.png"
+            names = ["choices", "files", "long", "roles", "named", "inline", "fetched"]
+            probes = [{"id": name, "type": "inspect-sample", "task": "t.py@many", "sample": name,
+                       "task_args": {"address": address}} for name in names]  # fmt: skip
+            report = self._run(
+                write_experiment, "many", probes=probes, genre="check", threshold=None, repeats=1
+            )
+            served.shutdown()
+        assert report.analysis.failures == ()
+        assert report.trials.carried_out == len(names)
 
     def test_a_sample_the_task_does_not_have_is_said_before_the_run(
         self, write_experiment: Write

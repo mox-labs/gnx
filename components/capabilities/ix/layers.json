@@ -305,8 +305,12 @@
       ],
       "allow": [
         "__future__",
+        "base64",
+        "collections.abc",
         "hashlib",
         "json",
+        "math",
+        "os",
         "sys",
         "typing",
         "inspect_ai"

@@ -64,9 +64,9 @@ subjects, look at `Model calls` in the plan, then register and run. `--dry-run` 
 `inspect` subject: a task or a solver may name a model of its own, which ix cannot replace.
 
 **The subject is what is under test**: `model`, `solver`, `generate` (Inspect's generation settings),
-`model_args`, `sandbox`. Change one of them between two subjects. **The probe is the stimulus**: a
-task and one sample of it. Keep probes in a `probes/` folder, one file each, once there are more
-than a few.
+`max_retries`, `model_args`, `sandbox`. Change one of them between two subjects. **The probe is the
+stimulus**: a task and one sample of it. Keep probes in a `probes/` folder, one file each, once there
+are more than a few.
 
 ## Which score may decide
 
@@ -88,7 +88,8 @@ own with the name of one of Inspect's is taken for Inspect's until its log shows
 never counted as 0.
 
 **Name a grader.** A model-graded scorer asks for the role `grader`. With none, Inspect lets the
-model under test grade its own answer. ix refuses that reading. Give one:
+model under test grade its own answer. ix refuses that reading, and any by a model the subject itself
+called. Give one:
 
 ```yaml
 subjects:
@@ -112,12 +113,12 @@ minute to bring its sandbox down.
 
 | What happened | Whose |
 |---|---|
-| the solver raised | the subject's |
+| the solver raised, whether or not a call to a model had failed before | the subject's |
 | a limit was reached | no failure: the sample is scored as it stands, and `hit_limit` is true |
 | a limit was reached and nothing was scored | the subject's |
 | Inspect did not start, the task did not load, the sandbox did not come up | the harness's |
-| a scorer raised | the harness's |
-| a call to a model provider failed | the harness's: Inspect does not say if the provider or the request was at fault |
+| scoring raised | the harness's |
+| a call to a model provider failed, and that ended the sample | the harness's: Inspect does not say if the provider or the request was at fault |
 
 A harness failure is missing data. If a subject's hard samples are the ones that fail this way, the
 rest flatter it, so read the report's `Failures` before the verdict. `timeout` is given to Inspect as
@@ -129,10 +130,13 @@ scored and not lost.
 - **ix combines the trials, not Inspect.** A task may combine several epochs of a sample (`pass_at(3)`)
   or report a metric over its whole dataset (`grouped`). One sample run once cannot show either. The
   report flags such a task: its numbers here are ix's own.
-- **The same sample every time.** ix digests what a sample asks when the task is read, and a trial
+- **The same sample every time.** ix digests what a sample asks when the task is read (its input with
+  roles and images, its target, choices, setup, metadata and the names of its files), and a trial
   whose log asks something else is the harness's failure (`sample_changed`). A sample with no id has a
   number, and a task that shuffles with no seed gives another question under that number each time.
-  To pin a sample across runs, write the digest `ix plan` prints as the probe's `sample_digest`.
+  So does metadata that holds a time or a random id made when the task loads.
+  To pin a sample across runs, write the digest `ix plan` prints as the probe's `sample_digest`. What
+  a sample's files hold is not in it: list those as the probe's `files`.
 - **An id is one sample.** Inspect reads a comma as a list and `*?[` as a pattern. `ix validate` refuses
   both.
 - **The seed.** Each trial passes a seed of its own in `generate`. It reaches the model only where the

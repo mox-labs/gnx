@@ -32,8 +32,9 @@ say whether the provider or the request was at fault), a trial past its time.
 **A model that grades is a judge.** A scorer is read into ``judged_*`` metrics, which never
 decide, unless it is one of Inspect's that call no model or the sensor says ``judged: false``;
 and the log shows which models a scorer called, so one that called a model is never read as if
-it had not. Without a ``grader`` role Inspect lets the model under test grade itself, and that
-reading is refused.
+it had not; a call made while scoring, in no scorer that gave a score, counts for each that did.
+Without a ``grader`` role Inspect lets the model under test grade itself, and that reading is
+refused.
 """
 
 from __future__ import annotations
@@ -79,7 +80,7 @@ from ix.extension import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncIterator, Mapping, Sequence
+    from collections.abc import AsyncIterator, Collection, Mapping, Sequence
 
     from gnx.problems import Problem
 
@@ -114,6 +115,12 @@ START_S = 300.0
 TEARDOWN_S = 60.0
 
 _AMBIENT = "INSPECT_EVAL_"
+
+
+def _without_retries(value: dict[str, Any]) -> dict[str, Any]:
+    if "max_retries" in value:
+        raise ValueError("max_retries is an option of its own, beside generate: write it there")
+    return value
 
 
 def _one_id(value: str) -> str:
@@ -151,11 +158,17 @@ class InspectConfig(Config):
         "relative to the probe's cwd",
     )
     solver_args: dict[str, Any] = Field(default={}, description="the solver's arguments")
-    generate: dict[str, Any] = Field(
+    generate: Annotated[dict[str, Any], AfterValidator(_without_retries)] = Field(
         default={},
         description="Inspect's generation settings, by its names: {temperature: 0, max_tokens: "
         "1024}. ix adds seed, drawn from the trial's (a provider that takes no seed ignores it), "
-        "and max_retries: 5, unless they are given",
+        "unless it is given",
+    )
+    max_retries: int = Field(
+        default=5,
+        ge=0,
+        description="how many times Inspect makes a failed call to a model again; left to itself "
+        "it tries without end",
     )
     sandbox: Annotated[
         str | None, LeftOut("the sandbox the task or its sample names; local is refused")
@@ -408,10 +421,17 @@ class InspectSampleProbe:
                     f"inspect exited {ended.code} and wrote {len(found)} logs, not one: {said}",
                 )
             log = json.loads(found[0].read_text(encoding="utf-8"))
-        ran = one_sample(log, config.sample, sample["digest"])
+        ran = one_sample(log, config.sample, sample)
         for held in (ran, log["eval"]):  # what it ran in, whatever was read of the task
             _refuse_local(under, (held.get("sandbox") or {}).get("type"))
-        return read_sample(log, ran, under, reducers=task["reducers"], simulated=target.simulated)
+        return read_sample(
+            log,
+            ran,
+            under,
+            sample["digest"],
+            reducers=task["reducers"],
+            simulated=target.simulated,
+        )
 
 
 def _task(config: InspectSampleConfig) -> dict[str, Any]:
@@ -491,8 +511,11 @@ def _arguments(
 
     own = task["time_limit"]
     time_limit = config.timeout if own is None else min(own, config.timeout)
-    # Inspect retries a call without end unless it is told how often.
-    generate = {"max_retries": 5, "seed": seed % (2**31 - 1) + 1, **under.generate}
+    generate = {
+        "max_retries": under.max_retries,
+        "seed": seed % (2**31 - 1) + 1,
+        **under.generate,
+    }
     roles = [
         ["--model-role", f"{role}={model if isinstance(model, str) else json.dumps(model)}"]
         for role, model in under.model_roles.items()
@@ -516,10 +539,10 @@ def _arguments(
 # --- reading a log ---
 
 
-def one_sample(log: Mapping[str, Any], asked: str, digest: str) -> dict[str, Any]:
-    """The one sample a log holds, once it is the one asked for and was run to its end. Raises
-    :class:`HarnessError` or :class:`SubjectError` when it was not (whose: the module's
-    docstring)."""
+def one_sample(log: Mapping[str, Any], asked: str, held: Mapping[str, Any]) -> dict[str, Any]:
+    """The one sample a log holds, once it is the one asked for, asks what the task ``held``
+    beforehand, and was run to its end. Raises :class:`HarnessError` or :class:`SubjectError`
+    when it was not (whose: the module's docstring)."""
     samples = log.get("samples") or []
     if len(samples) != 1 or str(samples[0]["id"]) != asked:
         ids = ", ".join(str(sample["id"]) for sample in samples) or "none"
@@ -530,12 +553,17 @@ def one_sample(log: Mapping[str, Any], asked: str, digest: str) -> dict[str, Any
             + (f": {without_secrets(why)}" if why else ""),
         )
     sample: dict[str, Any] = samples[0]
-    found = digest_of(sample["input"], sample["target"])
-    if found != digest:
+    # As it was when it began: a solver may write to the metadata the log ends with.
+    began = next((e["sample"] for e in sample["events"] if e["event"] == "sample_init"), None)
+    if began is None:
+        raise _errored(sample)
+    found = digest_of(began, sample.get("attachments"), held.get("addresses", ()))
+    if found != held["digest"]:
         raise HarnessError(
             "sample_changed",
             f"sample {asked} asked something else than when the task was read ({found}, not "
-            f"{digest}): give the samples ids, or seed the shuffle",
+            f"{held['digest']}): give the samples ids, seed the shuffle, or leave out of its "
+            "metadata what changes at each load",
         )
     if sample.get("error"):
         raise _errored(sample)
@@ -547,13 +575,17 @@ def one_sample(log: Mapping[str, Any], asked: str, digest: str) -> dict[str, Any
 
 
 def _errored(sample: Mapping[str, Any]) -> TrialError:
-    """Whose failure an errored sample is, by where its events stop."""
-    said = without_secrets(str(sample["error"].get("message", "")))[:600]
+    """Whose failure an errored sample is, by where its events stop. A failed call to a model
+    ended it when the error is the call's own, or was raised while handling another."""
+    error = sample.get("error") or {}
+    message, trace = str(error.get("message", "")), str(error.get("traceback", ""))
+    said = without_secrets(message)[:600]
     begun = {event.get("type") for event in sample["events"] if event["event"] == "span_begin"}
     called = [event for event in sample["events"] if event["event"] == "model"]
-    if "scorer" in begun:
-        return HarnessError("scorer_failed", f"a scorer raised: {said}")
-    if called and called[-1].get("error"):
+    failed = called[-1].get("error") if called else None
+    if "scorers" in begun:
+        return HarnessError("scorer_failed", f"scoring failed: {said}")
+    if failed and (failed == message or "above exception" in trace):
         return HarnessError("model_call_failed", f"a call to {called[-1]['model']} failed: {said}")
     if "solver" in begun:
         return SubjectError("solver_failed", f"the solver raised: {said}")
@@ -561,12 +593,13 @@ def _errored(sample: Mapping[str, Any]) -> TrialError:
 
 
 def _scorers(events: Sequence[Mapping[str, Any]]) -> list[tuple[str | None, Mapping[str, Any]]]:
-    """Each model call, with the name of the scorer it was made in; None for the subject's."""
+    """Each model call, with the name of the span it was made in while scoring, a scorer's
+    unless it was made beside them; None for the subject's."""
     spans = {event["id"]: event for event in events if event["event"] == "span_begin"}
 
     def inside(span: str | None) -> str | None:
         while span is not None and (begun := spans.get(span)) is not None:
-            if begun.get("type") == "scorer":
+            if begun.get("type") in ("scorer", "scorers"):
                 return str(begun["name"])
             span = begun.get("parent_id")
         return None
@@ -578,6 +611,7 @@ def read_sample(
     log: Mapping[str, Any],
     sample: Mapping[str, Any],
     under: InspectConfig,
+    digest: str,
     *,
     reducers: Sequence[str],
     simulated: bool,
@@ -587,6 +621,8 @@ def read_sample(
     calls = _scorers(sample["events"])
     own = [call for scorer, call in calls if scorer is None]
     used = [(call.get("output") or {}).get("usage") or {} for call in own]
+    scores = sample.get("scores") or {}
+    subjects = {under.model, *(str(call["model"]) for call in own)}
 
     def total(key: str) -> int:
         return sum(int(usage.get(key) or 0) for usage in used)
@@ -627,14 +663,18 @@ def read_sample(
             simulated=simulated,
         ),
         "inspect_scores": InspectScores(
-            sample_digest=digest_of(asked, sample["target"]),
+            sample_digest=digest,
             scorers={
                 name: _score(
                     score,
-                    [str(call["model"]) for scorer, call in calls if scorer == name],
-                    under,
+                    [
+                        str(call["model"])
+                        for scorer, call in calls
+                        if scorer == name or (scorer is not None and scorer not in scores)
+                    ],
+                    () if GRADER in under.model_roles else subjects,
                 )
-                for name, score in (sample.get("scores") or {}).items()
+                for name, score in scores.items()
             },
             aggregates=(*(r for r in reducers if r != "mean"), *_over_a_dataset(log)),
         ),
@@ -642,19 +682,19 @@ def read_sample(
 
 
 def _score(
-    score: Mapping[str, Any], graded_by: Sequence[str], under: InspectConfig
+    score: Mapping[str, Any], graded_by: Sequence[str], subjects: Collection[str]
 ) -> InspectScore:
+    """One scorer's score. ``subjects`` are the models that would grade themselves."""
     value = score.get("value")
-    none = value is None or (isinstance(value, float) and math.isnan(value))
+    none = value is None or (isinstance(value, float) and not math.isfinite(value))
+    why = str(score.get("reason") or score.get("explanation") or "no reason given")[:600]
     return InspectScore(
         value=None if none else value,
-        unscored=str(score.get("reason") or score.get("explanation") or "no reason given")[:600]
-        if none
-        else "",
+        unscored=f"its value is {value} ({why})" if none else "",
         answer=score.get("answer"),
         explanation=score.get("explanation"),
         graded_by=tuple(dict.fromkeys(graded_by)),
-        self_graded=under.model in graded_by and GRADER not in under.model_roles,
+        self_graded=not set(graded_by).isdisjoint(subjects),
     )
 
 
@@ -674,20 +714,17 @@ def _over_a_dataset(log: Mapping[str, Any]) -> list[str]:
 
 def _number(value: Any) -> float:
     """A score as Inspect's own ``value_to_float`` reads it. Raises :class:`ValueError` for one
-    that is no number, which Inspect counts as 0 and is no reading here."""
-    if isinstance(value, bool | int | float):
-        return float(value)
+    that is no finite number, which Inspect counts as 0 or as itself and is no reading here."""
+    known = {"C": 1.0, "P": 0.5, "I": 0.0, "N": 0.0}
+    said = {"yes": 1.0, "true": 1.0, "no": 0.0, "false": 0.0}
     if isinstance(value, str):
-        known = {"C": 1.0, "P": 0.5, "I": 0.0, "N": 0.0}
-        said = {"yes": 1.0, "true": 1.0, "no": 0.0, "false": 0.0}
-        if value in known or value.lower() in said:
-            return known.get(value, said.get(value.lower(), 0.0))
-        try:
-            number = float(value)
-        except ValueError:
-            number = math.nan
-        if math.isfinite(number):
-            return number
+        value = known.get(value, said.get(value.lower(), value))
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        number = math.nan
+    if math.isfinite(number):
+        return number
     raise ValueError(
         f"the score is {str(value)[:200]!r}, which is no single number: score one with a scorer "
         "that gives a number, a truth value, or C, P, I or N"

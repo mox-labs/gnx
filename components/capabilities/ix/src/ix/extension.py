@@ -420,8 +420,8 @@ class InspectScore(Record):
     explanation: str | None = None
     #: The models that were called while it scored: one that calls a model is a judge.
     graded_by: tuple[str, ...] = ()
-    #: Whether the model under test graded itself: it scored on that model, and the subject
-    #: names no ``grader`` role.
+    #: Whether the model under test graded itself: a model the subject called scored it, and the
+    #: subject names no ``grader`` role.
     self_graded: bool = False
 
 

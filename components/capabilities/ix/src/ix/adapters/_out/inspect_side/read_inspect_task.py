@@ -9,37 +9,91 @@ the same sample in a log are digested by one function; Inspect is imported only 
 is run.
 
 Loading a task by its name is ``inspect_ai._eval.loader``'s: Inspect publishes no other way,
-and it is the function ``inspect eval`` calls.
+and it is the function ``inspect eval`` calls. A sample is digested as the function that writes a
+log writes it, so that the one in a log is the same to the last field.
 """
 
 from __future__ import annotations
 
+import base64
 import hashlib
 import json
+import math
+import os
 import sys
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from collections.abc import Mapping, Sequence
+
+#: What a message holds beside text, by the type of the part, which is also the key that holds
+#: its data or its address.
+MEDIA = ("image", "audio", "video", "document")
 
 
-def _text(content: Any) -> str:
-    """The text of an input, a target or a message's content, as a log writes it."""
-    if isinstance(content, str):
-        return content
-    if isinstance(content, dict):
-        return str(content["text"]) if "text" in content else _text(content.get("content", ""))
-    if isinstance(content, (list, tuple)):
-        return "\n".join(_text(item) for item in content)
-    return str(content)
+def _media(asked: Any) -> list[dict[str, Any]]:
+    """The parts of an input's messages that are not text."""
+    contents = [] if isinstance(asked, str) else [message["content"] for message in asked]
+    parts = [part for said in contents if not isinstance(said, str) for part in said]
+    return [part for part in parts if part["type"] in MEDIA]
 
 
-def digest_of(asked: Any, target: Any) -> str:
-    """The digest of what a sample asks: the text of its input and of its target."""
-    said = json.dumps([_text(asked), _text(target)], ensure_ascii=False)
-    return f"sha256:{hashlib.sha256(said.encode('utf-8')).hexdigest()}"
+def digest_of(
+    sample: Mapping[str, Any],
+    aside: Mapping[str, str] | None = None,
+    addresses: Sequence[str | None] = (),
+) -> str:
+    """The digest of what a sample asks: its input whole (roles, images), its target, choices,
+    setup and metadata, and the names of its files, whose content no log keeps.
+
+    A log opens with the same sample, but has long text ``aside``, and an image's data where the
+    task gave its address. ``addresses`` are those only a request would read, so that no digest of
+    the task could be over their data: one for each image or other medium, None for the rest."""
+
+    def whole(value: Any) -> Any:
+        if isinstance(value, str):
+            return (aside or {}).get(value.removeprefix("attachment://"), value)
+        if isinstance(value, dict):
+            return {key: whole(one) for key, one in value.items()}
+        if isinstance(value, list):
+            return [whole(one) for one in value]
+        # Inspect writes a NaN as itself in a log's events, and as null elsewhere.
+        return None if isinstance(value, float) and not math.isfinite(value) else value
+
+    asks = {key: whole(sample.get(key)) for key in ("target", "choices", "setup", "metadata")}
+    asked = whole(sample["input"])
+    given = dict(enumerate(addresses))
+    for at, part in enumerate(_media(asked)):
+        held = part[part["type"]]
+        # Inspect works out what kind of data it is once it has read it.
+        part.pop("mime_type", None)
+        part[part["type"]] = given.get(at) or (held.partition(",")[2] if _is_data(held) else held)
+    if not isinstance(asked, str):  # each load gives a message another id
+        asked = [{**message, "id": None} for message in asked]
+    said = json.dumps([asked, asks, sorted(sample.get("files") or ())], sort_keys=True)
+    return f"sha256:{hashlib.sha256(said.encode()).hexdigest()}"
 
 
-def _plain(asked: Any) -> Any:
-    """An input as a log writes it: text, or its messages as mappings."""
-    return asked if isinstance(asked, str) else [message.model_dump() for message in asked]
+def _is_data(held: str) -> bool:
+    return held.startswith("data:")
+
+
+def _asks(sample: Any) -> dict[str, Any]:
+    """The digest of a sample a task holds, over the data of each image or other medium that is
+    in a file, as Inspect reads it when the sample begins; and the ``addresses`` of the others."""
+    from inspect_ai._util.json import to_json_str_safe
+
+    held = json.loads(to_json_str_safe(sample))
+    media = _media(held["input"])
+    for part in media:
+        if os.path.isfile(name := part[part["type"]]):
+            with open(name, "rb") as file:
+                part[part["type"]] = f"data:,{base64.b64encode(file.read()).decode()}"
+    named = [part[part["type"]] for part in media]
+    return {
+        "digest": digest_of(held),
+        "addresses": [None if _is_data(name) else name for name in named],
+    }
 
 
 def read(spec: str, arguments: dict[str, Any]) -> dict[str, Any]:
@@ -57,7 +111,7 @@ def read(spec: str, arguments: dict[str, Any]) -> dict[str, Any]:
         sandbox = task.sandbox or sample.sandbox
         samples[str(sample.id if sample.id is not None else number)] = {
             "sandbox": sandbox.type if sandbox else None,
-            "digest": digest_of(_plain(sample.input), sample.target),
+            **_asks(sample),
         }
     return {
         "samples": samples,
