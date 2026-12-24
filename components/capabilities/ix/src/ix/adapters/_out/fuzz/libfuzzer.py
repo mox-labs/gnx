@@ -11,11 +11,14 @@ corpus shared by two campaigns would start the second where the first ended. So 
 the target itself and never ``cargo fuzz run``, which builds it, looks for its project in the
 directory it is started in, and keeps a corpus there.
 
+An input that broke the target is run again in directories of its own, away from what the search
+left behind, and broke it again when the run failed once it had said ``Running: <file>``.
+
 An input is bytes, so it is kept as a file, named by its hash as libFuzzer names it, under
 ``.ix/artifacts`` in ``cwd``, where it is once the campaign's directory is gone.
 
 Whose failure: a target that ends in an error and writes no input is the harness's, and so is a
-run that says of no input that it tried it.
+run that says of no input that it tried it, and one that ends before it runs an input again.
 """
 
 from __future__ import annotations
@@ -183,13 +186,22 @@ class FuzzTargetProbe:
             for file in inputs:
 
                 async def replay(file: Path = file) -> bool:
-                    again = await run_to_end(
-                        self._launcher,
-                        config.on(file),
-                        cwd=str(own),
-                        env=env,
-                        timeout_s=config.timeout,
-                    )
+                    with scratch(seed) as (apart, env):
+                        again = await run_to_end(
+                            self._launcher,
+                            config.on(file),
+                            cwd=str(apart),
+                            env=env,
+                            timeout_s=config.timeout,
+                        )
+                    # Said first, so it is cut from an output too long to be a start that failed.
+                    said = again.truncated or f"Running: {file}" in again.stderr + again.stdout
+                    if not said:
+                        raise HarnessError(
+                            "replay_failed",
+                            f"{config.command[0]} exited {again.code} and did not say it ran "
+                            f"{file.name} again: {clipped(again.stderr[-600:])}",
+                        )
                     return again.code != 0
 
                 broken = await fails_again(replay)

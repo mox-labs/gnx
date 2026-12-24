@@ -3,13 +3,14 @@ and pytest.
 
 The campaign runs in a fresh copy of ``cwd``, so a test that writes beside the code leaves
 nothing for the next one, under ix's pytest plugin (``plugin/ix_property_campaign.py``), which
-makes the seed, the number of examples and the example database this campaign's and reports what
-Hypothesis saw through its observability interface, never its terminal text.
+makes the seed, the number of examples, the phases and the example database this campaign's and
+reports what Hypothesis saw through its observability interface, never its terminal text.
 
 Hypothesis shrinks what it finds. Each failing input is then run again alone, several times,
-each in a new process, by the blob ``@reproduce_failure`` takes: that is what the report tells a
-person to do, so what it tells has been done. A failure Hypothesis itself calls flaky is not run
-again: it has already passed on the same input.
+each in a new process and a fresh copy, by the blob ``@reproduce_failure`` takes: that is what
+the report tells a person to do, so what it tells has been done. An input that fails only on what
+the search left behind therefore does not fail again. A failure Hypothesis itself calls flaky is
+not run again: it has already passed on the same input.
 
 Whose failure: a test that could not be collected, that is not a Hypothesis test, that was
 skipped, or that failed for a reason of Hypothesis's own (a health check) or in a fixture is the
@@ -98,8 +99,8 @@ class PropertyConfig(Config):
         default=1000,
         ge=1,
         description="the campaign's effort: how many inputs Hypothesis makes, whatever the "
-        "test's own settings say. The seed is the trial's; the example database and derandomize "
-        "are off",
+        "test's own settings say. The seed is the trial's, every phase is on, and the example "
+        "database and derandomize are off",
     )
     timeout: Duration = Field(
         default=600.0,
@@ -156,8 +157,61 @@ class PropertyProbe:
 
     async def _campaign(self, seed: int) -> dict[str, Campaign]:
         config = self._config
+        seen = await self._pytest(seed)
+        failing = seen["failing"]
+        if not failing and seen["outcome"] == "failed" and seen["examples"]:
+            # Tried before any search, and an older Hypothesis does not report it.
+            failing = [
+                {
+                    "input": f"an @example of {config.test}",
+                    "failure": f"{seen['error']}: {seen['message']}",
+                    "decorator": "",
+                }
+            ]
+        flaky = seen["outcome"] == "unsound" and str(seen["error"]).startswith("Flaky")
+        once = failing or ([seen["last_failing"]] if seen["last_failing"] else [])
+        if once and (flaky or (not failing and seen["outcome"] == "unsound")):
+            # It failed while searching, and not when Hypothesis ran it again.
+            found = [_counterexample(one, config, seed, repeated=False) for one in once]
+        elif not failing and seen["outcome"] != "passed":
+            raise HarnessError(
+                "campaign_failed",
+                f"{config.test} did not run as a campaign ({seen['outcome']}): "
+                f"{seen['error']}: {clipped(seen['message'], 600)}",
+            )
+        elif not seen["tried"] and not failing:
+            raise HarnessError("no_inputs", f"Hypothesis made no input that reached {config.test}")
+        else:
+            found = []
+            for one in failing:
+
+                async def replay(blob: Sequence[str] = _blob(one)) -> bool:
+                    again = await self._pytest(seed, replay=blob)
+                    if again["outcome"] not in ("passed", "failed", "unsound"):
+                        raise HarnessError(
+                            "replay_failed",
+                            f"a failing input could not be run again ({again['outcome']})",
+                        )
+                    return bool(again["outcome"] == "failed")
+
+                found.append(_counterexample(one, config, seed, repeated=await fails_again(replay)))
+        return record(
+            tool="hypothesis",
+            version=seen["hypothesis"],
+            seed=seed,
+            inputs_tried=seen["tried"],
+            distinct_failures=len({one.key for one in found}),
+            counterexamples=found,
+        )
+
+    async def _pytest(self, seed: int, replay: Sequence[str] | None = None) -> dict[str, Any]:
+        """Run the test once, in a copy of the project and a temporary directory of its own, and
+        return what ix's plugin saw, without the copy's path. Raises :class:`HarnessError` when it
+        saw no test, more than one, or one that is not Hypothesis's."""
+        config = self._config
+        pytest = [config.program, "-m", "pytest", "-p", PLUGIN, "-p", "no:cacheprovider"]
         with scratch(seed) as (own, env):
-            tree = own / "tree"
+            tree, report = own / "tree", own / "report.json"
             await asyncio.to_thread(
                 shutil.copytree,
                 config.cwd,
@@ -165,91 +219,30 @@ class PropertyProbe:
                 symlinks=True,
                 ignore=shutil.ignore_patterns(*config.exclude.split()),
             )
-            seen = await self._pytest(own, env, seed)
-            failing = seen["failing"]
-            if not failing and seen["outcome"] == "failed" and seen["examples"]:
-                # Tried before any search, and an older Hypothesis does not report it.
-                failing = [
-                    {
-                        "input": f"an @example of {config.test}",
-                        "failure": f"{seen['error']}: {seen['message']}",
-                        "decorator": "",
-                    }
-                ]
-            flaky = seen["outcome"] == "unsound" and str(seen["error"]).startswith("Flaky")
-            once = failing or ([seen["last_failing"]] if seen["last_failing"] else [])
-            if once and (flaky or (not failing and seen["outcome"] == "unsound")):
-                # It failed while searching, and not when Hypothesis ran it again.
-                found = [_counterexample(one, config, own, seed, repeated=False) for one in once]
-            elif not failing and seen["outcome"] != "passed":
-                raise HarnessError(
-                    "campaign_failed",
-                    f"{config.test} did not run as a campaign ({seen['outcome']}): "
-                    f"{seen['error']}: {clipped(seen['message'], 600)}",
-                )
-            elif not seen["tried"] and not failing:
-                raise HarnessError("no_inputs", f"no input reached {config.test}")
-            else:
-                found = []
-                for one in failing:
-
-                    async def replay(blob: Sequence[str] = _blob(one)) -> bool:
-                        again = await self._pytest(own, env, seed, replay=blob)
-                        if again["outcome"] not in ("passed", "failed", "unsound"):
-                            raise HarnessError(
-                                "replay_failed",
-                                f"a failing input could not be run again ({again['outcome']})",
-                            )
-                        return bool(again["outcome"] == "failed")
-
-                    found.append(
-                        _counterexample(one, config, own, seed, repeated=await fails_again(replay))
-                    )
-        return record(
-            tool="hypothesis",
-            version=seen["hypothesis"],
-            seed=seed,
-            inputs_tried=seen["tried"] or None,
-            distinct_failures=len({one.key for one in found}),
-            counterexamples=found,
-        )
-
-    async def _pytest(
-        self,
-        own: Path,
-        env: Mapping[str, str],
-        seed: int,
-        replay: Sequence[str] | None = None,
-    ) -> dict[str, Any]:
-        """Run the test once in the campaign's copy, and return what ix's plugin saw. Raises
-        :class:`HarnessError` when it saw no test, more than one, or one that is not
-        Hypothesis's."""
-        config = self._config
-        report = own / "report.json"
-        report.unlink(missing_ok=True)
-        asked = {
-            "report": str(report),
-            "seed": seed,
-            "max_examples": config.max_examples,
-            "replay": replay,
-        }
-        path = os.pathsep.join(filter(None, [str(PLUGIN_DIR), env.get("PYTHONPATH", "")]))
-        ended = await run_to_end(
-            self._launcher,
-            [config.program, "-m", "pytest", "-p", PLUGIN, "-p", "no:cacheprovider", config.test],
-            cwd=str(own / "tree"),
-            env={
-                **env,
-                "PYTHONPATH": path,
-                "PYTHONDONTWRITEBYTECODE": "1",
-                "HYPOTHESIS_STORAGE_DIRECTORY": str(own / "hypothesis"),
-                "IX_PROPERTY": json.dumps(asked),
-            },
-            timeout_s=config.timeout,
-        )
-        seen: dict[str, Any] = (
-            json.loads(report.read_text(encoding="utf-8")) if report.is_file() else {"tests": []}
-        )
+            asked = {
+                "report": str(report),
+                "seed": seed,
+                "max_examples": config.max_examples,
+                "replay": replay,
+            }
+            path = os.pathsep.join(filter(None, [str(PLUGIN_DIR), env.get("PYTHONPATH", "")]))
+            ended = await run_to_end(
+                self._launcher,
+                [*pytest, config.test],
+                cwd=str(tree),
+                env={
+                    **env,
+                    "PYTHONPATH": path,
+                    "PYTHONDONTWRITEBYTECODE": "1",
+                    "HYPOTHESIS_STORAGE_DIRECTORY": str(own / "hypothesis"),
+                    "IX_PROPERTY": json.dumps(asked),
+                },
+                timeout_s=config.timeout,
+            )
+            said = report.read_text(encoding="utf-8") if report.is_file() else '{"tests": []}'
+            for copied in (os.path.realpath(tree), str(tree)):
+                said = said.replace(json.dumps(f"{copied}/")[1:-1], "")
+        seen: dict[str, Any] = json.loads(said)
         tests = seen["tests"]
         if len(tests) != 1:
             said = clipped((ended.stderr or ended.stdout).strip()[-1000:])
@@ -301,13 +294,11 @@ def _blob(failing: Mapping[str, Any]) -> list[str]:
 
 
 def _counterexample(
-    failing: Mapping[str, Any], config: PropertyConfig, own: Path, seed: int, *, repeated: bool
+    failing: Mapping[str, Any], config: PropertyConfig, seed: int, *, repeated: bool
 ) -> Counterexample:
     """A failing input as a person reads it. Two are the same failure when they raise the same
     exception at the same place, which is how Hypothesis tells them apart."""
     failure = failing["failure"]
-    for tree in (os.path.realpath(own / "tree"), str(own / "tree")):
-        failure = failure.replace(f"{tree}/", "")
     called = " ".join(failing["input"].split())
     command = shlex.join([config.python, "-m", "pytest", config.test])
     command = f"cd {shlex.quote(os.path.normpath(config.cwd))} && PYTHONHASHSEED={seed} {command}"

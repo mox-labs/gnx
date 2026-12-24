@@ -9,9 +9,13 @@ for a failing ``@example``.
 
 **The campaign is ix's, whatever the test or its profile says.** Its seed is the trial's, its
 example database is off, and ``derandomize`` is off: Hypothesis turns it on by itself where the
-variable ``CI`` is set, and every campaign would then try the same inputs. A deadline is kept
-only where the test sets its settings itself, since Hypothesis's default of 200 ms fails a slow
-machine and not the property.
+variable ``CI`` is set, and every campaign would then try the same inputs. Every phase is on: a
+test told to try its ``@example``s alone would search nothing. A deadline is kept only where the
+test sets its settings itself, since Hypothesis's default of 200 ms fails a slow machine and not
+the property.
+
+An ``@example`` that breaks the property is a counterexample, and none is counted as an input
+tried: every campaign tries the same ones.
 
 The settings, seed and blob of a test are read by Hypothesis from attributes of the test
 function; its own pytest plugin and HypoFuzz set them the same way.
@@ -28,8 +32,8 @@ import pytest
 ASKED: dict[str, Any] = json.loads(os.environ["IX_PROPERTY"])
 
 #: What is written: each test collected and whether it is Hypothesis's, whether it has an
-#: ``@example``, how the one run ended, the inputs that reached the property, and each failing
-#: input Hypothesis ended on.
+#: ``@example``, how the one run ended, how many inputs Hypothesis made that reached the
+#: property, and each failing input it ended on.
 FOUND: dict[str, Any] = {
     "hypothesis": "",
     "tests": [],
@@ -46,7 +50,7 @@ FOUND: dict[str, Any] = {
 def _observe(case: Any) -> None:
     if case.type != "test_case" or case.status == "gave_up":
         return
-    FOUND["tried"] += 1
+    FOUND["tried"] += not case.how_generated.startswith("explicit")
     if case.status != "failed":
         return
     decorator = case.metadata.reproduction_decorator
@@ -72,11 +76,10 @@ def _campaign(item: pytest.Function) -> None:
         "max_examples": ASKED["max_examples"],
         "database": None,
         "derandomize": False,
+        "phases": (Phase.explicit,) if ASKED.get("replay") == [] else tuple(Phase),
     }
     if not machine and not hasattr(test, "_hypothesis_internal_settings_applied"):
         changed["deadline"] = None
-    if ASKED.get("replay") == []:
-        changed["phases"] = (Phase.explicit,)
     chosen = settings(own, **changed)
     if machine:
         item.cls.settings = chosen

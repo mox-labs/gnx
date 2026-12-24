@@ -185,12 +185,28 @@ class TestTheProperty:
         found = _apply(Programs(program), "property", _project(tmp_path))
         assert found.property_held is None and next(ends, None) is None
 
+    def test_what_a_search_left_behind_is_not_there_when_an_input_is_run_again(
+        self, tmp_path: Path
+    ) -> None:
+        """A failure that needs the leftovers would else read as falsified, and the command the
+        report prints would pass."""
+
+        def program(argv: list[str], env: dict[str, str], cwd: Path) -> tuple[int, str, str]:
+            left = [cwd / "left", Path(env["TMPDIR"], "left")]
+            poisoned = any(file.exists() for file in left)
+            for file in left:
+                file.write_text("")
+            return _pytest(RECORDED, again="failed" if poisoned else "passed")(argv, env, cwd)
+
+        programs = Programs(program)
+        assert _apply(programs, "property", _project(tmp_path)).property_held is None
+
 
 # --- api-fuzz ---
 
 
 def _schemathesis(
-    report: Mapping[str, Any] | None, *, replayed: int = 1
+    report: Mapping[str, Any] | None, *, replayed: int = 1, crashes: bool = True
 ) -> Callable[[list[str], dict[str, str], Path], tuple[int, str, str]]:
     def program(argv: list[str], env: dict[str, str], cwd: Path) -> tuple[int, str, str]:
         if "replay" in argv:
@@ -198,11 +214,11 @@ def _schemathesis(
         if report is None:
             return 2, "", f"could not connect as {env.get('IX_HEADER_0')}"
         Path(argv[argv.index("--report-json-path") + 1]).write_text(json.dumps(report))
-        if report["test_cases"]["unique_failures"]:
-            crashes = cwd / "cache" / "crashes" / "one"
-            crashes.mkdir(parents=True)
-            (crashes / "manifest.json").write_text("{}")
-            (crashes / "GET_div.json").write_text(json.dumps(SCHEMATHESIS["crash"]))
+        if report["test_cases"]["unique_failures"] and crashes:
+            kept = cwd / "cache" / "crashes" / "one"
+            kept.mkdir(parents=True)
+            (kept / "manifest.json").write_text("{}")
+            (kept / "GET_div.json").write_text(json.dumps(SCHEMATHESIS["crash"]))
         return int(report["exit_code"]), "", ""
 
     return program
@@ -273,6 +289,10 @@ class TestTheApi:
         programs = Programs(_schemathesis(report))
         assert _refused(programs, "api-fuzz", SPEC, url=URL) == reason
 
+    def test_a_failure_it_reports_and_keeps_no_request_of_is_never_a_clean_campaign(self) -> None:
+        programs = Programs(_schemathesis(SCHEMATHESIS["report"], crashes=False))
+        assert _refused(programs, "api-fuzz", SPEC, url=URL) == "tool_failed"
+
     def test_what_the_tool_warned_of_goes_with_the_campaign(self) -> None:
         """Requests that were all refused for want of a login break nothing, and a clean
         campaign of them would say so little that a reader must know."""
@@ -328,9 +348,22 @@ class TestTheFuzzTarget:
         assert (first["seed"], second["seed"]) == ("1", "2")
         assert first["cwd"] != second["cwd"] and first["tmp"] != second["tmp"]
 
-    def test_an_input_that_does_not_break_it_again_decides_nothing(self, tmp_path: Path) -> None:
-        found = _apply(self.launcher, "fuzz-target", _target(tmp_path, "once"))
+    @pytest.mark.parametrize("how", ["once", "leftovers"])
+    def test_an_input_that_does_not_break_it_again_decides_nothing(
+        self, tmp_path: Path, how: str
+    ) -> None:
+        found = _apply(self.launcher, "fuzz-target", _target(tmp_path, how))
         assert found.property_held is None and found.counterexamples[0].artifact
+
+    def test_a_target_that_writes_more_than_is_kept_still_broke_on_it(self, tmp_path: Path) -> None:
+        found = _apply(self.launcher, "fuzz-target", _target(tmp_path, "talks"))
+        assert found.property_held is False
+
+    def test_a_target_that_ends_before_it_runs_the_input_again_did_not_break_on_it(
+        self, tmp_path: Path
+    ) -> None:
+        options = _target(tmp_path, "starts-once")
+        assert _refused(self.launcher, "fuzz-target", options) == "replay_failed"
 
     @pytest.mark.parametrize(("how", "reason"), [("dies", "tool_failed"), ("silent", "no_inputs")])
     def test_a_search_that_did_not_happen_is_the_harnesss(
@@ -368,7 +401,7 @@ SCHEMATHESIS_PROGRAM = os.environ.get("IX_TEST_SCHEMATHESIS", "")
 PROPERTIES = """
 import os, pathlib
 import pytest
-from hypothesis import example, given, seed, settings, strategies as st
+from hypothesis import Phase, example, given, seed, settings, strategies as st
 from hypothesis.stateful import RuleBasedStateMachine, rule
 
 SEEN = pathlib.Path(__file__).parent / "seen"
@@ -388,6 +421,26 @@ def test_small(n):
 @example(-7)
 def test_example(n):
     assert n != -7
+
+@settings(phases=[Phase.explicit])
+@example(1)
+@given(st.integers())
+def test_no_search(n):
+    assert n <= 10
+
+@settings(phases=[Phase.generate])
+@given(st.integers())
+def test_no_shrinking(n):
+    assert n <= 10
+
+@example(1)
+@given(st.integers())
+def test_true(n): pass
+
+@given(st.integers(0, 50))
+def test_leftovers(n):
+    if n == 5: SEEN.write_text("")
+    assert n == 5 or not SEEN.exists()
 
 @given(st.integers())
 def test_two(n):
@@ -457,8 +510,31 @@ class TestAgainstHypothesis:
         assert found.smallest is not None and shown in found.smallest.input
         assert all(one.repeated for one in found.counterexamples)
 
-    def test_one_that_fails_only_the_first_time_decides_nothing(self, tmp_path: Path) -> None:
-        assert self._campaign(tmp_path, "test_first_time_only").property_held is None
+    @pytest.mark.parametrize("test", ["test_no_search", "test_no_shrinking"])
+    def test_it_searches_and_shrinks_whatever_the_test_leaves_out(
+        self, tmp_path: Path, test: str
+    ) -> None:
+        found = self._campaign(tmp_path, test)
+        assert found.property_held is False
+        assert found.smallest is not None and "n=11" in found.smallest.input
+
+    def test_it_searches_whatever_the_projects_profile_leaves_out(self, tmp_path: Path) -> None:
+        (tmp_path / "conftest.py").write_text(
+            "from hypothesis import Phase, settings\n"
+            "settings.register_profile('quick', phases=[Phase.explicit])\n"
+            "settings.load_profile('quick')\n"
+        )
+        assert self._campaign(tmp_path, "test_small").property_held is False
+
+    def test_an_example_the_test_brings_is_no_input_of_the_search(self, tmp_path: Path) -> None:
+        """Every campaign tries the same ones, so a limit that rests on them would be false."""
+        assert self._campaign(tmp_path, "test_true", max_examples=40).inputs_tried == 40
+
+    @pytest.mark.parametrize("test", ["test_first_time_only", "test_leftovers"])
+    def test_one_that_does_not_fail_from_a_fresh_copy_decides_nothing(
+        self, tmp_path: Path, test: str
+    ) -> None:
+        assert self._campaign(tmp_path, test).property_held is None
 
     @pytest.mark.parametrize("test", ["test_unsatisfiable", "test_fixture"])
     def test_a_test_that_cannot_search_is_the_harnesss(self, tmp_path: Path, test: str) -> None:
@@ -481,8 +557,7 @@ class TestAgainstHypothesis:
                 },
                 verdict.replace(" ", "-"),
             )  # fmt: skip
-            more = "\n@given(st.integers())\ndef test_true(n): assert n == n\n"
-            (file.parent / "test_p.py").write_text(PROPERTIES + more)
+            (file.parent / "test_p.py").write_text(PROPERTIES)
             assert ix.plan(file).runnable
             report = ix.run(file, exploratory=True)
             assert report.indication == verdict, report.analysis

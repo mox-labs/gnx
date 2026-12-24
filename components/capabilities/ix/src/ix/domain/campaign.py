@@ -10,7 +10,7 @@ time it was run again in a process of its own (``repeated``). One that did not i
 person can look at it, and decides nothing: ``property_held`` is then None.
 
 **A campaign that tried no input held nothing**, so a record that says the property held must
-have tried at least one.
+have tried at least one, and its tool must have found no failure.
 """
 
 from __future__ import annotations
@@ -73,6 +73,10 @@ class Campaign(Facet):
             )
         if self.property_held and not self.inputs_tried:
             raise ValueError("a campaign that tried no input did not show the property held")
+        if self.property_held and self.distinct_failures:
+            raise ValueError(
+                f"property_held is True with distinct_failures {self.distinct_failures}"
+            )
         if self.distinct_failures < bool(self.counterexamples):
             raise ValueError("a campaign with a counterexample has at least one distinct failure")
         return self

@@ -105,8 +105,8 @@ sanitizer names or the exception raised, and with neither, the input's hash.
 
 **Failure behaviour.** The run holds what a probe returns to the facets its registration offers, each
 by name. One that is missing, was never offered or does not fit is the harness's failure (`facet`),
-and no sensor reads it. A campaign that says the property held and
-tried no input does not fit.
+and no sensor reads it. A campaign that says the property held does not fit when it tried no input,
+or when its `distinct_failures` is not 0.
 
 ## Fuzzing: `fuzz`, its types and its verdict
 

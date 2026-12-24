@@ -2291,8 +2291,9 @@ search by a tool, from a seed of its own, for a set effort. The primary is `prop
   a limit, for each probe alone: "if one such campaign had a 26% chance or more of finding
   something, ten clean ones in a row would happen less than one time in twenty".
 - `inconclusive` (exit {EXIT_CODES["inconclusive"]}): a campaign could not be carried out (a
-  tool missing, a timeout, no input tried), or what it found did not break the property every time.
-  The reason names it; an input that failed once is worth reading.
+  tool missing, a timeout, no input tried), or what it found did not break the property every time
+  it was run alone. The reason names it. An input that failed once is worth reading: it fails by
+  chance, or on something an earlier input left behind.
 
 `ix plan` says under `Sensitivity` what a clean run could show, before it runs. More `repeats`
 lower the limit (10 leave 26%, 59 under 5%); a larger effort makes each campaign search further.
@@ -2312,11 +2313,14 @@ lower the limit (10 leave 26%, 59 under 5%); a larger effort makes each campaign
 
 - Code that nothing has to start is a `code` subject: its `files` are digested as what was
   tested, so a change to one after registration is a deviation. List the test's own file too.
-- `property` runs one test (`file.py::test`) in a fresh copy of `cwd`, with its own seed. The
-  test's `max_examples`, `derandomize`, `@seed` and example database are replaced; its strategies
-  and its `deadline`, where it sets one, are kept.
+- `property` runs one test (`file.py::test`) in a fresh copy of `cwd`, with its own seed, and each
+  failing input again in another copy. The test's `max_examples`, `phases`, `derandomize`, `@seed`
+  and example database are replaced; its strategies, its `@example`s and its `deadline`, where it
+  sets one, are kept.
 - `api-fuzz` sends requests to the subject's `url` and to no server the specification names.
   `checks` defaults to `not_a_server_error`; `all` also fails an API for being loosely described.
+  A failure is sent again to the same service, as the search left it: if the command it reports
+  passes on a service just started, the failure needs something earlier requests did.
 - For cargo-fuzz, build once (`cargo fuzz build`) and name the binary as `command`.
 - An input that broke a `fuzz-target` is kept as a file under `.ix/artifacts` in its `cwd`.
 
