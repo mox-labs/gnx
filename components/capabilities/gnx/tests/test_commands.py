@@ -15,8 +15,8 @@ from pathlib import Path
 import pytest
 from click.testing import CliRunner, Result
 
-from gnx import PURPOSE, Commands, Declaration, skill
 from gnx.adapters._in.cli import main
+from gnx.commandline import PURPOSE, Commands, Declaration, skill
 
 
 @pytest.fixture

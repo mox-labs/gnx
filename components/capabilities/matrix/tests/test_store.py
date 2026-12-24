@@ -14,13 +14,14 @@ import threading
 from typing import TYPE_CHECKING, Any
 
 import pytest
+from gnx.errors import ConfigError, NotFoundError
 from pydantic import BaseModel, field_validator
 
+import matrix
 from matrix import (
     LEDGER,
     REF,
     SESSION,
-    ConfigError,
     Construct,
     Context,
     ContractError,
@@ -30,7 +31,6 @@ from matrix import (
     LedgerEntry,
     Limits,
     MemoryConstructStore,
-    NotFoundError,
     Ref,
     Run,
     RunError,
@@ -38,6 +38,7 @@ from matrix import (
     default_registry,
     wire,
 )
+from matrix.domain.points import payload_schemas
 from matrix.testing import ConstructStoreConformance
 
 if TYPE_CHECKING:
@@ -286,7 +287,7 @@ async def test_opening_an_existing_run_id_is_a_store_error(make: Any, tmp_path: 
     await Executor().run(wiring, store=store, run_id="taken")
     with pytest.raises(StoreError, match="never reopened or rewritten") as e:
         await Executor().run(wiring, store=store, run_id="taken")
-    assert e.value.kind == "store" and e.value.exit_code == 9
+    assert e.value.kind == "store" and matrix.exit_code(e.value) == 9
     assert ran == ["ran"]  # refused before anything ran
 
 
@@ -551,7 +552,7 @@ async def test_a_jsonl_writer_refuses_a_kind_the_run_has_no_table_for(tmp_path: 
 
 
 def test_a_ref_stands_for_a_large_value_and_is_a_registered_kind() -> None:
-    schemas = default_registry(discover=False).payload_schemas()
+    schemas = payload_schemas(default_registry(discover=False))
     assert schemas[REF] is Ref and schemas[LEDGER] is LedgerEntry
     ref = Ref(uri="series/rss.parquet", media_type="application/parquet", size=1024)
     assert ref.model_dump(mode="json") == {

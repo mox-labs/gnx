@@ -21,10 +21,11 @@ run asks the collector types that are ``Preflight``.
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, get_args
 
+from gnx.problems import Problem
 from pydantic import BaseModel, ValidationError
 
 from recon.core.domain.archives import RESERVED_OUTPUTS, SIDECARS, table_name
@@ -32,7 +33,6 @@ from recon.core.domain.changes import CHANGES_SUFFIX, changes_output
 from recon.core.domain.collector import Run
 from recon.core.domain.credentials import env_name
 from recon.core.domain.documents import SourcedValue
-from recon.core.domain.errors import Problem
 from recon.core.domain.models import (
     DEFAULT_BURST,
     DEFAULT_RPS,
@@ -215,8 +215,8 @@ def build_plan(
     if not isinstance(raw, dict):
         got = "an empty file" if raw is None else type(raw).__name__
         problem = Problem(
-            "",
-            f"a config must be a mapping with collectors:, got {got}",
+            path="",
+            message=f"a config must be a mapping with collectors:, got {got}",
             kind="wrong_shape",
             fix="write a mapping with at least `collectors:`",
         )
@@ -463,8 +463,9 @@ def _retain_unset(at: str, name: str, window: WindowSpec) -> Problem:
         keep = "retain: {archives: 100} keeps the last 100"
     size = f", each at most {window.bytes} bytes of records" if window.bytes else ""
     return Problem(
-        f"{at}.retain",
-        f"stream {name} keeps every window it seals ({growth}{size}), and nothing removes them",
+        path=f"{at}.retain",
+        message=f"stream {name} keeps every window it seals ({growth}{size}), and nothing removes "
+        f"them",
         kind="retain_unset",
         fix=f"{keep}; retain: {{seconds: 2592000}} keeps 30 days of them; or write retain: all "
         "to keep every window and say so",
@@ -482,18 +483,20 @@ def _stream_problems(
         names = ", ".join(source.name for source, _ in targets if source is not None)
         problems.append(
             Problem(
-                f"{at}.source",
-                f"a stream runs against one source, and collector {entry.name!r} would run "
+                path=f"{at}.source",
+                message=f"a stream runs against one source, and collector {entry.name!r} would run "
                 f"against {len(targets)}: {names}",
+                kind="invalid_value",
                 fix="pin one with source:, and add a collector for each other source to stream",
             )
         )
     if entry.deadline is not None:
         problems.append(
             Problem(
-                f"{at}.deadline",
-                "a stream's window ends by window:, and as a success; deadline: bounds a "
+                path=f"{at}.deadline",
+                message="a stream's window ends by window:, and as a success; deadline: bounds a "
                 "snapshot table, and would fail the window",
+                kind="invalid_value",
                 fix="remove deadline:, and bound each window with window: {seconds: N}",
                 got=entry.deadline,
             )
@@ -502,10 +505,12 @@ def _stream_problems(
     if entry.window is not None and entry.window.pages is not None and entry.paginate is None:
         problems.append(
             Problem(
-                f"{at}.window.pages",
-                f"window: {{pages}} ends a window after the pages a crawl reads, and collector "
+                path=f"{at}.window.pages",
+                message=f"window: {{pages}} ends a window after the pages a crawl reads, and "
+                f"collector "
                 f"{entry.name!r} reads none (it has no paginate:): its windows would never end "
                 "by pages",
+                kind="invalid_value",
                 fix="bound its windows by records, seconds or bytes, or add paginate: to read "
                 "its source page by page (recon --skill -r pagination)",
                 got=entry.window.pages,
@@ -517,10 +522,11 @@ def _stream_problems(
         assert buffer is not None
         problems.append(
             Problem(
-                f"{at}.buffer.overflow",
-                f"overflow: {buffer.overflow} drops records a crawl read, and a crawl that "
+                path=f"{at}.buffer.overflow",
+                message=f"overflow: {buffer.overflow} drops records a crawl read, and a crawl that "
                 "reads its source page by page (paginate:) goes on past a page its page log "
                 "names, so a record dropped from it is never read again",
+                kind="invalid_value",
                 fix="overflow: block (the default for api): the crawl waits for room, and its "
                 "source is asked for no page sooner than the windows are written",
                 got=buffer.overflow,
@@ -529,9 +535,11 @@ def _stream_problems(
     if buffer is not None and buffer.max_record_bytes > buffer.bytes:
         problems.append(
             Problem(
-                f"{at}.buffer.max_record_bytes",
-                f"a record of up to {buffer.max_record_bytes} bytes is kept, and the buffer "
+                path=f"{at}.buffer.max_record_bytes",
+                message=f"a record of up to {buffer.max_record_bytes} bytes is kept, and the "
+                f"buffer "
                 f"holds {buffer.bytes}: such a record would fit no buffer",
+                kind="invalid_value",
                 fix="raise buffer.bytes to max_record_bytes or more, or lower max_record_bytes",
                 got=buffer.max_record_bytes,
             )
@@ -581,8 +589,9 @@ def _position_problems(i: int, entry: CollectorEntry) -> list[Problem]:
         return []
     return [
         Problem(
-            f"collectors.{i}.normalize.{POSITION_FIELD}",
-            f"{POSITION_FIELD} is the field recon keeps a record's position in its source in "
+            path=f"collectors.{i}.normalize.{POSITION_FIELD}",
+            message=f"{POSITION_FIELD} is the field recon keeps a record's position in its source "
+            f"in "
             "(a stream's, or a paginated table's), and writes beside the columns normalize: makes",
             kind="name_taken",
             fix=f"name the column something else; {POSITION_FIELD} is in every row already",
@@ -629,8 +638,9 @@ def _paginate(
         if bound is not None and floor > bound[0]:
             warnings.append(
                 Problem(
-                    bound[1],
-                    f"{output} may read {spec.pages} page(s), which take at least {floor:g}s at "
+                    path=bound[1],
+                    message=f"{output} may read {spec.pages} page(s), which take at least "
+                    f"{floor:g}s at "
                     f"source {source.name!r}'s rate_limit, past the deadline of {bound[0]:g}s: "
                     "a crawl that long fails its table as transient",
                     kind="deadline_short",
@@ -650,9 +660,10 @@ def _not_a_stream(i: int, entry: CollectorEntry) -> list[Problem]:
         return []
     return [
         Problem(
-            f"collectors.{i}.buffer",
-            f"buffer: is a stream's, and collector {entry.name!r} is not one: its type's "
+            path=f"collectors.{i}.buffer",
+            message=f"buffer: is a stream's, and collector {entry.name!r} is not one: its type's "
             "records end, and it sets no window:",
+            kind="invalid_value",
             fix="add window: to collect it as a stream, or remove buffer:",
         )
     ]
@@ -678,8 +689,9 @@ def _snapshot_retain(
         return [value], []
     per_day = max(1, DAY_S // schedule.every)
     warning = Problem(
-        f"{at}.retain",
-        f"collector {entry.name!r} keeps every archive a tick makes ({per_day} a day, one each "
+        path=f"{at}.retain",
+        message=f"collector {entry.name!r} keeps every archive a tick makes ({per_day} a day, one "
+        f"each "
         f"{schedule.every}s, each its whole table), and nothing removes them",
         kind="retain_unset",
         fix=f"retain: {{archives: {per_day}}} keeps a day of them; retain: {{seconds: 2592000}} "
@@ -698,7 +710,7 @@ def _schedule(raw: dict[Any, Any]) -> tuple[ScheduleSpec | None, list[Problem]]:
     except ValidationError as exc:
         problems = _from_pydantic("schedule", ScheduleSpec, exc)
     return None, [
-        replace(p, fix=every_fix(p.got))
+        p.model_copy(update={"fix": every_fix(p.got)})
         if p.path == "schedule.every" and p.kind == "invalid_value" and isinstance(p.got, int)
         else p
         for p in problems
@@ -711,8 +723,9 @@ def _tick_overrun(schedule: ScheduleSpec, deadline: float, delivering: float) ->
     The kind is ``status``'s for a schedule that did (``schedule_overrun``): one thing, one
     word, one next step."""
     return Problem(
-        "deadline",
-        f"a tick's survey may take {deadline:g}s (deadline:) and its delivery {delivering:g}s "
+        path="deadline",
+        message=f"a tick's survey may take {deadline:g}s (deadline:) and its delivery "
+        f"{delivering:g}s "
         f"(each deliver.deadline summed: subscriptions deliver in turn), "
         f"{deadline + delivering:g}s in all, longer than "
         f"schedule.every ({schedule.every}s): the next tick would come while this one runs",
@@ -762,8 +775,8 @@ def _top_level_problems(raw: dict[Any, Any]) -> list[Problem]:
         if key not in _TOP_LEVEL_KEYS:
             problems.append(
                 Problem(
-                    str(key),
-                    f"unknown key; a config has: {', '.join(_TOP_LEVEL_KEYS)} "
+                    path=str(key),
+                    message=f"unknown key; a config has: {', '.join(_TOP_LEVEL_KEYS)} "
                     f"(a top-level key beginning with {IGNORED_KEY_PREFIX} is ignored)",
                     kind="unknown_key",
                     fix=f"remove {key!r}, correct its spelling, or prefix it with "
@@ -775,8 +788,8 @@ def _top_level_problems(raw: dict[Any, Any]) -> list[Problem]:
     if "collectors" not in raw:
         problems.append(
             Problem(
-                "collectors",
-                "required: list at least one collector",
+                path="collectors",
+                message="required: list at least one collector",
                 kind="missing_key",
                 fix="add `collectors:` with at least one entry",
             )
@@ -784,8 +797,8 @@ def _top_level_problems(raw: dict[Any, Any]) -> list[Problem]:
     elif isinstance(raw["collectors"], list) and not raw["collectors"]:
         problems.append(
             Problem(
-                "collectors",
-                "empty: list at least one collector",
+                path="collectors",
+                message="empty: list at least one collector",
                 kind="missing_key",
                 fix="add at least one entry under `collectors:`",
             )
@@ -798,8 +811,8 @@ def _top_level_problems(raw: dict[Any, Any]) -> list[Problem]:
     ):
         problems.append(
             Problem(
-                "deadline",
-                "must be a finite number of seconds above 0",
+                path="deadline",
+                message="must be a finite number of seconds above 0",
                 kind="invalid_value",
                 fix="deadline: 600 (the seconds the whole survey may take), or remove it",
                 got=_scalar(deadline),
@@ -808,8 +821,8 @@ def _top_level_problems(raw: dict[Any, Any]) -> list[Problem]:
     if not isinstance(raw.get("preserve_raw", False), bool):
         problems.append(
             Problem(
-                "preserve_raw",
-                "must be true or false",
+                path="preserve_raw",
+                message="must be true or false",
                 kind="wrong_shape",
                 fix="preserve_raw: true",
                 got=_scalar(raw["preserve_raw"]),
@@ -829,8 +842,8 @@ def _validate_items[M: BaseModel](
     if not isinstance(raw, list):
         problems.append(
             Problem(
-                key,
-                f"must be a list, got {type(raw).__name__}",
+                path=key,
+                message=f"must be a list, got {type(raw).__name__}",
                 kind="wrong_shape",
                 fix=f"make {key}: a list",
             )
@@ -904,8 +917,8 @@ def _from_pydantic(prefix: str, model: type[BaseModel], exc: ValidationError) ->
         }.get(kind, f"correct {path}")
         problems.append(
             Problem(
-                path,
-                err["msg"],
+                path=path,
+                message=err["msg"],
                 kind=kind,
                 fix=fix,
                 got=None if kind == "missing_key" else _scalar(err.get("input")),
@@ -963,8 +976,8 @@ def _catalog(
         if src.name in catalog:
             problems.append(
                 Problem(
-                    f"catalog.{i}.name",
-                    f"duplicate source name {src.name!r}",
+                    path=f"catalog.{i}.name",
+                    message=f"duplicate source name {src.name!r}",
                     kind="name_taken",
                     fix="give each catalog source its own name",
                     got=src.name,
@@ -1007,8 +1020,8 @@ def _entry_problems(
         known = ", ".join(sorted(catalog)) or "(empty catalog)"
         problems.append(
             Problem(
-                f"{at}.source",
-                f"source {entry.source!r} not in catalog; have: {known}",
+                path=f"{at}.source",
+                message=f"source {entry.source!r} not in catalog; have: {known}",
                 kind="name_unknown",
                 fix="name a catalog source, add this one under catalog:, or omit source: "
                 "to fan out over the catalog's sources it can use",
@@ -1019,15 +1032,19 @@ def _entry_problems(
     if entry.extract and (problem := path_problem(entry.extract)) is not None:
         problems.append(
             Problem(
-                f"{at}.extract", problem, fix="use at most one * in the path", got=entry.extract
+                path=f"{at}.extract",
+                message=problem,
+                kind="invalid_value",
+                fix="use at most one * in the path",
+                got=entry.extract,
             )
         )
     paginate = entry.paginate
     if paginate is not None and ctype is not None and not ctype.paged:
         problems.append(
             Problem(
-                f"{at}.paginate",
-                f"a {entry.type} collector does not read its source page by page as recon "
+                path=f"{at}.paginate",
+                message=f"a {entry.type} collector does not read its source page by page as recon "
                 "crawls it, so it takes no paginate:",
                 kind="unknown_key",
                 fix="remove paginate: (an api collector reads pages)",
@@ -1037,8 +1054,9 @@ def _entry_problems(
     elif paginate is not None and paginate.next and (problem := path_problem(paginate.next)):
         problems.append(
             Problem(
-                f"{at}.paginate.next",
-                problem,
+                path=f"{at}.paginate.next",
+                message=problem,
+                kind="invalid_value",
                 fix="use at most one * in the path",
                 got=paginate.next,
             )
@@ -1049,8 +1067,8 @@ def _entry_problems(
         reserved = column.startswith(RESERVED_PREFIX)
         problems.append(
             Problem(
-                f"{at}.normalize.{column}",
-                message,
+                path=f"{at}.normalize.{column}",
+                message=message,
                 kind="name_unknown" if unknown else "invalid_value",
                 fix=f"name the column without the leading {RESERVED_PREFIX!r}"
                 if reserved
@@ -1068,7 +1086,13 @@ def _run_problems(i: int, run: Run, ctype: InstalledType) -> list[Problem]:
     at = f"collectors.{i}"
     return [
         Problem(
-            f"{at}.{p.path}" if p.path else at, p.message, p.kind, p.fix, p.got, p.allowed, p.source
+            path=f"{at}.{p.path}" if p.path else at,
+            message=p.message,
+            kind=p.kind,
+            fix=p.fix,
+            got=p.got,
+            allowed=p.allowed,
+            source=p.source,
         )  # fmt: skip
         for p in ctype.declared.check(run)
     ]
@@ -1092,8 +1116,8 @@ def _kind_problem(
     usable = tuple(name for name, src in catalog.items() if src.type in kinds)
     named = f"one of: {', '.join(usable)}" if usable else "one you add under catalog:"
     return Problem(
-        f"{at}.source",
-        f"a {entry.type} collector uses a source of kind {', '.join(sorted(kinds))}, and "
+        path=f"{at}.source",
+        message=f"a {entry.type} collector uses a source of kind {', '.join(sorted(kinds))}, and "
         f"{source.name!r} is a {source.type} source",
         kind="invalid_value",
         fix=f"pin a source of a kind it uses ({named}), or use a collector type for a "
@@ -1119,7 +1143,7 @@ def _settings_problems(
         return [], entry
     except ValidationError as exc:
         problems = [
-            replace(problem, allowed=_entry_keys(ctype))
+            problem.model_copy(update={"allowed": _entry_keys(ctype)})
             if problem.kind == "unknown_key" and problem.path.count(".") == at.count(".") + 1
             else problem
             for problem in _from_pydantic(at, schema, exc)
@@ -1134,8 +1158,8 @@ def _settings_problems(
 
 def _unknown_key(at: str, key: str, value: Any, ctype: InstalledType) -> Problem:
     return Problem(
-        f"{at}.{key}",
-        "unknown key: this collector type takes no such setting",
+        path=f"{at}.{key}",
+        message="unknown key: this collector type takes no such setting",
         kind="unknown_key",
         fix=f"remove {at}.{key} or correct its spelling",
         got=_scalar(value),
@@ -1193,8 +1217,8 @@ def _source_problems(
             )
             problems.append(
                 Problem(
-                    f"{at}.type",
-                    message,
+                    path=f"{at}.type",
+                    message=message,
                     kind="name_unknown",
                     fix=f"write {removed}"
                     if removed is not None
@@ -1213,8 +1237,8 @@ def _source_problems(
             for key, value in src.settings.items():
                 problems.append(
                     Problem(
-                        f"{at}.{key}",
-                        f"unknown key: a {src.type} source takes no such setting",
+                        path=f"{at}.{key}",
+                        message=f"unknown key: a {src.type} source takes no such setting",
                         kind="unknown_key",
                         fix=f"remove {at}.{key} or correct its spelling",
                         got=_scalar(value),
@@ -1224,8 +1248,8 @@ def _source_problems(
             if not src.url:
                 problems.append(
                     Problem(
-                        f"{at}.url",
-                        f"a {src.type} source needs url:",
+                        path=f"{at}.url",
+                        message=f"a {src.type} source needs url:",
                         kind="missing_key",
                         fix=f"set {at}.url",
                     )
@@ -1235,7 +1259,7 @@ def _source_problems(
             schema.model_validate(src.settings)
         except ValidationError as exc:
             problems += [
-                replace(problem, allowed=_source_keys(schema))
+                problem.model_copy(update={"allowed": _source_keys(schema)})
                 if problem.kind == "unknown_key" and problem.path.count(".") == at.count(".") + 1
                 else problem
                 for problem in _from_pydantic(at, schema, exc)
@@ -1244,7 +1268,17 @@ def _source_problems(
             continue
         for p in kind.kind.check(src):
             path = f"{at}.{p.path}" if p.path else at
-            problems.append(Problem(path, p.message, p.kind, p.fix, p.got, p.allowed, p.source))
+            problems.append(
+                Problem(
+                    path=path,
+                    message=p.message,
+                    kind=p.kind,
+                    fix=p.fix,
+                    got=p.got,
+                    allowed=p.allowed,
+                    source=p.source,
+                )
+            )
     return problems, refused
 
 
@@ -1266,7 +1300,14 @@ def _unknown_type(at: str, name: str, plugins: Plugins) -> Problem:
     else:
         message = f"unknown collector type {name!r}; installed: {', '.join(installed) or '(none)'}"
         fix = f"use one of: {', '.join(installed) or '(none)'}"
-    return Problem(f"{at}.type", message, kind="name_unknown", fix=fix, got=name, allowed=installed)
+    return Problem(
+        path=f"{at}.type",
+        message=message,
+        kind="name_unknown",
+        fix=fix,
+        got=name,
+        allowed=installed,
+    )
 
 
 def _table_keys(output: str) -> tuple[str, str]:
@@ -1283,9 +1324,10 @@ def _output_problems(
     if any(part in output for part in _NOT_IN_A_NAME):
         problems.append(
             Problem(
-                at,
-                f"output {output!r} is not one name: it names one table of the archive, so "
+                path=at,
+                message=f"output {output!r} is not one name: it names one table of the archive, so "
                 f"it holds no {', no '.join(_NOT_IN_A_NAME)}",
+                kind="invalid_value",
                 fix="rename the collector (or, for an output <collector>-<source>, the source)",
                 got=output,
             )
@@ -1293,9 +1335,10 @@ def _output_problems(
     elif not output[:1].isalnum() and not output.startswith("_"):
         problems.append(
             Problem(
-                at,
-                f"output {output!r} must start with a letter, a digit or _: it names the "
+                path=at,
+                message=f"output {output!r} must start with a letter, a digit or _: it names the "
                 "table in the archive, and a name that does not is refused",
+                kind="invalid_value",
                 fix="rename the collector",
                 got=output,
             )
@@ -1303,8 +1346,9 @@ def _output_problems(
     if output.casefold() in RESERVED_OUTPUTS:
         problems.append(
             Problem(
-                at,
-                f"output {output!r} is reserved for a log recon keeps in every archive (its "
+                path=at,
+                message=f"output {output!r} is reserved for a log recon keeps in every archive "
+                f"(its "
                 "events, its captures)",
                 kind="name_taken",
                 fix="rename the collector",
@@ -1314,8 +1358,8 @@ def _output_problems(
     elif suffix := next((s for s in _BESIDE if output.casefold().endswith(f".{s}")), None):
         problems.append(
             Problem(
-                at,
-                f"output {output!r} is named as recon names what it keeps beside a table "
+                path=at,
+                message=f"output {output!r} is named as recon names what it keeps beside a table "
                 f"(<table>.{suffix}: its {_BESIDE[suffix]})",
                 kind="name_taken",
                 fix="rename the collector",
@@ -1326,8 +1370,8 @@ def _output_problems(
     if taken is not None and taken[1] == output:
         problems.append(
             Problem(
-                at,
-                f"output {output} is also produced by collectors.{taken[0]}",
+                path=at,
+                message=f"output {output} is also produced by collectors.{taken[0]}",
                 kind="name_taken",
                 fix="rename one of the two collectors so each output is unique",
                 got=output,
@@ -1336,8 +1380,9 @@ def _output_problems(
     elif taken is not None:
         problems.append(
             Problem(
-                at,
-                f"output {output!r} would be one table with the output of collectors.{taken[0]} "
+                path=at,
+                message=f"output {output!r} would be one table with the output of "
+                f"collectors.{taken[0]} "
                 f"({taken[1]!r}): SQL knows both as {table_name(output)}, ignoring case, and a "
                 "filesystem that ignores case (macOS's) would keep one file of the two",
                 kind="name_taken",
@@ -1360,8 +1405,9 @@ def _change_table_problems(
         return []
     return [
         Problem(
-            f"collectors.{i}.changes",
-            f"{output}'s change table, {changes} (SQL: {table_name(changes)}), would be one "
+            path=f"collectors.{i}.changes",
+            message=f"{output}'s change table, {changes} (SQL: {table_name(changes)}), would be "
+            f"one "
             f"table with the output of collectors.{taken[0]} ({taken[1]!r})",
             kind="name_taken",
             fix="rename one of the two collectors",
@@ -1384,8 +1430,9 @@ def _changes_problems(i: int, entry: CollectorEntry, is_stream: bool) -> list[Pr
                 if field not in columns:
                     problems.append(
                         Problem(
-                            f"{at}.{name}.{position}",
-                            f"{field} is not a column normalize: makes, so no record has it",
+                            path=f"{at}.{name}.{position}",
+                            message=f"{field} is not a column normalize: makes, so no record has "
+                            f"it",
                             kind="name_unknown",
                             fix=f"name a column of normalize: in changes.{name}",
                             got=field,
@@ -1395,9 +1442,11 @@ def _changes_problems(i: int, entry: CollectorEntry, is_stream: bool) -> list[Pr
     if is_stream and spec.deletes:
         problems.append(
             Problem(
-                f"{at}.deletes",
-                "a stream's window never yields a delete: a window holds what arrived in it, "
+                path=f"{at}.deletes",
+                message="a stream's window never yields a delete: a window holds what arrived in "
+                "it, "
                 "not all its source holds",
+                kind="invalid_value",
                 fix="remove deletes: (a stream's change tables tell inserts and updates)",
                 got=True,
             )
@@ -1507,8 +1556,9 @@ def _ranged(
         if not uses_range(entry.settings):
             return [], []
         return [], [Problem(
-            f"collectors.{i}",
-            f"collector {entry.name!r} names a {{range.*}} placeholder and has no range:, so "
+            path=f"collectors.{i}",
+            message=f"collector {entry.name!r} names a {{range.*}} placeholder and has no range:, "
+            f"so "
             "nothing fills it",
             kind="unresolved",
             fix="give it range: (recon --skill -r ranges), or remove the placeholder",
@@ -1516,15 +1566,16 @@ def _ranged(
     problems: list[Problem] = []
     if is_stream:
         problems.append(Problem(
-            at,
-            f"collector {entry.name!r} is a stream, whose windows are its time: range: is a "
-            "snapshot entry's",
+            path=at,
+            message=f"collector {entry.name!r} is a stream, whose windows are its time: range: is "
+            f"a "
+            "snapshot entry's", kind="invalid_value",
             fix="remove range:, or window: (and use a type whose records end)",
         ))  # fmt: skip
     if not uses_range(entry.settings):
         problems.append(Problem(
-            at,
-            f"collector {entry.name!r} has range: and names no {{range.start}}, "
+            path=at,
+            message=f"collector {entry.name!r} has range: and names no {{range.start}}, "
             "{range.end} or {range.last} in its settings, so every step would ask the same",
             kind="range_unused",
             fix="name the step's bounds where the source takes them (an endpoint's query, a "
@@ -1532,44 +1583,47 @@ def _ranged(
         ))  # fmt: skip
     if spec.end is not None and spec.last is not None:
         problems.append(Problem(
-            at,
-            "range: takes end (a fixed range) or last (a rolling one), not both",
+            path=at,
+            message="range: takes end (a fixed range) or last (a rolling one), not both",
             kind="range_ambiguous",
             fix="keep start and end for a fixed span, or last for the latest span",
         ))  # fmt: skip
     if spec.end is not None and spec.start is None:
         problems.append(Problem(
-            f"{at}.start",
-            "a fixed range (range.end) needs range.start",
+            path=f"{at}.start",
+            message="a fixed range (range.end) needs range.start",
             kind="missing_key",
             fix="give range.start, the first instant to collect",
         ))  # fmt: skip
     if spec.start is not None and spec.end is not None and spec.end <= spec.start:
         problems.append(Problem(
-            f"{at}.end",
-            "range.end is not after range.start",
+            path=f"{at}.end",
+            message="range.end is not after range.start", kind="invalid_value",
             fix="give a range.end later than range.start",
         ))  # fmt: skip
     if spec.align is not None and spec.step_s % spec.align:
         problems.append(Problem(
-            f"{at}.step",
-            f"range.step ({spec.step_s:g}s) is not a multiple of range.align ({spec.align:g}s), "
-            "so the steps would not stay aligned",
+            path=f"{at}.step",
+            message=f"range.step ({spec.step_s:g}s) is not a multiple of range.align "
+            f"({spec.align:g}s), "
+            "so the steps would not stay aligned", kind="invalid_value",
             fix="make range.step a multiple of range.align",
             got=spec.step_s,
         ))  # fmt: skip
     if spec.kind != "rolling" and entry.changes is not None and entry.changes.deletes:
         problems.append(Problem(
-            f"collectors.{i}.changes.deletes",
-            "each table of a continuing or fixed range holds the new source time alone, so a "
+            path=f"collectors.{i}.changes.deletes",
+            message="each table of a continuing or fixed range holds the new source time alone, so "
+            "a "
             "key it lacks did not go",
             kind="range_deletes",
             fix="remove changes.deletes (or use range.last, which reads the whole span each run)",
         ))  # fmt: skip
     for written in dict.fromkeys(unknown_placeholders(entry.settings)):
         problems.append(Problem(
-            f"collectors.{i}",
-            f"{written} is no placeholder recon fills, so the source would be asked it as text",
+            path=f"collectors.{i}",
+            message=f"{written} is no placeholder recon fills, so the source would be asked it as "
+            f"text", kind="invalid_value",
             fix=f"write {{range.<bound>}} or {{range.<bound>:<format>}}, the bound one of "
             f"{', '.join(BOUNDS)} and the format one of {', '.join(FORMATS)}",
             got=written,
@@ -1629,10 +1683,12 @@ def _changes(i: int, entry: CollectorEntry) -> tuple[list[SourcedValue], list[Pr
     if spec.deletes and entry.paginate is not None and entry.paginate.type in COUNTED:
         problems.append(
             Problem(
-                f"{at}.deletes",
-                f"a {entry.paginate.type} crawl of a source that loses a record while it is read "
+                path=f"{at}.deletes",
+                message=f"a {entry.paginate.type} crawl of a source that loses a record while it "
+                f"is read "
                 "shifts the next record onto a page already read, so it is skipped, and would "
                 "be told as deleted",
+                kind="invalid_value",
                 fix="use link, cursor or header pagination if the API offers one, or set "
                 "deletes: false",
                 got=True,
@@ -1645,12 +1701,12 @@ def _one_program(problem: Problem) -> Problem:
     """A ``deliver.command`` written as a list is an ``mcp`` server's shape half kept: the fix
     says to write the program as ``command`` and its arguments as ``args``."""
     if problem.path.endswith(".deliver.command") and problem.kind == "wrong_shape":
-        return replace(
-            problem,
-            fix="write the program as command: and its arguments as args: (command: "
+        fix = (
+            "write the program as command: and its arguments as args: (command: "
             "/usr/local/bin/notify, args: [--mail]), as an mcp source's server is written: it "
-            "runs by no shell, so a row can never become a word of it",
+            "runs by no shell, so a row can never become a word of it"
         )
+        return problem.model_copy(update={"fix": fix})
     return problem
 
 
@@ -1672,8 +1728,8 @@ def _subscription_problems(
         if subscription.name in named:
             problems.append(
                 Problem(
-                    f"{at}.name",
-                    f"subscription {subscription.name!r} is named twice",
+                    path=f"{at}.name",
+                    message=f"subscription {subscription.name!r} is named twice",
                     kind="name_taken",
                     fix="give each subscription its own name",
                     got=subscription.name,
@@ -1701,8 +1757,9 @@ def _subscription_problems(
         if subscription.output not in changing:
             problems.append(
                 Problem(
-                    f"{at}.output",
-                    f"{subscription.output!r} is no output of a collector with changes:, so it "
+                    path=f"{at}.output",
+                    message=f"{subscription.output!r} is no output of a collector with changes:, "
+                    f"so it "
                     "has no change rows to read",
                     kind="name_unknown",
                     fix="name an output whose collector has changes: {key: [<field>]}",
@@ -1719,8 +1776,9 @@ def _subscription_problems(
             if not subscription.deliver.command.startswith("/"):
                 problems.append(
                     Problem(
-                        f"{at}.deliver.command",
-                        f"{subscription.deliver.command!r} is not an absolute path: it would be "
+                        path=f"{at}.deliver.command",
+                        message=f"{subscription.deliver.command!r} is not an absolute path: it "
+                        f"would be "
                         "found on PATH, or in the project, the command's directory, where a pull "
                         "or a dependency can put another program of that name",
                         kind="invalid_value",
@@ -1733,8 +1791,9 @@ def _subscription_problems(
                 if columns and wanted not in columns:
                     problems.append(
                         Problem(
-                            f"{at}.deliver.fields.{position}",
-                            f"{wanted} is not a column normalize: makes, so no record has it",
+                            path=f"{at}.deliver.fields.{position}",
+                            message=f"{wanted} is not a column normalize: makes, so no record has "
+                            f"it",
                             kind="name_unknown",
                             fix="name a column of normalize: in deliver.fields",
                             got=wanted,
@@ -1756,8 +1815,9 @@ def _subscription_problems(
             if not known:
                 problems.append(
                     Problem(
-                        f"{at}.match.{wanted}",
-                        f"{wanted} is no field of a change row of {subscription.output}: a row is "
+                        path=f"{at}.match.{wanted}",
+                        message=f"{wanted} is no field of a change row of {subscription.output}: a "
+                        f"row is "
                         "{op, key, record}, its key the fields of changes.key"
                         + (", its record the columns of normalize:" if columns else ""),
                         kind="name_unknown",
@@ -1806,8 +1866,8 @@ def _delivered(at: str, subscription: SubscriptionSpec) -> list[SourcedValue]:
 def plugin_warning(broken: BrokenPlugin) -> Problem:
     """The warning for a plugin that failed to load or to build."""
     return Problem(
-        "",
-        f"plugin {broken.describe()}",
+        path="",
+        message=f"plugin {broken.describe()}",
         kind="plugin_broken",
         fix="fix or reinstall the package that registers it (recon status --json shows why)",
         got=f"{broken.group}:{broken.name}",
@@ -1835,8 +1895,9 @@ def _no_accepted_source(
     root = " (a local source's url: . is the project root)" if "local" in accepts else ""
     return [
         Problem(
-            f"collectors.{i}.source",
-            f"a {entry.type} collector runs against sources of kind {kinds}, and the catalog "
+            path=f"collectors.{i}.source",
+            message=f"a {entry.type} collector runs against sources of kind {kinds}, and the "
+            f"catalog "
             f"has none: {there}",
             kind="missing_key",
             fix=f"add a source of kind {kinds} under catalog:{root}, or remove the collector",
@@ -1853,8 +1914,10 @@ def _directory_problems(
     relative = f"; a relative url is relative to the project root, {base}" if base else ""
     return [
         Problem(
-            f"catalog.{i}.url",
-            f"{src.url} is not a directory; a local source names the directory its commands run in",
+            path=f"catalog.{i}.url",
+            message=f"{src.url} is not a directory; a local source names the directory its "
+            f"commands run in",
+            kind="invalid_value",
             fix=f"create the directory, or correct url:{relative}",
             got=src.url,
         )
@@ -1879,8 +1942,8 @@ def _credential_warnings(
         if named is not None and not env.get(named):
             warnings.append(
                 Problem(
-                    f"catalog.{i}.auth.token",
-                    f"{named} is not set; requests to {src.name!r} will be sent without "
+                    path=f"catalog.{i}.auth.token",
+                    message=f"{named} is not set; requests to {src.name!r} will be sent without "
                     "credentials",
                     kind="env_unset",
                     fix=f"set {named}, or leave it unset to send the requests without it",
@@ -1894,8 +1957,8 @@ def _credential_warnings(
             if not env.get(name):
                 warnings.append(
                     Problem(
-                        f"catalog.{i}.{where}",
-                        f"{name} is not set; {src.name!r} will be reached without it",
+                        path=f"catalog.{i}.{where}",
+                        message=f"{name} is not set; {src.name!r} will be reached without it",
                         kind="env_unset",
                         fix=f"set {name}, or leave it unset to reach {src.name!r} without it",
                         got=name,
@@ -1934,8 +1997,9 @@ def _unscheduled_env(
             )
             warnings.append(
                 Problem(
-                    f"catalog.{i}.{where}",
-                    f"{variable} is read from the environment, and a scheduled tick runs in "
+                    path=f"catalog.{i}.{where}",
+                    message=f"{variable} is read from the environment, and a scheduled tick runs "
+                    f"in "
                     f"the scheduler's, not your shell's: {src.name!r} will be reached without "
                     "it on every tick",
                     kind="env_unscheduled",
@@ -1994,8 +2058,8 @@ def _unpinned_packages(
             judge(f"subscriptions.{i}.deliver.command", subscription.deliver.argv)
     return [
         Problem(
-            path,
-            f"{fetcher} fetches {package!r} without an exact version every time {line!r} "
+            path=path,
+            message=f"{fetcher} fetches {package!r} without an exact version every time {line!r} "
             "starts, so every tick of the schedule runs whatever was published last",
             kind="package_unpinned",
             fix=f"pin it to an exact version, {pinned_form(fetcher, package)}, so each tick "

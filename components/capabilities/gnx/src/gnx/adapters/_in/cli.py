@@ -1,9 +1,9 @@
 """The ``gnx`` command line: its own ``list`` and ``build``, and every command an installed
 distribution declares in ``gnx.commands``, as ``gnx <name> ...``.
 
-An inbound adapter over the names ``gnx`` declares and nothing else. ``list`` and ``build``
-operate on the current working directory (the gnx repo): they read ./components and write
-./plugins + ./.claude-plugin.
+An inbound adapter over the names :mod:`gnx.commandline` declares and nothing else. ``list``
+and ``build`` operate on the current working directory (the gnx repo): they read ./components
+and write ./plugins + ./.claude-plugin.
 
 A declared command is listed from metadata and imported only when it is the one invoked; its
 arguments reach it unparsed, and its output and exit code are its own. A failure of gnx's own
@@ -23,7 +23,7 @@ import click
 from rich.console import Console
 from rich.table import Table
 
-import gnx
+from gnx import commandline
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -31,12 +31,12 @@ if TYPE_CHECKING:
 console = Console()
 
 EXIT_CODES = "Exit codes of gnx's own:\n\n" + "\n\n".join(
-    f"{code}  {kind}: {gnx.EXIT_MEANINGS[kind]}. Next: {gnx.EXIT_NEXT[kind]}"
-    for kind, code in gnx.EXIT_CODES.items()
+    f"{code}  {kind}: {commandline.EXIT_MEANINGS[kind]}. Next: {commandline.EXIT_NEXT[kind]}"
+    for kind, code in commandline.EXIT_CODES.items()
 )
 
 
-def _fail(error: gnx.GnxError, *, as_json: bool) -> NoReturn:
+def _fail(error: commandline.CommandError, *, as_json: bool) -> NoReturn:
     if as_json:
         click.echo(json.dumps(error.document(), default=str), err=True)
     else:
@@ -64,11 +64,11 @@ class _Declared(click.Command):
 class _Composed(click.Group):
     """gnx's own commands, and those installed distributions declare, refused names included."""
 
-    def _found(self, ctx: click.Context) -> gnx.Commands:
+    def _found(self, ctx: click.Context) -> commandline.Commands:
         """Read once per run: help asks for every command, each lookup for one."""
         if "gnx.commands" not in ctx.meta:
-            ctx.meta["gnx.commands"] = gnx.commands(self.commands)
-        found: gnx.Commands = ctx.meta["gnx.commands"]
+            ctx.meta["gnx.commands"] = commandline.commands(self.commands)
+        found: commandline.Commands = ctx.meta["gnx.commands"]
         return found
 
     def list_commands(self, ctx: click.Context) -> list[str]:
@@ -82,16 +82,16 @@ class _Composed(click.Group):
         if (claimants := found.refused.get(cmd_name)) is not None:
 
             def refuse(prog: str, args: list[str]) -> int:
-                raise gnx.refusal(cmd_name, claimants)
+                raise commandline.refusal(cmd_name, claimants)
 
             return _Declared(cmd_name, f"refused: declared by {', '.join(claimants)}", refuse)
         if (declaration := found.usable.get(cmd_name)) is None:
             return None
 
         def run(prog: str, args: list[str]) -> int:
-            return gnx.run_command(declaration, prog, args, quiet="--json" in args)
+            return commandline.run_command(declaration, prog, args, quiet="--json" in args)
 
-        what = gnx.PURPOSE.get(cmd_name, "its guide says what it is for")
+        what = commandline.PURPOSE.get(cmd_name, "its guide says what it is for")
         help_ = f"{what} ({declaration.distribution}; gnx {cmd_name} --skill)"
         return _Declared(cmd_name, help_, run)
 
@@ -114,25 +114,25 @@ class _Composed(click.Group):
         try:
             code = super().main(*args, **kwargs)
         except click.UsageError as error:
-            usage = gnx.GnxError(
+            usage = commandline.CommandError(
                 error.format_message(),
                 kind="usage",
                 fix="`gnx --help` lists the commands; `gnx <command> --help` its arguments",
             )
             _fail(usage, as_json=as_json)
         except (click.Abort, KeyboardInterrupt):
-            stopped = gnx.GnxError(
+            stopped = commandline.CommandError(
                 "interrupted before the command finished",
                 kind="interrupted",
                 fix="run the command again",
             )
             _fail(stopped, as_json=as_json)
-        except gnx.GnxError as error:
+        except commandline.CommandError as error:
             _fail(error, as_json=as_json)
         except Exception as error:  # a defect: still one envelope, so a caller parses one shape
             if not as_json:
                 traceback.print_exc()
-            defect = gnx.GnxError(
+            defect = commandline.CommandError(
                 f"{type(error).__name__}: {error}",
                 fix="report this as a bug in gnx, with the command that raised it",
             )
@@ -143,7 +143,7 @@ class _Composed(click.Group):
 def _print_version(ctx: click.Context, _: click.Parameter, given: bool) -> None:
     """Read the installed metadata only when asked: it scans every distribution's record."""
     if given:
-        click.echo(gnx.version())
+        click.echo(commandline.version())
         ctx.exit()
 
 
@@ -166,7 +166,7 @@ def main(ctx: click.Context, skill: bool) -> None:
     `list` and `build` are for a clone of the gnx repository.
     """
     if skill:
-        click.echo(gnx.skill(main._found(ctx)), nl=False)
+        click.echo(commandline.skill(main._found(ctx)), nl=False)
         ctx.exit(0)
     if ctx.invoked_subcommand is None:
         click.echo(ctx.get_help())
@@ -179,7 +179,7 @@ def main(ctx: click.Context, skill: bool) -> None:
 def list_cmd(as_json: bool) -> None:
     """List the registered components."""
     root = Path.cwd()
-    comps = gnx.components(root)
+    comps = commandline.components(root)
     if as_json:
         document = {
             "schema": "gnx.v1.components",
@@ -193,7 +193,7 @@ def list_cmd(as_json: bool) -> None:
                 }
                 for c in comps
             ],
-            "warnings": [p.document() for p in gnx.check_layout(comps)],
+            "warnings": [p.document() for p in commandline.check_layout(comps)],
         }
         click.echo(json.dumps(document, indent=2))
         return
@@ -207,7 +207,7 @@ def list_cmd(as_json: bool) -> None:
     for c in comps:
         t.add_row(c.kind, c.type_url, ", ".join(c.provides))
     console.print(t)
-    for p in gnx.check_layout(comps):
+    for p in commandline.check_layout(comps):
         console.print(f"[red]layout:[/] {p.message}")
 
 
@@ -219,7 +219,7 @@ def list_cmd(as_json: bool) -> None:
 )
 def build_cmd(check: bool) -> None:
     """Project components/ → Claude Code plugins (marketplace.json + plugins/)."""
-    outcome = gnx.project(Path.cwd(), check)
+    outcome = commandline.project(Path.cwd(), check)
     for problem in outcome.layout:
         console.print(f"[red]layout:[/] {problem.message}")
     if outcome.layout:

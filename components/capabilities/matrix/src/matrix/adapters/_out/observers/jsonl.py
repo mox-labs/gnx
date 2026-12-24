@@ -26,7 +26,7 @@ import sys
 from pathlib import Path
 from typing import TYPE_CHECKING, TextIO
 
-from pydantic import BaseModel, ConfigDict
+from gnx.config import Config
 
 from matrix.domain.observer import RUN_END
 
@@ -34,9 +34,7 @@ if TYPE_CHECKING:
     from matrix.domain.observer import Event
 
 
-class JsonlObserverConfig(BaseModel):
-    model_config = ConfigDict(frozen=True, extra="forbid")
-
+class JsonlObserverConfig(Config):
     #: Where the lines go. ``None`` or ``-``: stderr.
     path: str | None = None
 

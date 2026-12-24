@@ -20,10 +20,15 @@ A lighter install: 90 packages and about 146 MB, where 0.0.2 installed 117 and a
   `matrix.extensions` with no alias. Before 1.0 a minor release of `gnx-sdk` may break the
   extension contracts and a patch release does not, so an extension bounds it `>=0.1,<0.2`.
   This release is 0.1.0 for that reason.
+- **What every component shares is imported from `gnx`**: the registry an extension registers in,
+  type URLs, typed config, `Problem`, `ConfigError`. matrix no longer exports them, and an extension
+  written against 0.0.2 that imported `matrix.Registry` changes that line; one whose
+  `register(registry)` imports nothing needs no edit, but for `registry.register_payload(kind,
+  Model)`, which is `registry.register("payload-type", kind, Model)`.
 - **Upgrading from 0.0.2:** install `gnx-sdk[all]` to keep what you had.
 
-Holds matrix 0.13.0, hardline 0.4.1, ix 0.12.0, ix-cosmic-ray 0.2.2, recon 0.22.0, dao 0.2.0,
-gnx 0.3.1.
+Holds gnx 0.4.0, matrix 0.14.0, hardline 0.5.0, ix 0.13.0, ix-cosmic-ray 0.2.3, recon 0.23.0,
+dao 0.2.0.
 
 ## 0.0.2 — 2026-12-14
 

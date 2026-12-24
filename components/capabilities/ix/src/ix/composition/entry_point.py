@@ -1,4 +1,4 @@
-"""ix's ``gnx.extensions`` entry point: everything ix plugs into matrix's registry.
+"""ix's ``gnx.extensions`` entry point: everything ix plugs into the registry.
 
 ix declares one extension point per family of adapter (:data:`ix.extension.POINTS`), and
 registers its run path's components and row schemas, and the adapters it ships, as a third
@@ -44,7 +44,7 @@ from ix.extension import (
 )
 
 if TYPE_CHECKING:
-    from matrix import Registry
+    from gnx.registry import Registry
 
 
 def register_run_path(registry: Registry) -> None:
@@ -57,7 +57,7 @@ def register_run_path(registry: Registry) -> None:
     for type_url, (build, summary) in COMPONENTS.items():
         registry.register("component", type_url, build, needs={NEED}, summary=summary)
     for kind, model in PAYLOADS.items():
-        registry.register_payload(kind, model)
+        registry.register("payload-type", kind, model)
 
 
 def register(registry: Registry) -> None:

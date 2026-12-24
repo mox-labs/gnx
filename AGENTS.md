@@ -43,6 +43,7 @@ projects. Every component is released together in one distribution, `gnx-sdk`; t
 |---|---|
 | What a package does, how to install it, a first run | `components/capabilities/<pkg>/README.md` |
 | What each surface promises, and how stable it is | `components/capabilities/<pkg>/CONTRACT.md` (where present) |
+| What every component is built on: the registry, typed config, problems and errors | `components/capabilities/gnx/docs/reference/library.md` |
 | Its trust boundaries | `components/capabilities/<pkg>/SECURITY.md` |
 | What changed, per release | `components/capabilities/<pkg>/CHANGELOG.md` |
 | Why it is built the way it is | `components/capabilities/<pkg>/docs/design/` (hardline, matrix, ix, recon) |

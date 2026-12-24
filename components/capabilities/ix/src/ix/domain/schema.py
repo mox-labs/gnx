@@ -32,7 +32,7 @@ from pydantic import BaseModel, ConfigDict
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
 
-    from ix.domain.problem import Problem
+    from gnx.problems import Problem
 
 NAMESPACE = "ix"
 

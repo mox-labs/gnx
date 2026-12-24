@@ -24,7 +24,9 @@ if TYPE_CHECKING:
     from datetime import datetime
     from pathlib import Path
 
-    from recon._matrix import Register
+    from gnx.problems import Problem
+
+    from recon._registry import Register
     from recon.composition import Recon
     from recon.core.domain.archives import Store
     from recon.core.domain.documents import (
@@ -46,7 +48,6 @@ if TYPE_CHECKING:
         TickDocument,
         TypesDocument,
     )
-    from recon.core.domain.errors import Problem
     from recon.core.domain.missions import ConfigGiven
     from recon.core.domain.schedule import Platform
     from recon.core.domain.stream import Stop
@@ -68,7 +69,7 @@ def open(  # noqa: A001 (the library's entry point)
     or the working directory outside a repository): a session whose ``collection`` is the
     collect core's operations and whose ``observation`` is the observe layer's.
     ``extensions`` are in-process extensions, each ``register(registry)`` called with the
-    session's matrix registry to register at recon's points (``recon.collector``,
+    session's registry to register at recon's points (``recon.collector``,
     ``recon.transform``) beside what is installed, under type URLs of their own (UsageError
     for one registered already); ``landing`` is where its acts land
     and are read back (default: the project's archive directory). Each call opens a session of

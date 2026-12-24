@@ -887,7 +887,7 @@ class TestGenresAndKindsCommands:
     def test_a_kind_named_with_a_segment_the_registry_forbids_is_refused(
         self, compare_data: dict[str, Any], write_experiment: Write
     ) -> None:
-        """One grammar: a kind ix accepted that matrix's registry could never register would
+        """One grammar: a kind ix accepted that the registry could never register would
         be a kind no adapter can serve. ``agent`` is a component kind in matrix's grammar."""
         file: Path = write_experiment(compare_data)
         (file.parent / "kinds").mkdir()

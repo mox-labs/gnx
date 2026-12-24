@@ -32,8 +32,8 @@ ix.plan(experiment.model_copy(update={"repeats": 9})).trials.total  # 243
 `register`, `deviations`, `run`, `start`, `status`, `events`, `stop`, `report`, `runs`,
 `genres`, `kinds`, `skill`, `configure_telemetry`, `error_document`; `mutants`, the module of
 mutation testing's provisional functions ([Testing a test suite](../how-to/test-a-test-suite.md)); the documents they
-return (`Validation`, `Problem`, `Design`, `Plan`, `Registered`, `Deviations`, `Report`,
-`Status`, `Runs`, `Genres`, `Kinds`); the three records an author or an extension writes
+return (`Validation`, `Design`, `Plan`, `Registered`, `Deviations`, `Report`,
+`Status`, `Runs`, `Genres`, `Kinds`), each problem in them a `gnx.problems.Problem`; the three records an author or an extension writes
 (`Experiment`, `Genre`, `Kind`, the union of a kind's four family records); the errors
 (`IxError`, `ConfigError`, `NotFoundError`, `InvalidExperimentError`,
 `RegistrationConflictError`, `UnregisteredError`, `UsageError`); and the tables
@@ -52,7 +52,8 @@ Importing `ix` loads no host runtime: matrix is imported when a function is firs
 Only ix's composition root and its `matrix_*` adapters name matrix.
 
 A program that wires its own adapters builds an `ix.composition.Root` over its own registry
-(`Root(registry=...)`; `tracer=` takes where ix's spans go), and `with
+(`Root(registry=...)`, each adapter registered first, since a root closes its registry; `tracer=`
+takes where ix's spans go), and `with
 ix.composition.using(root):` runs the library functions and the `ix` command on it.
 
 ## What a caller may rely on

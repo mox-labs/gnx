@@ -1,4 +1,5 @@
-"""The file source: YAML and markdown files, folders of them, and text streams.
+"""The file source: YAML and markdown files, folders of them, and text streams; and loading
+through it.
 
 A location is a path (``str`` or ``os.PathLike``), a folder or file inside an installed
 package (an ``importlib.resources`` ``Traversable``), or an open text stream such as
@@ -6,6 +7,9 @@ package (an ``importlib.resources`` ``Traversable``), or an open text stream suc
 frontmatter, the YAML mapping between a first line ``---`` and the next ``---`` line, with
 the text after it under ``body``, exactly as written; a markdown file with no frontmatter is
 all body.
+
+:func:`load` reads one document as the type its caller names, :func:`load_each` every one in a
+folder; :mod:`gnx.config` says how each is validated.
 
 Files are data: ``yaml.safe_load`` builds no objects and runs no code.
 """
@@ -15,16 +19,23 @@ from __future__ import annotations
 import os
 from importlib.resources.abc import Traversable
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import IO, TYPE_CHECKING, Any, TypeVar
 
 import yaml
+from pydantic import BaseModel
 
-from matrix.domain.errors import ConfigError
-from matrix.domain.ports._out.document_source import BODY, Document
-from matrix.domain.problems import problem
+from gnx.config import BODY, DOCUMENT_SUFFIXES, Document, Loader
+from gnx.errors import ConfigError
+from gnx.problems import problem
 
 if TYPE_CHECKING:
     from collections.abc import Collection
+
+M = TypeVar("M", bound=BaseModel)
+
+#: What the file source reads: a path, a folder or file in an installed package, or an open
+#: text stream (``sys.stdin``), which is read as YAML.
+Location = str | os.PathLike[str] | Traversable | IO[str]
 
 _MARKDOWN = (".md", ".markdown")
 
@@ -169,3 +180,39 @@ def _entry(location: Any) -> Traversable:
 
 def _stem(name: str) -> str:
     return os.path.splitext(name)[0]
+
+
+def default_loader() -> Loader:
+    """A :class:`~gnx.config.Loader` over files, package folders and streams."""
+    return Loader(FileSource())
+
+
+def load(model: type[M], location: Location) -> M:  # noqa: UP047
+    """The one document at ``location`` (a YAML file, a markdown file, or a stream of YAML)
+    as a ``model``.
+
+    A markdown file is its frontmatter, with the text after it under the key ``body``; a
+    field takes it by name or alias. Raises NotFoundError when nothing is there, and
+    ConfigError listing every problem (``error.problems``: key path, kind, fix, file).
+    """
+    return default_loader().one(model, location)
+
+
+def load_each(  # noqa: UP047
+    model: type[M],
+    *locations: Location,
+    key: str | None = "name",
+    name_from_file: bool = False,
+    suffixes: Collection[str] = DOCUMENT_SUFFIXES,
+) -> tuple[M, ...]:
+    """Every document in the folders ``locations`` (a file is a folder of one) as a
+    ``model``, in location order and then file-name order.
+
+    ``key`` is the field two documents may not share (None: none); ``name_from_file`` fills
+    it from the file's stem where a document leaves it out; ``suffixes`` are the files read.
+    Raises NotFoundError for a location with nothing there, and ConfigError listing every
+    problem in every document.
+    """
+    return default_loader().each(
+        model, *locations, key=key, name_from_file=name_from_file, suffixes=suffixes
+    )

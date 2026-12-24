@@ -1,5 +1,19 @@
 # Changelog — recon
 
+## 0.23.0 — 2026-12-24
+
+### Changed
+
+- **recon no longer depends on matrix.** Its extension points are on gnx's registry, so installing a
+  collector installs no agent runtime. The three flow members (`recon.v1.component.plan`, `collect`,
+  `changes`) still register at matrix's points, from a module that only a matrix session loads.
+- **An extension imports `Problem` from `gnx.problems`**, not from `recon.extension` or `recon`: it is
+  the one record every component shares, a pydantic model built by keyword
+  (`Problem(path=..., kind=..., message=...)`), its `kind` required.
+- **`ReconError` is a `gnx.errors.GnxError`.** Its `problems` is a tuple.
+- **A session's registry is closed once its extensions have registered**: one that kept the registry
+  and registers later is refused.
+
 ## 0.22.0 — 2026-12-18
 
 ### Changed

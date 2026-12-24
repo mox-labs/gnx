@@ -1,5 +1,19 @@
 # Changelog — ix
 
+## 0.13.0 — 2026-12-24
+
+### Changed
+
+- **`ix.Problem` and `ix.extension.Problem` are `gnx.problems.Problem`**, the one record every
+  component shares. `ix.extension.problem` still makes one, and refuses a kind ix does not have.
+- **`IxError` is a `gnx.errors.GnxError`.** An adapter that builds a runtime catches `GnxError` where
+  it caught `matrix.MatrixError`.
+- **An agent runtime's config type says what its sessions do** (`capabilities()`), and a runtime
+  declares itself a stand-in with `declares=matrix.RuntimeSpec(stand_in=True)`, as matrix 0.14 asks.
+  `Runtimes` answers as it did.
+- **`Root(registry=...)` closes the registry it is given.** Register your adapters first.
+- Requires matrix 0.14 and gnx 0.4. The `ix.genre` and `ix.kind` groups are as they were.
+
 ## 0.12.0 — 2026-12-18
 
 ### Changed

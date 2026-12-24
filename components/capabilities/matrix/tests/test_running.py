@@ -9,12 +9,12 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from gnx.errors import ConfigError
 
 from matrix import (
     AgentRuntimeError,
     ComponentEnding,
     ComponentFailure,
-    ConfigError,
     Context,
     Executor,
     Inputs,

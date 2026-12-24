@@ -13,9 +13,9 @@ no slower than the old one; do my tests fail when the code is wrong.
 
 ```bash
 # the ix command
-uv tool install "git+https://github.com/mox-labs/gnx@ix-v0.12.0#subdirectory=components/capabilities/ix"
+uv tool install "git+https://github.com/mox-labs/gnx@ix-v0.13.0#subdirectory=components/capabilities/ix"
 # the library, in a project
-uv add "ix @ git+https://github.com/mox-labs/gnx@ix-v0.12.0#subdirectory=components/capabilities/ix"
+uv add "ix @ git+https://github.com/mox-labs/gnx@ix-v0.13.0#subdirectory=components/capabilities/ix"
 ```
 
 ix is installed from this repository at its release's tag. It is on no package index, and

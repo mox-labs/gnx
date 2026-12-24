@@ -14,9 +14,10 @@ import json
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
+from gnx.problems import Problem
+
 from recon.core import (
     Interval,
-    Problem,
     RangeRun,
     UsageError,
     archive_rank,
@@ -159,15 +160,16 @@ def range_runs(
         result.runs[output] = run
         at = f"collectors.{i}.range"
         result.problems.extend(
-            Problem(at, f"{output}: {message}", kind=kind, fix=fix, got=output)
+            Problem(path=at, message=f"{output}: {message}", kind=kind, fix=fix, got=output)
             for kind, message, fix in run.refused
         )
         result.warnings.extend(_said(at, output, entry, run))
         committed = committed_intervals(archives, mission, key) if interval is not None else []
         if interval is not None and _overlaps(interval, committed):
             result.warnings.append(Problem(
-                at,
-                f"{output}: the interval asked for overlaps source time its table committed: "
+                path=at,
+                message=f"{output}: the interval asked for overlaps source time its table "
+                f"committed: "
                 "those records are collected again, in this archive alone",
                 kind="range_overlaps",
                 fix="narrow --range to source time not yet collected, or keep the overlap if "
@@ -182,8 +184,9 @@ def _said(at: str, output: str, entry: CollectorEntry, run: RangeRun) -> list[Pr
     said = []
     if run.behind_s > 0:
         said.append(Problem(
-            at,
-            f"{output}: {run.behind_s:g}s of source time are left behind this run, past its "
+            path=at,
+            message=f"{output}: {run.behind_s:g}s of source time are left behind this run, past "
+            f"its "
             f"{len(run.steps)} step(s): the next runs go on from its end",
             kind="range_behind",
             fix=f"let the next runs drain it, or raise range.max_steps or range.step on "
@@ -192,8 +195,9 @@ def _said(at: str, output: str, entry: CollectorEntry, run: RangeRun) -> list[Pr
         ))  # fmt: skip
     if run.complete:
         said.append(Problem(
-            at,
-            f"{output}: its fixed range is collected to its end, so this run asks for nothing",
+            path=at,
+            message=f"{output}: its fixed range is collected to its end, so this run asks for "
+            f"nothing",
             kind="range_complete",
             fix="nothing to do; move range.end to collect further, or remove range.end to "
             "go on as time passes",
@@ -201,8 +205,8 @@ def _said(at: str, output: str, entry: CollectorEntry, run: RangeRun) -> list[Pr
         ))  # fmt: skip
     elif run.current:
         said.append(Problem(
-            at,
-            f"{output}: nothing past range.settle is new since its checkpoint, so this run "
+            path=at,
+            message=f"{output}: nothing past range.settle is new since its checkpoint, so this run "
             "asks for nothing and its table is empty",
             kind="range_current",
             fix="nothing to do; the next run past a step asks for it",

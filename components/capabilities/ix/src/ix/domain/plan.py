@@ -23,6 +23,7 @@ from __future__ import annotations
 import math
 from typing import TYPE_CHECKING, Any, Literal
 
+from gnx.problems import Problem
 from pydantic import Field, computed_field
 
 from ix.domain import intervals, run, schema
@@ -39,7 +40,6 @@ from ix.domain.design import (
 from ix.domain.experiment import Level, cells
 from ix.domain.genre import Calibration, Order, VerdictForm
 from ix.domain.kind import fill, seconds
-from ix.domain.problem import Problem
 from ix.domain.registration import design_form
 from ix.domain.schema import Record
 

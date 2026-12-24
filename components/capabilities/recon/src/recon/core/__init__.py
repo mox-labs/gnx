@@ -87,14 +87,7 @@ from recon.core.domain.documents import (
     WindowRecord,
     survey_failure,
 )
-from recon.core.domain.errors import (
-    EXIT_CODES,
-    ConfigError,
-    NotFoundError,
-    Problem,
-    ReconError,
-    UsageError,
-)
+from recon.core.domain.errors import EXIT_CODES, ConfigError, NotFoundError, ReconError, UsageError
 from recon.core.domain.missions import (
     MISSION_NAME,
     ConfigFile,
@@ -193,7 +186,6 @@ __all__ = [
     "PlannedStream",
     "Platform",
     "Prepared",
-    "Problem",
     "READ_MAX_BYTES",
     "READ_MAX_RECORDS",
     "RangeFrom",

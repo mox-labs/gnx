@@ -34,6 +34,8 @@ from pathlib import Path
 from typing import IO, TYPE_CHECKING, Any
 
 import rich_click as click
+from gnx.errors import ConfigError, GnxError, NotFoundError
+from gnx.problems import Problem
 
 import matrix
 
@@ -71,7 +73,7 @@ def _emit(document: dict[str, Any], as_json: bool, text: str) -> None:
     click.echo(json.dumps(document, indent=2, default=str) if as_json else text)
 
 
-def _warn(warnings: list[matrix.Problem] | tuple[matrix.Problem, ...], as_json: bool) -> None:
+def _warn(warnings: list[Problem] | tuple[Problem, ...], as_json: bool) -> None:
     """Warnings travel inside the --json document; without it they are lines on stderr."""
     if as_json:
         return
@@ -273,7 +275,7 @@ def run_command(
     extra = []
     if not as_json and sys.stderr.isatty():
         extra.append(container.registry.create("observer", matrix.observer_type_url("console")))
-    failure: matrix.MatrixError | None = None
+    failure: GnxError | None = None
 
     async def carried() -> matrix.Run | matrix.RunCancelled:
         # A cancellation that leaves a task becomes a bare CancelledError: hand it back as a
@@ -339,7 +341,7 @@ def _tables(container: matrix.Container, run_id: str) -> dict[str, Any]:
     empty mapping from one that does not, or when the record cannot be read back."""
     try:
         tables = container.store.describe(run_id).get("tables") or {}
-    except matrix.MatrixError:
+    except GnxError:
         return {}
     return {kind: info for kind, info in tables.items() if isinstance(info, dict)}
 
@@ -383,7 +385,7 @@ def _read_inputs(pairs: tuple[str, ...]) -> dict[str, list[Any]]:
             continue
         file = Path(path)
         if not file.is_file():
-            raise matrix.NotFoundError(
+            raise NotFoundError(
                 f"--input {kind}: there is no file at {file}",
                 fix="name an existing JSONL file, or - for standard input",
                 path=str(file),
@@ -395,7 +397,7 @@ def _read_inputs(pairs: tuple[str, ...]) -> dict[str, list[Any]]:
 
 def _rows(stream: IO[str], kind: str, source: str) -> list[Any]:
     rows: list[Any] = []
-    problems: list[matrix.Problem] = []
+    problems: list[Problem] = []
     for number, line in enumerate(stream, start=1):
         if not line.strip():
             continue
@@ -403,7 +405,7 @@ def _rows(stream: IO[str], kind: str, source: str) -> list[Any]:
             rows.append(json.loads(line))
         except json.JSONDecodeError as e:
             problems.append(
-                matrix.Problem(
+                Problem(
                     path=f"inputs.{kind}",
                     kind="invalid_value",
                     message=f"line {number} is not JSON: {e.msg}",
@@ -412,7 +414,7 @@ def _rows(stream: IO[str], kind: str, source: str) -> list[Any]:
                 )
             )
     if problems:
-        raise matrix.ConfigError(
+        raise ConfigError(
             f"the rows of {kind} in {source} are not JSON lines",
             fix="write one JSON value on each line",
             problems=problems,
@@ -420,11 +422,11 @@ def _rows(stream: IO[str], kind: str, source: str) -> list[Any]:
     return rows
 
 
-def _report(error: matrix.MatrixError, as_json: bool) -> None:
+def _report(error: GnxError, as_json: bool) -> None:
     """The envelope under --json; otherwise the message, each problem with its own fix, and
     the error's fix when no problem already said it."""
     if as_json:
-        click.echo(json.dumps(error.payload(), default=str), err=True)
+        click.echo(json.dumps(matrix.error_envelope(error), default=str), err=True)
         return
     head = error.message.split("\n", 1)[0] if error.problems else error.message
     click.echo(f"error ({error.kind}): {head}", err=True)
@@ -460,16 +462,16 @@ def _main(args: list[str]) -> int:
             fix="`matrix --help` lists the commands; `matrix <command> --help` its options",
         )
         _report(usage, as_json="--json" in args)
-        return usage.exit_code
+        return matrix.exit_code(usage)
     except click.Abort:  # click's form of Ctrl-C (or of end of input, which nothing reads)
         interrupted = _Interrupted(
             "interrupted before the command finished", fix="run the command again"
         )
         _report(interrupted, as_json="--json" in args)
-        return interrupted.exit_code
-    except matrix.MatrixError as error:
+        return matrix.exit_code(interrupted)
+    except GnxError as error:
         _report(error, as_json="--json" in args)
-        return error.exit_code
+        return matrix.exit_code(error)
     except Exception as error:  # a defect: still one envelope, so a caller parses one shape
         if "--json" not in args:
             traceback.print_exc()
@@ -478,7 +480,7 @@ def _main(args: list[str]) -> int:
             fix="report this as a bug in matrix, with the command that raised it",
         )
         _report(defect, as_json="--json" in args)
-        return defect.exit_code
+        return matrix.exit_code(defect)
     return matrix.EXIT_CODES["ok"]
 
 

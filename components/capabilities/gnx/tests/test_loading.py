@@ -11,21 +11,11 @@ from typing import Annotated, Any, Literal
 import pytest
 from pydantic import BaseModel, ConfigDict, Field
 
-from matrix import (
-    Accumulate,
-    AgentDefinition,
-    BesideFile,
-    ConfigError,
-    Document,
-    DocumentSource,
-    Loader,
-    NotFoundError,
-    Problem,
-    load,
-    load_each,
-)
-from matrix.adapters._out.documents.files import FileSource
-from matrix.testing import DocumentSourceConformance
+from gnx.config import Accumulate, BesideFile, Document, DocumentSource, Loader
+from gnx.errors import ConfigError, NotFoundError
+from gnx.files import FileSource, load, load_each
+from gnx.problems import Problem
+from gnx.testing import DocumentSourceConformance
 
 
 def _write(folder: Path, name: str, text: str) -> Path:
@@ -36,7 +26,7 @@ def _write(folder: Path, name: str, text: str) -> Path:
 
 
 class Probe(BaseModel):
-    """A shape ix will read: frontmatter id/kind/options/truth, the body as the prompt."""
+    """A shape a component reads: frontmatter id/kind/options/truth, the body as the prompt."""
 
     model_config = ConfigDict(extra="forbid", populate_by_name=True)
 
@@ -82,7 +72,7 @@ def test_every_problem_in_a_file_is_reported_with_its_path_kind_and_file(tmp_pat
         ("repets", "unknown_key"),
     }
     assert all(p.source == str(path) for p in raised.value.problems)
-    assert raised.value.complete and raised.value.exit_code == 3
+    assert raised.value.complete and raised.value.kind == "config"
 
 
 def test_a_value_of_the_wrong_type_is_wrong_shape_and_keeps_what_was_written(
@@ -129,7 +119,7 @@ def test_a_top_level_that_is_not_a_mapping_is_wrong_shape(tmp_path: Path) -> Non
 def test_nothing_at_the_location_is_not_found(tmp_path: Path) -> None:
     with pytest.raises(NotFoundError) as raised:
         load(Experiment, tmp_path / "missing.yaml")
-    assert raised.value.exit_code == 4
+    assert raised.value.kind == "not_found"
 
 
 def test_a_folder_is_not_one_document(tmp_path: Path) -> None:
@@ -238,77 +228,10 @@ def test_a_missing_folder_is_not_found(tmp_path: Path) -> None:
 
 
 def test_a_folder_inside_an_installed_package_is_read_too() -> None:
-    """ix's genres and kinds ship as package data: a Traversable is a location."""
-    folder = files("matrix") / "domain"
+    """A component's documents may ship as package data: a Traversable is a location."""
+    folder = files("gnx") / "domain"
     found = FileSource().documents(folder, (".py",))
     assert found and all(isinstance(d, Document) for d in found)
-
-
-# --- agent definitions are a type like any other ----------------------------------------
-
-
-def test_a_claude_code_agent_file_is_an_agent_definition_as_it_stands(tmp_path: Path) -> None:
-    path = _write(
-        tmp_path,
-        "agents/x.md",
-        "---\nname: rev\ndescription: d\ntools: Read, Grep\nmodel: opus\n"
-        "maxTurns: 4\ncolor: red\n---\nBody here.\n",
-    )
-    d = load(AgentDefinition, path)
-    assert (d.name, d.description, d.system_prompt) == ("rev", "d", "Body here.")
-    assert (d.tools, d.model, d.max_turns, d.metadata) == (
-        ("Read", "Grep"),
-        "opus",
-        4,
-        {"color": "red"},
-    )
-
-
-def test_agent_tools_as_a_list_and_absent_and_the_name_from_the_file(tmp_path: Path) -> None:
-    _write(tmp_path, "agents/a.md", "---\ntools: [Read]\n---\nx")
-    _write(tmp_path, "agents/b.md", "---\ndescription: y\n---\nx")
-    listed, absent = load_each(AgentDefinition, tmp_path / "agents", name_from_file=True)
-    assert listed.tools == ("Read",) and absent.tools is None
-    assert (listed.name, absent.name) == ("a", "b")
-
-
-def test_an_invalid_agent_field_is_a_problem_at_its_key(tmp_path: Path) -> None:
-    path = _write(tmp_path, "m.md", "---\nname: m\nmax_turns: 0\n---\nx")
-    with pytest.raises(ConfigError) as raised:
-        load(AgentDefinition, path)
-    assert [(p.path, p.kind) for p in raised.value.problems] == [("max_turns", "invalid_value")]
-
-
-def _agent_files(root: Path) -> list[Path]:
-    """The agent files gnx holds under ``root``. Outside the repository there are none to read,
-    and that is a skip; inside it, a glob that matches nothing is a failure."""
-    if not (root / ".claude-plugin" / "marketplace.json").is_file():
-        pytest.skip(f"not run from the gnx repository: no marketplace at {root}")
-    agents = sorted(root.glob("incubator/agents/*/agent.md"))
-    if not agents:
-        pytest.fail(f"incubator/agents/*/agent.md matches nothing under {root}")
-    return agents
-
-
-def test_reads_every_real_agent_file_in_the_repo() -> None:
-    """Every agent file gnx holds loads as a definition: written by hand for Claude Code, in
-    the wild (block-scalar descriptions, comma and list tool forms, extra keys like color)."""
-    for path in _agent_files(Path(__file__).resolve().parents[4]):
-        d = load_each(AgentDefinition, path, name_from_file=True)[0]
-        assert d.system_prompt and d.name, path
-
-
-def test_a_repository_whose_agent_glob_matches_nothing_fails(tmp_path: Path) -> None:
-    """Regression: the test above skipped when its glob matched nothing, so
-    moving the agent files would have turned it off without a word."""
-    _write(tmp_path, ".claude-plugin/marketplace.json", "{}")
-    with pytest.raises(pytest.fail.Exception, match="matches nothing"):
-        _agent_files(tmp_path)
-
-
-def test_outside_the_repository_the_agent_files_are_skipped_with_why(tmp_path: Path) -> None:
-    with pytest.raises(pytest.skip.Exception, match="not run from the gnx repository"):
-        _agent_files(tmp_path)
 
 
 # --- merged tiers -----------------------------------------------------------------------
@@ -408,26 +331,77 @@ class _Inline:
 
 
 def test_any_source_that_meets_the_port_can_stand_behind_the_loader() -> None:
-    source = _Inline({"team": {"matrix": {"definitions": ["/opt/team-agents"]}}})
+    source = _Inline({"team": {"acme": {"level": 2, "paths": ["/opt/team"]}}})
     assert isinstance(source, DocumentSource)
-    from matrix import load_config
-
-    config = load_config(sources=["team"], loader=Loader(source))
-    assert config.matrix.definitions == ("/opt/team-agents",)
-    assert config.sources == ("inline:team",)
+    merged = Loader(source).merge({"acme": Settings}, ["team"])
+    assert merged.sections["acme"] == Settings(level=2, paths=("/opt/team",))
+    assert merged.sources == ("inline:team",)
 
 
 class TestTheInlineSource(DocumentSourceConformance):
     """The source that is not files keeps the port the loader reads through."""
 
     def source(self) -> DocumentSource:
-        return _Inline({"team": {"matrix": {"definitions": ["/opt/team-agents"]}}})
+        return _Inline({"team": {"acme": {"level": 2}}})
 
     def present(self) -> Any:
         return "team"
 
     def absent(self) -> Any:
         return "nobody"
+
+
+class TestTheFileSource(DocumentSourceConformance):
+    @pytest.fixture(autouse=True)
+    def _folder(self, tmp_path: Path) -> None:
+        self.folder = tmp_path / "docs"
+        self.folder.mkdir()
+        (self.folder / "a.yaml").write_text("name: a\n")
+        (self.folder / "b.md").write_text("---\nname: b\n---\nThe body.\n")
+        self.nowhere = tmp_path / "nowhere"
+
+    def source(self) -> DocumentSource:
+        return FileSource()
+
+    def present(self) -> Any:
+        return self.folder / "a.yaml"
+
+    def absent(self) -> Any:
+        return self.nowhere
+
+
+class TestTheFileSourceOnAFolder(TestTheFileSource):
+    def present(self) -> Any:
+        return self.folder / "b.md"
+
+
+class _Inventing:
+    """A source that finds a document where there is none."""
+
+    def document(self, location: Any) -> Document | None:
+        return Document(source=str(location), stem="x", data={})
+
+    def documents(self, location: Any, suffixes: Any) -> tuple[Document, ...] | None:
+        return (Document(source=str(location), stem="x", data={}),)
+
+    def beside(self, document: Document, path: str) -> str:
+        return path
+
+
+class _BrokenSources(DocumentSourceConformance):
+    def source(self) -> DocumentSource:
+        return _Inventing()
+
+    def present(self) -> Any:
+        return "here"
+
+    def absent(self) -> Any:
+        return "nowhere"
+
+
+def test_the_document_source_suite_refuses_a_document_where_there_is_none() -> None:
+    with pytest.raises(AssertionError, match="None"):
+        _BrokenSources().test_nothing_there_is_none()
 
 
 def test_problem_records_are_the_shared_envelope_shape() -> None:

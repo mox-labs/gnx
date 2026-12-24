@@ -74,14 +74,16 @@ from dataclasses import dataclass, field
 from functools import cache
 from typing import TYPE_CHECKING, Annotated, Any, cast
 
-from pydantic import BaseModel, ConfigDict, Field
+from gnx.config import Config
+from gnx.errors import ConfigError, invalid
+from gnx.problems import Problem, problem
+from pydantic import Field
 
 from matrix.domain.agent import AgentCapabilities, AgentResponse
-from matrix.domain.errors import AgentRuntimeError, ConfigError, ModelRuntimeError, invalid
+from matrix.domain.errors import AgentRuntimeError, ModelRuntimeError
 from matrix.domain.model_call import ModelRequest, TokenUsage, ToolCall, ToolSpec, Turn
 from matrix.domain.needs import ONLY_COMPOSED, model_runtime_named
 from matrix.domain.optional import SupportsAclose
-from matrix.domain.problems import Problem, problem
 from matrix.domain.session import call_sent, call_session, record_cancelled, record_session
 
 if TYPE_CHECKING:
@@ -100,7 +102,7 @@ if TYPE_CHECKING:
 CARRIED = frozenset({"max_tokens", "temperature"})
 
 
-class PydanticAiRuntimeConfig(BaseModel):
+class PydanticAiRuntimeConfig(Config):
     """A pydantic-ai agent loop whose model calls are made on a matrix model runtime (a config
     that reaches this is a capability grant, and naming a tool a grant to run its code, owner
     ruling 2026-10-22: see the package's SECURITY.md). `model_runtime` names one of
@@ -114,8 +116,6 @@ class PydanticAiRuntimeConfig(BaseModel):
     agent's `tools` choose from them (unset: all; `[]`: none). The model runtime must be able
     to call tools on an agent's model when the agent is given any. `max_turns` bounds the model
     calls of a session. Calls report tokens, not cost."""
-
-    model_config = ConfigDict(frozen=True, extra="forbid")
 
     #: The name, under ``matrix.model_runtimes``, of the model runtime every call is made on;
     #: unset, the only one composed, resolved when the runtime is built.

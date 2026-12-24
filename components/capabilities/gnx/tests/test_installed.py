@@ -13,11 +13,10 @@ import sys
 from pathlib import Path
 
 import pytest
-from _testing.installed import VERSION, Dist, installed_as, one_wheel, reloaded, separate
 
-import matrix
-import matrix.installed
-from matrix.installed import installers
+import gnx.installed
+from gnx.extensions import installed_extensions
+from gnx.installed import distribution_of, installers
 
 
 @pytest.fixture
@@ -25,7 +24,7 @@ def site(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     path = tmp_path / "site"
     path.mkdir()
     monkeypatch.setattr(sys, "path", [str(path), *sys.path])
-    monkeypatch.setattr(matrix.installed, "_cache", {})
+    monkeypatch.setattr(gnx.installed, "_cache", {})
     return path
 
 
@@ -58,7 +57,7 @@ def install(
 def test_a_distribution_installs_the_packages_and_modules_its_record_lists(site: Path) -> None:
     install(site, "acme-tools", ["acme_pkg/__init__.py", "acme_pkg/x/y.py", "acme_solo.py"])
     assert installers("acme_pkg.x.y") == {"acme-tools"}
-    owner = matrix.distribution_of("acme_solo")
+    owner = distribution_of("acme_solo")
     assert owner is not None and owner.name == "acme-tools"
 
 
@@ -79,7 +78,7 @@ def test_a_package_two_distributions_record_the_same_file_of_has_no_one_installe
     install(site, "acme", ["acme_pkg/__init__.py"])
     install(site, "other", ["acme_pkg/__init__.py"])
     assert installers("acme_pkg") == {"acme", "other"}
-    assert matrix.distribution_of("acme_pkg") is None
+    assert distribution_of("acme_pkg") is None
 
 
 def test_a_package_no_record_accounts_for_has_no_installer(site: Path) -> None:
@@ -153,7 +152,7 @@ def test_a_package_is_found_by_its_origin_s_name_too(site: Path) -> None:
     """Regression: an origin is a package's normalized name (``acme-pkg``), which is no
     module name, and looking one up found no distribution."""
     install(site, "acme-tools", ["acme_pkg/__init__.py"])
-    owner = matrix.distribution_of("acme-pkg")
+    owner = distribution_of("acme-pkg")
     assert owner is not None and owner.name == "acme-tools"
 
 
@@ -168,36 +167,8 @@ def test_a_record_of_the_file_outweighs_a_pth_that_lists_its_directory(site: Pat
 
 def test_a_distribution_whose_entry_points_cannot_be_read_stops_no_other_s(site: Path) -> None:
     """Regression: one malformed ``entry_points.txt`` anywhere stopped discovery."""
-    from matrix.composition.container import installed_extensions
-
     declared = "[acme.extensions]\nacme_pkg.component = acme_pkg:register\n"
     install(site, "acme", ["acme_pkg/__init__.py"], entry_points=declared)
     install(site, "broken", [], entry_points="[acme.extensions]\nno\n")
     found = {extension.origin for extension in installed_extensions("acme.extensions")}
     assert found == {"acme-pkg", "distribution:broken"}
-
-
-@pytest.mark.parametrize(
-    ("shape", "expected"),
-    [(separate("matrix"), "matrix"), (one_wheel("matrix", "ix"), "gnx-sdk")],
-    ids=["separate", "gnx-sdk"],
-)
-def test_matrix_reports_the_version_of_the_distribution_that_installs_it(
-    monkeypatch: pytest.MonkeyPatch, shape: list[Dist], expected: str
-) -> None:
-    from matrix.adapters._out.observers import otel
-
-    installed_as(monkeypatch, shape)
-    owner = matrix.distribution_of("matrix")
-    assert owner is not None and owner.name == expected
-    assert otel._version() == VERSION
-    with reloaded(monkeypatch, matrix) as fresh:
-        assert fresh.__version__ == VERSION
-
-
-def test_matrix_s_version_is_unknown_when_no_one_distribution_installs_it(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    installed_as(monkeypatch, [*separate("matrix"), Dist("other", ["matrix/__init__.py"])])
-    with reloaded(monkeypatch, matrix) as fresh:
-        assert fresh.__version__ == "0+unknown"

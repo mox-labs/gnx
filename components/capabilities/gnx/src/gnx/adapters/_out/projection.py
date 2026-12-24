@@ -18,7 +18,7 @@ from typing import Any
 
 import yaml
 
-from gnx.domain.errors import Problem
+from gnx.problems import Problem
 
 
 def _frontmatter(md: str) -> dict[str, object]:

@@ -18,7 +18,7 @@ import pytest
 import yaml
 from pydantic import ValidationError
 
-from ix.adapters._out.matrix_documents import GENRE_GROUP, GenreFiles, KindFiles, read_experiment
+from ix.adapters._out.documents import GENRE_GROUP, GenreFiles, KindFiles, read_experiment
 from ix.composition import type_url_problem
 from ix.domain.genre import (
     MUST_SETTABLE,

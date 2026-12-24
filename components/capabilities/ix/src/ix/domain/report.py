@@ -36,6 +36,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Literal
 
+from gnx.problems import Problem
 from pydantic import Field, ValidationError, computed_field
 
 from ix.domain import schema
@@ -44,7 +45,6 @@ from ix.domain.design import Design, metric_text
 from ix.domain.errors import EXIT_CODES, EXIT_MEANINGS, EXIT_NEXT, ConfigError
 from ix.domain.genre import VerdictForm
 from ix.domain.plan import best_case
-from ix.domain.problem import Problem
 from ix.domain.provenance import Content, Provenance
 from ix.domain.registration import Deviation
 from ix.domain.run import RunStatus, cell_key

@@ -37,11 +37,12 @@ from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass
 from typing import Annotated, Any, ClassVar, Literal, Self, overload
 
+from gnx.problems import Problem
 from pydantic import Discriminator, Field, Tag, TypeAdapter, ValidationError, model_validator
 
 from ix.domain import schema
 from ix.domain.experiment import Direction, Level, Name, Shape, cells
-from ix.domain.problem import Problem, from_validation_error, problem
+from ix.domain.problem import from_validation_error, problem
 from ix.domain.schema import DeclarationFile, Record
 
 #: A family of kind.

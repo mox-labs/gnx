@@ -4,7 +4,7 @@ Dot-separated lowercase kebab segments, compared by equality and never dereferen
 name (``capability``, ``skill``, ``flow``, ``agent``) is never a whole segment, and
 ``slick.*`` is reserved::
 
-    matrix.v1.runtime.claude-sdk     ix.v1.sensor.activation     matrix.v1.agent-response
+    acme.v1.runtime.fast     acme.v1.sensor.activation     acme.v1.agent-response
 
 What is registered or wired as a kind also carries one version segment (``v1``,
 ``v1alpha1``, ``v2beta1``) after at least one namespace segment, so a reader can tell the
@@ -16,7 +16,7 @@ from __future__ import annotations
 import re
 from typing import NamedTuple
 
-from matrix.domain.errors import ConfigError
+from gnx.errors import ConfigError
 
 _SEGMENT = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 _VERSION = re.compile(r"^v[1-9][0-9]*(?:(?:alpha|beta)[1-9][0-9]*)?$")
@@ -24,7 +24,7 @@ KIND_SEGMENTS = frozenset({"capability", "skill", "flow", "agent"})
 
 
 class TypeUrl(NamedTuple):
-    """A type URL split at its version segment: ``matrix`` . ``v1`` . ``runtime.claude-sdk``."""
+    """A type URL split at its version segment: ``acme`` . ``v1`` . ``runtime.fast``."""
 
     namespace: str
     version: str
@@ -49,7 +49,7 @@ def problem(url: str) -> str | None:
 
 
 def is_type_url(url: str) -> bool:
-    """True if ``url`` is valid under slick's grammar (what a matrix consumer may receive)."""
+    """True if ``url`` is valid under slick's grammar (what a consumer may receive)."""
     return problem(url) is None
 
 
@@ -67,8 +67,7 @@ def check_type_url(url: str, *, where: str = "") -> str:
     if reason is not None:
         prefix = f"{where}: " if where else ""
         raise ConfigError(
-            f"{prefix}{url!r} is not a type URL: {reason}. "
-            "Expected e.g. 'matrix.v1.runtime.claude-sdk'",
+            f"{prefix}{url!r} is not a type URL: {reason}. Expected e.g. 'acme.v1.runtime.fast'",
             fix="use dot-separated lowercase kebab segments with a version, as in "
             "'<namespace>.v1.<resource>'",
             value=url,
@@ -116,7 +115,7 @@ def parse_type_url(url: str, *, where: str = "") -> TypeUrl:
 
 
 def type_url(namespace: str, version: str | int, resource: str) -> str:
-    """Build and validate a type URL: ``type_url("ix", 1, "sensor.activation")``.
+    """Build and validate a type URL: ``type_url("acme", 1, "sensor.activation")``.
 
     Raises :class:`ConfigError` for ``slick`` or any namespace under it, which is reserved
     for slick's own primitives.

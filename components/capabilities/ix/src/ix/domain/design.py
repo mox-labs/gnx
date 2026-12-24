@@ -37,11 +37,13 @@ from ix.domain.experiment import (
 )
 from ix.domain.genre import CONTROL, AnalysisRef, Calibration, Order, VerdictForm
 from ix.domain.kind import Confusion, Filled, Metric, check_options, merged
-from ix.domain.problem import InvalidExperimentError, Problem, problem
+from ix.domain.problem import InvalidExperimentError, problem
 from ix.domain.schema import Record
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
+
+    from gnx.problems import Problem
 
     from ix.domain.experiment import (
         EnvironmentConfig,

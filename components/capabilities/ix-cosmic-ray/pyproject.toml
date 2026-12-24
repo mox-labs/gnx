@@ -1,6 +1,6 @@
 [project]
 name = "ix-cosmic-ray"
-version = "0.2.2"
+version = "0.2.3"
 description = "cosmic-ray's mutation operators as an ix mutant source: mutants for ix mutants sample, made with cosmic-ray as a generator library only"
 readme = "README.md"
 requires-python = ">=3.12"
@@ -25,7 +25,9 @@ classifiers = [
 dependencies = [
     # This repository's ix, whose extension contract (ix.extension) the source is written
     # against, bounded to the minor it is built against: before 1.0 a minor may break it.
-    "ix>=0.12,<0.13",
+    "ix>=0.13,<0.14",
+    # The registry it registers with, which ix hands its register().
+    "gnx>=0.4,<0.5",
     # The generator: its operators, its AST walk and mutate_code. Pinned to the minor whose
     # API was checked (operator_names, get_operator, Operator.arguments and
     # mutation_positions, ast_nodes, get_ast, mutate_code); none of it is documented as stable.
@@ -40,7 +42,7 @@ Documentation = "https://mox-labs.github.io/gnx"
 Issues = "https://github.com/mox-labs/gnx/issues"
 Changelog = "https://github.com/mox-labs/gnx/blob/main/components/capabilities/ix-cosmic-ray/CHANGELOG.md"
 
-# Registered as every matrix extension is: one line per point it registers at, so a session
+# Registered as every component's extension is: one line per point it registers at, so a session
 # that reads no mutant source loads none of it.
 [project.entry-points."gnx.extensions"]
 "ix_cosmic_ray.ix.mutant-source" = "ix_cosmic_ray.source:register"

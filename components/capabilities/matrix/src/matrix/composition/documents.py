@@ -13,6 +13,8 @@ from __future__ import annotations
 from collections.abc import Sequence
 from typing import TYPE_CHECKING, Any, Literal
 
+from gnx.errors import ConfigError, NotFoundError, invalid
+from gnx.problems import Problem, problem, sourced
 from pydantic import BaseModel, ConfigDict, Field
 
 from matrix.composition.builtins import (
@@ -26,18 +28,19 @@ from matrix.composition.config import discover_sources, load_config
 from matrix.composition.container import build_store, compose, default_registry
 from matrix.composition.effective import SourcedValue, settings, shown
 from matrix.domain.agent_step import AGENT_STEP
-from matrix.domain.errors import ConfigError, NotFoundError, UsageError, invalid
+from matrix.domain.errors import UsageError
 from matrix.domain.model_step import MODEL_STEP
 from matrix.domain.needs import described, model_runtime_named
+from matrix.domain.points import stands_in
 from matrix.domain.ports._out.construct_store import damaged_of, location_of
-from matrix.domain.problems import Problem, problem, sourced
 
 if TYPE_CHECKING:
-    from matrix.composition.config import Location
+    from gnx.files import Location
+    from gnx.registry import Registry
+
     from matrix.composition.container import Container
     from matrix.domain.component import Wiring
     from matrix.domain.config import Config
-    from matrix.domain.registry import Registry
 
 
 class _Document(BaseModel):
@@ -265,8 +268,8 @@ def catalog(point: str | None = None, *, registry: Registry | None = None) -> Ca
     Raises :class:`UsageError` when ``point`` is not a declared extension point.
     """
     registry = default_registry() if registry is None else registry
-    if point is not None and point not in registry.points:
-        points = sorted(registry.points)
+    points = sorted(registry.points())
+    if point is not None and point not in points:
         raise UsageError(
             f"no extension point {point!r}. Points: {', '.join(points)}",
             fix=f"name one of the points: {', '.join(points)}",
@@ -282,7 +285,7 @@ def catalog(point: str | None = None, *, registry: Registry | None = None) -> Ca
             stability=e.stability,
             origin=e.origin,
             needs=sorted(e.needs),
-            stand_in=e.stand_in,
+            stand_in=stands_in(e),
             drives=list(e.drives),
             configurable=e.config is not None,
         )
@@ -290,7 +293,7 @@ def catalog(point: str | None = None, *, registry: Registry | None = None) -> Ca
     ]
     failures = [
         CatalogFailure(extension=f.extension, origin=f.origin, error=f.error)
-        for f in registry.failures
+        for f in registry.failures()
     ]
     return Catalog(entries=entries, failures=failures)
 
@@ -319,7 +322,7 @@ def describe_extension(type_url: str, *, registry: Registry | None = None) -> Ex
                 stability=e.stability,
                 origin=e.origin,
                 needs=[NeedDescription.model_validate(need) for need in described(e.needs)],
-                stand_in=e.stand_in,
+                stand_in=stands_in(e),
                 drives=list(e.drives),
                 config=None if e.config is None else e.config.model_json_schema(),
             )
@@ -492,7 +495,7 @@ def list_runs(
     """
     loaded = _load(tool, config, only)
     try:
-        store = build_store(loaded.matrix, default_registry(points=("store",)))
+        store = build_store(loaded.matrix, default_registry(points=("store",)).close())
     except ConfigError as e:
         raise invalid("the store cannot be built", sourced(e.problems, loaded.origins)) from None
     if store is None:  # the default registry always holds matrix's own stores
@@ -598,4 +601,4 @@ def _planned(container: Container, point: str, name: str, kind: str) -> PlannedR
     """The runtime ``name`` of type ``kind`` at ``point``, as a plan lists it."""
     url = agent_runtime_type_url(kind) if point == AGENT_RUNTIME else model_runtime_type_url(kind)
     entry = container.registry.entry(point, url)
-    return PlannedRuntime(name=name, type=kind, stand_in=entry.stand_in)
+    return PlannedRuntime(name=name, type=kind, stand_in=stands_in(entry))

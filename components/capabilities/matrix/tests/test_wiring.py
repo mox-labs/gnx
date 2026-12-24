@@ -2,11 +2,20 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import pytest
 
-from matrix import LEDGER, CompilationError, Component, Problem, Wiring, wire
+from matrix import (
+    LEDGER,
+    CompilationError,
+    Component,
+    Wiring,
+    wire,
+)
+
+if TYPE_CHECKING:
+    from gnx.problems import Problem
 
 A, B, C = "acme.v1.a", "acme.v1.b", "acme.v1.c"
 

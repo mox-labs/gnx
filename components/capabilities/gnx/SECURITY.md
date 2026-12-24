@@ -3,11 +3,11 @@
 gnx reads a catalog and writes a plugin tree, and runs the commands installed packages declare
 to it. Of its own it runs no model, opens no socket, and holds no credential. Its security
 surface is **what it writes, where, and on whose say-so** — and the output it writes is a
-directory that other people install and execute — and **which package's code a `gnx <name>`
-runs** (boundary 4).
+directory that other people install and execute — and **which package's code it runs**: a
+`gnx <name>` (boundary 4), and the extensions each component loads through it (boundary 5).
 
 Audience: anyone running `gnx build`, anyone reviewing a `bundles.yaml` change, and anyone
-installing a package beside gnx.
+installing a package beside gnx or a component built on it.
 
 ## Blast radius
 
@@ -82,6 +82,41 @@ What gnx does not check: who published a declaring distribution, whether its com
 its name suggests, or whether a name is one the user expected. A package can declare a name
 that shadows nothing and looks like a familiar tool's. A second distribution of the same name
 earlier on `sys.path` replaces the first, as it does for every reader of installed metadata.
+
+### 5. An installed package → an extension of a component
+
+Any installed distribution can register extensions through the `gnx.extensions` entry-point group.
+A component's session imports each one that declares a point it reads, with the caller's
+privileges. **Installing a package is trusting it.** The names are read from metadata, so an
+extension of another component's points is not imported.
+
+What gnx checks, before it imports one:
+
+An extension's origin, which owns its namespace, is its top-level package, accepted only when
+the installed metadata shows the declaring distribution alone installs that package. The check
+is bound to the file an import of the package would run: the declaring distribution's record
+must list that file, directly where the distribution is installed, or its plain `.pth` must
+list the directory holding it. It stops one installed package from registering under another's
+name by pointing its entry point into it, by recording other files under its name, or by
+shadowing it from a nested directory. A package whose name is not lowercase is refused, since
+its origin would be another package's, and the declaring distribution is matched by its name as
+its metadata spells it.
+
+It does not make an installed package safe, and three things remain. A distribution that
+records the very file another installed (it overwrote it, or says it did) leaves that package
+with two installers, and its extensions refused: a denial, not a takeover. A distribution whose
+plain `.pth` lists a directory holding a copy of an editable package, ahead of the real one on
+the path, is taken for that package's installer, because its copy is what every import in the
+process already runs. And an import hook (`sys.meta_path`) can answer for any name; the check
+reads what the import system reports and does not look behind it.
+
+Once a component builds from its registry it is closed: nothing registers in it after that, an
+extension that kept a reference to it included.
+
+### 6. A document a component reads → its config
+
+`gnx.files` parses YAML and markdown frontmatter with `yaml.safe_load`, which builds no object and
+runs no code. A document larger than memory, or one built to expand, is not bounded here.
 
 ## Why the projection is committed at all
 

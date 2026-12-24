@@ -65,13 +65,14 @@ from typing import TYPE_CHECKING, Any
 from ix.adapters._out.matrix_agents import STAND_IN, released, runtime_requirement
 from ix.domain.kind import placeholders
 from ix.domain.ports import Requirement, Sensed, StoodIn
-from ix.domain.problem import Problem, problem
+from ix.domain.problem import problem
 from ix.extension import MODEL_RUNTIME
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator, Iterator, Sequence
     from contextlib import AbstractAsyncContextManager
 
+    from gnx.problems import Problem
     from pydantic_evals.evaluators import Evaluator
     from pydantic_evals.otel import SpanTree, SpanTreeRecordingError
 

@@ -50,18 +50,14 @@ from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, cast
 
+from gnx.config import Config
+from gnx.errors import ConfigError
+from gnx.problems import Problem, problem
 from pydantic import AliasChoices, BaseModel, ConfigDict, Field
 
 from matrix.domain.agent import AgentCapabilities, AgentResponse
-from matrix.domain.errors import (
-    SOURCE,
-    AgentRuntimeError,
-    ConfigError,
-    RuntimeReason,
-    missing_dependency,
-)
+from matrix.domain.errors import SOURCE, AgentRuntimeError, RuntimeReason, missing_dependency
 from matrix.domain.ports._out.agent_runtime import RUNTIME_LOGGER
-from matrix.domain.problems import Problem, problem
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator, AsyncIterator, Callable, Mapping
@@ -134,7 +130,7 @@ class SubagentConfig(BaseModel):
         }
 
 
-class ClaudeSdkRuntimeConfig(BaseModel):
+class ClaudeSdkRuntimeConfig(Config):
     """Claude Agent SDK sessions (a config that reaches this is a capability grant: see the
     package's SECURITY.md). What a session can be given is declared here and nowhere else:
     `permission_mode`, `setting_sources`, `plugins`, `skills` and inline subagents (`agents`);
@@ -143,8 +139,6 @@ class ClaudeSdkRuntimeConfig(BaseModel):
     id (as `claude-sonnet-4-5`); unset, the CLI's default. `max_budget_usd` is the SDK's own
     option, passed as it stands: the SDK ends a session once it has spent that many USD
     (`stop: max_budget_usd`)."""
-
-    model_config = ConfigDict(frozen=True, extra="forbid")
 
     #: SAFE BY DEFAULT. Unattended harnesses may need ``bypassPermissions`` but must ask for
     #: it, so the choice is in the config and the run log, never inherited from a constant.

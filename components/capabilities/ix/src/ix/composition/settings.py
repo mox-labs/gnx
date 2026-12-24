@@ -14,7 +14,7 @@ from __future__ import annotations
 
 from typing import Annotated
 
-from matrix import BesideFile
+from gnx.config import BesideFile
 from pydantic import BaseModel, ConfigDict
 
 

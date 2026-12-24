@@ -5,9 +5,9 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any
 
 import yaml
+from gnx.problems import Problem
 
 from hardline.domain.errors import ConfigError
-from hardline.domain.types import Problem
 
 if TYPE_CHECKING:
     from pathlib import Path

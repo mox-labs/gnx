@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING, Any
 import pytest
 import yaml
 
-from ix.adapters._out.matrix_documents import GenreFiles, KindFiles
+from ix.adapters._out.documents import GenreFiles, KindFiles
 from ix.application.experiments import Vocabulary
 from ix.composition import type_url_problem
 from ix.domain.genre import Genres, genres

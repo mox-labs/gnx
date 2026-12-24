@@ -23,6 +23,7 @@ import pytest
 import yaml
 from click import unstyle
 from click.testing import CliRunner, Result
+from gnx.problems import Problem
 
 import recon
 from recon.adapters._in.cli import main
@@ -1327,7 +1328,8 @@ def test_the_shared_problem_kinds_are_the_agreed_ones() -> None:
     shared = set(contract["problem_kinds"])
     assert shared - {"schema_unsupported"} <= set(recon.PROBLEM_KINDS)
     assert {"missing", "invalid", "unknown_name", "duplicate"}.isdisjoint(recon.PROBLEM_KINDS)
-    assert list(recon.Problem("p", "m").document()) == list(contract["problem"])
+    problem = Problem(path="p", kind="invalid_value", message="m")
+    assert list(problem.document()) == list(contract["problem"])
     assert list(recon.error_document(recon.ReconError("m")).document()["error"]) == list(
         contract["envelope"]["error"]
     )

@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from gnx.errors import ConfigError
 
 import matrix
 from matrix import MatrixConfig, ObserverConfig, compose, configure_telemetry
@@ -258,7 +259,7 @@ def test_an_otel_observer_exports_content_only_when_its_config_says_so(
         observers=(ObserverConfig.model_validate({"type": "otel", "capture_content": True}),)
     )
     assert otel(asked).capture_content is True
-    with pytest.raises(matrix.ConfigError, match="capture_contents"):
+    with pytest.raises(ConfigError, match="capture_contents"):
         compose(
             MatrixConfig(
                 observers=(

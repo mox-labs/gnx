@@ -64,12 +64,14 @@ from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any, Literal
 
+from gnx.problems import Problem
+
 from recon.core.application.items import Moved, Raw
 from recon.core.application.survey import PROGRESS_S, crawl_truncated
 from recon.core.domain.archives import META_FORMAT_VERSION
 from recon.core.domain.collector import Dropped, PageMark, Truncated
 from recon.core.domain.documents import TableError, TableOutcome, WindowOutcome
-from recon.core.domain.errors import ErrorKind, Problem, ReconError
+from recon.core.domain.errors import ErrorKind, ReconError
 from recon.core.domain.optional import SupportsClose
 from recon.core.domain.paginate import Resume, content
 from recon.core.domain.stream import (
@@ -1104,8 +1106,8 @@ class Stream:
             self._dropped[cause] = (windows, total)
             path, why, fix = _DROP_CAUSES[cause]
             warning = Problem(
-                path.format(at=plan.at),
-                f"stream {plan.name}: {total} record(s) dropped in {windows} window(s): "
+                path=path.format(at=plan.at),
+                message=f"stream {plan.name}: {total} record(s) dropped in {windows} window(s): "
                 f"{why.format(buffer=plan.buffer, overflow=plan.overflow)}; each window "
                 "counts its own (recon status)",
                 kind="records_dropped",
@@ -1137,8 +1139,8 @@ class Stream:
                      "read in progress, or the read should time out")  # fmt: skip
         self.warnings.append(
             Problem(
-                "",
-                f"stream {plan.name}: its source had not returned its next record "
+                path="",
+                message=f"stream {plan.name}: its source had not returned its next record "
                 f"{self._stop_s:g}s after the stream stopped and its collector was closed; its "
                 "thread is left until it does, and what it returns is not kept",
                 kind="source_stuck",
@@ -1227,8 +1229,9 @@ def _starved(archives: Archives, window: _Window, ledger: _Ledger) -> bool:
 def _starved_warning(plan: StreamPlan, page: int | None) -> Problem:
     """The warning for a crawl begun again at one page in two windows in a row."""
     return Problem(
-        f"{plan.at}.paginate",
-        f"stream {plan.name}: its crawl was begun again at page {page} in two windows in a row "
+        path=f"{plan.at}.paginate",
+        message=f"stream {plan.name}: its crawl was begun again at page {page} in two windows in a "
+        f"row "
         "(the source refused the token each run went on from): each run reads the same pages "
         "again and its window ends before the crawl gets past them, so later pages are never "
         "read",
@@ -1247,8 +1250,9 @@ def _moved(plan: StreamPlan, what: str, page: int, by: int | None) -> Problem:
     at = f"{plan.at}.paginate"
     if what == "restarted":
         return Problem(
-            at,
-            f"stream {plan.name}: the source refused the token of page {page}, where the crawl "
+            path=at,
+            message=f"stream {plan.name}: the source refused the token of page {page}, where the "
+            f"crawl "
             "went on from (an expired cursor, or a page gone), so the crawl began again from "
             "its first page: what it reads again is beside what earlier windows hold, and the "
             "window's gaps say where",
@@ -1260,8 +1264,9 @@ def _moved(plan: StreamPlan, what: str, page: int, by: int | None) -> Problem:
         )
     if by is None:
         return Problem(
-            at,
-            f"stream {plan.name}: the last record kept from page {page} was not found on it or "
+            path=at,
+            message=f"stream {plan.name}: the last record kept from page {page} was not found on "
+            f"it or "
             "the next page when the crawl went on (it changed, or moved further), so the "
             "crawl went on by its index: records about it may be missing or read twice, and "
             "the window's gaps say where",
@@ -1272,8 +1277,8 @@ def _moved(plan: StreamPlan, what: str, page: int, by: int | None) -> Problem:
         )
     moved = "inserted" if by > 0 else "removed"
     return Problem(
-        at,
-        f"stream {plan.name}: page {page} moved since the crawl left off: its last record "
+        path=at,
+        message=f"stream {plan.name}: page {page} moved since the crawl left off: its last record "
         f"kept was {abs(by)} record(s) {'later' if by > 0 else 'earlier'}, {moved} ahead of it, "
         "found by its content, so the crawl went on after it and kept nothing twice"
         + (

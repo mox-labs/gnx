@@ -76,6 +76,7 @@ from __future__ import annotations
 from contextlib import contextmanager
 from typing import TYPE_CHECKING, Any
 
+from gnx.installed import distribution_of
 from opentelemetry import context, metrics, trace
 from opentelemetry.trace import SpanKind, StatusCode
 
@@ -93,7 +94,6 @@ from matrix.domain.observer import (
     TOOL_END,
     TOOL_START,
 )
-from matrix.installed import distribution_of
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator

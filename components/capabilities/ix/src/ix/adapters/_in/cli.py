@@ -39,6 +39,8 @@ import ix
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Mapping
 
+    from gnx.problems import Problem
+
 out = Console()
 err = Console(stderr=True)
 # Off a terminal nothing is wrapped: a path or a command split at column 80 cannot be
@@ -59,7 +61,7 @@ _path_argument = click.argument("path", type=click.Path())
 
 
 #: What telemetry warned of when the command started: every document carries it.
-_TELEMETRY: list[ix.Problem] = []
+_TELEMETRY: list[Problem] = []
 
 
 def _emit(document: dict[str, Any]) -> None:
@@ -80,7 +82,7 @@ def _text(value: Any) -> str:
     return str(value)
 
 
-def _print_problems(problems: Iterable[ix.Problem], console: Console, mark: str = "red") -> None:
+def _print_problems(problems: Iterable[Problem], console: Console, mark: str = "red") -> None:
     for problem in problems:
         where = problem.path or "(file)"
         if problem.source:
@@ -1274,7 +1276,7 @@ _lab_option = click.option(
 )
 
 
-def _print_rejected(rejected: Mapping[str, Iterable[ix.Problem]]) -> None:
+def _print_rejected(rejected: Mapping[str, Iterable[Problem]]) -> None:
     for name, problems in rejected.items():
         out.print(f"[red]refused[/red] {escape(name)}")
         _print_problems(problems, out)

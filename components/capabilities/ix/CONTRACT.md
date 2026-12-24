@@ -37,8 +37,8 @@ as ix's own adapters do, and never imports an `ix.adapters` module.
 | `MutantSources` | given for `mutant_sources`: `names()` of the sources installed, `source(name)` built, `drives(name)` with versions |
 | `MUTANT_SOURCE`, `MutantSource`, `Mutation`, `Mutations`, `Unmade` | the mutant-source point, its port and its records: its own section below |
 | optional roles | `Preflight` (`requirements`), `Review` (`review`), `StandIn` (`stand_in`), `ModelCalls` (`model_calls`), `SpanReader` (`reads_spans`), `Liveness` (`lost`); for a scope, `Traced`, `Recorded` and its `Attribution` |
-| records and errors | `Target`, `Interaction`, `Bindings`, `Measured`, `Sensed`, `Requirement`, `Surroundings`, `StoodIn`, `Problem`, the entry configs, `SelectedSensor`; `SubjectError`, `HarnessError`, `TrialError` |
-| helpers | `seconds`, `duration_of`, `arrivals`, `placeholders`, `problem` |
+| records and errors | `Target`, `Interaction`, `Bindings`, `Measured`, `Sensed`, `Requirement`, `Surroundings`, `StoodIn`, the entry configs, `SelectedSensor`; `SubjectError`, `HarnessError`, `TrialError` |
+| helpers | `seconds`, `duration_of`, `arrivals`, `placeholders`, `problem`, which makes a `gnx.problems.Problem` of one of ix's kinds |
 
 **Defaults.** An adapter that is none of the optional roles has nothing to say there, and the
 run proceeds. A stand-in is given an entry's options as written, since its answer is written

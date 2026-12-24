@@ -34,8 +34,8 @@ import subprocess
 import sys
 from pathlib import Path
 
-import matrix
 import pytest
+from gnx.registry import Registry
 
 try:
     from _testing.layers import Plant, check, copy_tree, load, plant, plants
@@ -76,6 +76,9 @@ LAYER_STDLIB = {"domain": frozenset(), "application": frozenset({"asyncio"})}
 #: ``PydanticCustomError`` is how a validator names the shape of what it refused.
 THIRD_PARTY = frozenset({"pydantic", "pydantic_core"})
 
+#: What gnx gives an inner layer: the one problem record and error base every component shares.
+KERNEL = frozenset({"gnx.errors", "gnx.problems"})
+
 #: ix packages an inner layer may import, by layer.
 INNER = {"domain": ("ix.domain",), "application": ("ix.domain", "ix.application")}
 
@@ -105,7 +108,7 @@ def _violations(file: Path, layer: str) -> set[str]:
         if root == "ix":
             if not _within(module, INNER[layer]):
                 bad.add(module)
-        elif root not in PURE_STDLIB | THIRD_PARTY | LAYER_STDLIB[layer]:
+        elif module not in KERNEL and root not in PURE_STDLIB | THIRD_PARTY | LAYER_STDLIB[layer]:
             bad.add(root)
     for node in ast.walk(ast.parse(file.read_text(encoding="utf-8"))):
         if (
@@ -139,12 +142,13 @@ def test_the_scan_catches_what_it_claims(tmp_path: Path) -> None:
     file.write_text(
         "from typing import TYPE_CHECKING\n"
         "import json, hashlib, re\n"
+        "import gnx.problems, gnx.registry\n"
         "import yaml\n"
         "import click\n"
         "from rich.console import Console\n"
         "from pathlib import Path\n"
         "import subprocess, datetime, time, random, uuid, zipfile, os, asyncio\n"
-        "from ix.adapters._out.matrix_documents import GenreFiles\n"
+        "from ix.adapters._out.documents import GenreFiles\n"
         "from ix.composition import root\n"
         "from ix.application.experiments import examine\n"
         "from ix.domain.schema import Record\n"
@@ -153,8 +157,8 @@ def test_the_scan_catches_what_it_claims(tmp_path: Path) -> None:
         "text = open('x').read()\n"
     )
     assert _violations(file, "domain") == {
-        "yaml", "click", "rich", "pathlib", "subprocess", "datetime", "time", "random",
-        "uuid", "zipfile", "os", "asyncio", "ix.adapters._out.matrix_documents",
+        "gnx", "yaml", "click", "rich", "pathlib", "subprocess", "datetime", "time", "random",
+        "uuid", "zipfile", "os", "asyncio", "ix.adapters._out.documents",
         "ix.composition", "ix.application.experiments", "matrix", "open()",
     }  # fmt: skip
     in_application = _violations(file, "application")
@@ -241,14 +245,12 @@ def test_only_composition_names_a_store() -> None:
     assert {file.relative_to(SRC).as_posix() for file in _files() if stores & names(file)} == set()
 
 
-#: The registry's API: every public method of matrix's ``Registry``, read from the class so a
+#: The registry's API: every public method of gnx's ``Registry``, read from the class so a
 #: verb added there is scanned here, less the two it shares with objects ix holds in plenty
-#: (``json.load``, ``matrix.load``, a store's ``load`` and ``describe``).
+#: (``json.load``, a store's ``load``, a session's ``close``).
 REGISTRY_VERBS = frozenset(
-    name
-    for name, member in vars(matrix.Registry).items()
-    if callable(member) and not name.startswith("_")
-) - {"load", "describe"}
+    name for name, member in vars(Registry).items() if callable(member) and not name.startswith("_")
+) - {"load", "close"}
 
 
 def _ix_own(receiver: ast.expr) -> bool:
@@ -275,9 +277,9 @@ def _registers(file: Path) -> bool:
 
 
 def test_only_composition_calls_the_registry() -> None:
-    """The registry will move; ix calls it from ``ix.composition`` alone, so the move is one
+    """The registry may be replaced; ix calls it from ``ix.composition`` alone, so the move is one
     change in one place. An adapter hands over what it builds and never registers it."""
-    assert {"register", "register_payload", "add_point", "create", "entries"} <= REGISTRY_VERBS
+    assert {"register", "add_point", "create", "entries", "failures"} <= REGISTRY_VERBS
     calling = {file.relative_to(SRC).as_posix() for file in _files() if _registers(file)}
     assert calling and all(path.startswith("composition/") for path in calling), calling
 
@@ -290,7 +292,7 @@ def test_only_composition_calls_the_registry() -> None:
         'self._r.create("ix.v1.sensor", "acme.v1.probe")',
         'extensions.add_point("acme.v1.point")',
         'found = catalog.entries("ix.v1.sensor")',
-        'registry.register_payload("acme.v1.kind", Model)',
+        'registry.register("payload-type", "acme.v1.kind", Model)',
     ],
 )
 def test_a_registry_call_is_found_whatever_the_receiver_is_called(
@@ -360,7 +362,7 @@ class TestLibrarySurface:
         functions = {"load", "validate", "resolve", "plan", "register", "deviations", "run",
                      "start", "status", "events", "stop", "report", "runs", "genres", "kinds",
                      "skill", "error_document", "configure_telemetry"}  # fmt: skip
-        documents = {"Validation", "Problem", "Design", "Plan", "Registered", "Deviations",
+        documents = {"Validation", "Design", "Plan", "Registered", "Deviations",
                      "Report", "Status", "Runs", "Genres", "Kinds"}  # fmt: skip
         authored = {"Experiment", "Genre", "Kind"}
         errors = {"IxError", "ConfigError", "NotFoundError", "InvalidExperimentError",

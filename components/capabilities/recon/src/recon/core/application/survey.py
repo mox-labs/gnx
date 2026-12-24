@@ -68,6 +68,7 @@ from __future__ import annotations
 import contextlib
 from typing import TYPE_CHECKING, Any, Literal
 
+from gnx.problems import Problem
 from pydantic import ValidationError
 
 from recon.core.application.items import Raw, Unpacking, run_events
@@ -76,7 +77,7 @@ from recon.core.domain.archives import META_FORMAT_VERSION
 from recon.core.domain.collector import PageMark, Run, Truncated
 from recon.core.domain.deadline import Deadline, DeadlineExceededError
 from recon.core.domain.documents import RangeOutcome, TableError, TableOutcome
-from recon.core.domain.errors import CollectionError, ErrorKind, NoRecordsError, Problem, ReconError
+from recon.core.domain.errors import CollectionError, ErrorKind, NoRecordsError, ReconError
 from recon.core.domain.normalize import nested_records
 from recon.core.domain.ranges import RANGE_FIELD, fill, outcome
 from recon.core.domain.telemetry import COLLECT, EventCallback
@@ -240,8 +241,8 @@ class Survey:
         except OSError as exc:
             self.finished = False
             warning = Problem(
-                "",
-                f"the archive could not be finished, so it reads incomplete: {exc}",
+                path="",
+                message=f"the archive could not be finished, so it reads incomplete: {exc}",
                 kind="archive_unfinished",
                 fix="free space in the archive's directory, or make it writable, then survey again",
             )
@@ -254,8 +255,8 @@ class Survey:
         incomplete, and a warning says why."""
         self.finished = False
         warning = Problem(
-            "",
-            f"{what}, so the archive reads incomplete: {exc}",
+            path="",
+            message=f"{what}, so the archive reads incomplete: {exc}",
             kind="archive_unfinished",
             fix="free space in the archive's directory, or make it writable, then survey again",
         )
@@ -372,8 +373,8 @@ class Survey:
             self._warn(
                 output,
                 Problem(
-                    f"collectors.{index}.{nothing.field}",
-                    f"{output}: {nothing.message}",
+                    path=f"collectors.{index}.{nothing.field}",
+                    message=f"{output}: {nothing.message}",
                     kind=nothing.problem_kind,
                     fix=nothing.fix or "",
                 ),
@@ -449,8 +450,8 @@ class Survey:
             return
         path, count = found
         warning = Problem(
-            f"collectors.{index}.extract",
-            f"{output} got one record, which holds a list of {count} objects at "
+            path=f"collectors.{index}.extract",
+            message=f"{output} got one record, which holds a list of {count} objects at "
             f"{path}: if those are the records, extract: is missing and the table should "
             f"have {count} rows",
             kind="extract_missing",
@@ -592,8 +593,8 @@ def crawl_truncated(
     whole = "so it is not a whole snapshot of its source"
     if by == "pages":
         return Problem(
-            f"{at}.pages",
-            f"{output} read its cap of {pages} page(s) with more to read: the table is "
+            path=f"{at}.pages",
+            message=f"{output} read its cap of {pages} page(s) with more to read: the table is "
             f"truncated, {whole}",
             kind="paginate_pages",
             fix=f"raise paginate.pages on collector {entry.name!r}, or narrow what it asks for",
@@ -601,8 +602,9 @@ def crawl_truncated(
         )
     if by == "loop":
         return Problem(
-            at,
-            f"{output}'s page {pages - 1} named a next page it had read already, so the crawl "
+            path=at,
+            message=f"{output}'s page {pages - 1} named a next page it had read already, so the "
+            f"crawl "
             f"stopped there: the table is truncated, {whole}",
             kind="paginate_loop",
             fix=f"check that paginate on collector {entry.name!r} reads the API's next token "
@@ -610,8 +612,8 @@ def crawl_truncated(
             got=pages,
         )
     return Problem(
-        at,
-        f"{output} read empty pages in a row that still named a next one, so the crawl "
+        path=at,
+        message=f"{output} read empty pages in a row that still named a next one, so the crawl "
         f"stopped after {pages} page(s): the table is truncated, {whole}",
         kind="paginate_empty",
         fix=f"check that extract: on collector {entry.name!r} finds each page's records, and "

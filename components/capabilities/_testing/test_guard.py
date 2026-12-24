@@ -142,8 +142,8 @@ async def test_ix_loading_a_remote_target_is_refused(
     tmp_path: Path, refused_live_calls: list[str]
 ) -> None:
     # The route a test of ix's http-load takes: its k6 adapter, through matrix's process groups.
+    from ix.adapters._out.documents import KindFiles
     from ix.adapters._out.k6_load import K6Load
-    from ix.adapters._out.matrix_documents import KindFiles
     from ix.adapters._out.matrix_process import MatrixLauncher
     from ix.composition import type_url_problem
     from ix.domain.kind import kinds

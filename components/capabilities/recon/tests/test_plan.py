@@ -916,10 +916,10 @@ class TestSourceKinds:
         """A source kind (at ``recon.source``) can have keys of its own (its config), say what
         it needs of the shared ones (its ``check``) and name the variables it reads (its
         ``env``): the plan validates, checks and warns through each."""
+        from gnx.problems import Problem
         from pydantic import BaseModel, ConfigDict
 
         from recon.core.application.collectors import declared_env
-        from recon.core.domain.errors import Problem
         from recon.core.domain.models import SourceEntry
 
         class DbSource(BaseModel):
@@ -931,7 +931,14 @@ class TestSourceKinds:
             def check(self, src: SourceEntry) -> list[Problem]:
                 if src.settings["path"].endswith(".db"):
                     return []
-                return [Problem("path", "not a database file", fix="name a .db file")]
+                return [
+                    Problem(
+                        path="path",
+                        message="not a database file",
+                        kind="invalid_value",
+                        fix="name a .db file",
+                    )
+                ]
 
             def env(self, src: SourceEntry) -> dict[str, str]:
                 written = src.settings.get("password", "")

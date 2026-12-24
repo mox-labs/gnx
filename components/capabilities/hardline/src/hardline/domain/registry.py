@@ -21,11 +21,12 @@ from __future__ import annotations
 from collections.abc import Iterator, Mapping
 from typing import Any
 
+from gnx.problems import Problem
 from pydantic import ValidationError
 
 from hardline.domain.digests import digest
 from hardline.domain.errors import ConfigError, UnknownModelError
-from hardline.domain.types import ModelSpec, Problem, RowRecord
+from hardline.domain.types import ModelSpec, RowRecord
 
 _TOP_LEVEL_KEYS = frozenset({"default", "models"})
 #: The rung of a row's field that no tier set: it holds ``ModelSpec``'s default.

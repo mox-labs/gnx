@@ -1005,7 +1005,7 @@ class TestTheProbesFolder:
     def test_the_root_can_be_bound_to_pinned_genres_and_kinds(
         self, compare_data: dict[str, Any]
     ) -> None:
-        from ix.adapters._out.matrix_documents import GenreFiles, KindFiles
+        from ix.adapters._out.documents import GenreFiles, KindFiles
         from ix.composition import Root
 
         pinned = Root(

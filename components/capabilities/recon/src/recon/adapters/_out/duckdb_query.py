@@ -52,9 +52,11 @@ import tempfile
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 
+from gnx.problems import Problem
+
 from recon.adapters._out.private_files import make_dirs
 from recon.core.domain.archives import Rows, table_name
-from recon.core.domain.errors import NotFoundError, Problem, QueryError, ReconError
+from recon.core.domain.errors import NotFoundError, QueryError, ReconError
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Iterator, Sequence
@@ -342,8 +344,8 @@ def _unreadable_fix(name: str, why: str) -> str:
 
 def _unreadable(name: str, why: str, context: str = "") -> Problem:
     return Problem(
-        "",
-        f"table {name} cannot be queried{context}: {why}",
+        path="",
+        message=f"table {name} cannot be queried{context}: {why}",
         kind="table_unreadable",
         fix=_unreadable_fix(name, why),
         got=name,

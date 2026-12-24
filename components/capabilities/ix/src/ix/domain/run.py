@@ -19,11 +19,11 @@ import math
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, ClassVar, Literal, Self
 
+from gnx.problems import Problem
 from pydantic import Field, model_validator
 
 from ix.domain import schema
 from ix.domain.experiment import Experiment, Level, ProbeSet, Shape, cells
-from ix.domain.problem import Problem
 from ix.domain.provenance import Content, Provenance
 from ix.domain.registration import Deviation
 from ix.domain.schema import Stored

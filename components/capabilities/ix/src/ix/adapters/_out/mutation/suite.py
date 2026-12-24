@@ -68,11 +68,12 @@ from ix.extension import HarnessError, Requirement, Sensed, Target, duration_of,
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator, Mapping, Sequence
 
+    from gnx.problems import Problem
+
     from ix.extension import (
         Interaction,
         Launcher,
         MutantSources,
-        Problem,
         SubjectConfig,
         Surroundings,
     )
@@ -92,7 +93,7 @@ CHECK_TIMEOUT_S = 60.0
 #: release's tag, for an ix installed without it (gnx-sdk brings it). A test holds it to
 #: ix-cosmic-ray's version.
 COSMIC_RAY_SOURCE = (
-    "git+https://github.com/mox-labs/gnx@ix-cosmic-ray-v0.2.2"
+    "git+https://github.com/mox-labs/gnx@ix-cosmic-ray-v0.2.3"
     "#subdirectory=components/capabilities/ix-cosmic-ray"
 )
 

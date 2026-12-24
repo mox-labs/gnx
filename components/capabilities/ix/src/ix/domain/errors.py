@@ -18,10 +18,11 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
+from gnx.errors import GnxError
+
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
-    from ix.domain.problem import Problem
     from ix.domain.registration import Deviation
 
 #: The exit code of each error kind and each outcome a command reports.
@@ -112,10 +113,8 @@ ERROR_KINDS: tuple[str, ...] = (
 )
 
 
-class IxError(Exception):
+class IxError(GnxError):
     """Base class for every error ix raises deliberately."""
-
-    kind: str = "unknown"
 
     def __init__(
         self,
@@ -124,14 +123,9 @@ class IxError(Exception):
         fix: str | None = None,
         details: Mapping[str, Any] | None = None,
     ):
-        super().__init__(message)
-        self.fix = fix
-        self.details: dict[str, Any] = dict(details or {})
-        self.problems: tuple[Problem, ...] = ()
+        super().__init__(message, fix=fix)
+        self.details = dict(details or {})
         self.deviations: tuple[Deviation, ...] = ()
-        #: False when checking stopped before every problem was found (the file did not
-        #: load as an experiment): fix ``problems`` and check again.
-        self.complete = True
 
     @property
     def exit_code(self) -> int:

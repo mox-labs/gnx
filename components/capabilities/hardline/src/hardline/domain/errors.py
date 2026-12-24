@@ -9,10 +9,10 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Literal
 
-if TYPE_CHECKING:
-    from collections.abc import Sequence
+from gnx.errors import GnxError
 
-    from hardline.domain.types import Attempt, Limit, Problem, Usage
+if TYPE_CHECKING:
+    from hardline.domain.types import Attempt, Limit, Usage
 
 #: Why a provider call failed, in terms a caller can act on (cf. Google AIP-193's
 #: machine-readable reason). The first three are transient: the same call may succeed later.
@@ -20,20 +20,13 @@ Reason = Literal["rate_limit", "timeout", "unavailable", "auth", "bad_request", 
 RETRYABLE: frozenset[str] = frozenset({"rate_limit", "timeout", "unavailable"})
 
 
-class HardlineError(Exception):
+class HardlineError(GnxError):
     """Base class for every error hardline raises deliberately.
 
     ``fix`` is the next step that can succeed, when the error knows one more exact than its
     kind's; ``problems`` lists each thing wrong, by key path, when there is more than a message
     to say (a registry with three bad rows is one error with three problems).
     """
-
-    def __init__(
-        self, message: str, *, fix: str | None = None, problems: Sequence[Problem] = ()
-    ) -> None:
-        super().__init__(message)
-        self.fix = fix
-        self.problems: tuple[Problem, ...] = tuple(problems)
 
 
 class ConfigError(HardlineError):

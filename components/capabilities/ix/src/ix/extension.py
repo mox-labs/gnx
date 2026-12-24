@@ -104,7 +104,7 @@ from ix.domain.ports import (
     Surroundings,
     Traced,
 )
-from ix.domain.problem import Problem, problem
+from ix.domain.problem import problem
 from ix.domain.run import Bindings, HarnessError, Interaction, SubjectError, Target, TrialError
 
 if TYPE_CHECKING:
@@ -172,7 +172,7 @@ class Runtimes(Protocol):
         self, point: Point, name: str, config: Mapping[str, Any], *, cwd: str | None = None
     ) -> Any:
         """The runtime registered at ``point`` as ``name``, built with ``config``; ``cwd`` is
-        where an agent runtime runs its sessions. Raises ``matrix.MatrixError``, or
+        where an agent runtime runs its sessions. Raises ``gnx.errors.GnxError``, or
         :class:`ix.NotFoundError` for a name nothing registered there."""
         ...
 
@@ -244,7 +244,7 @@ class JudgeModels(Protocol):
     def model(self, runtime: str, model: str | None, config: Mapping[str, Any]) -> Any:
         """The pydantic-ai ``Model`` for ``model`` on the model runtime named ``runtime``,
         built with ``config``. Raises :class:`ix.IxError` (with a ``fix``),
-        ``matrix.MatrixError`` or ``ValueError`` when there is none to give."""
+        ``gnx.errors.GnxError`` or ``ValueError`` when there is none to give."""
         ...
 
 
@@ -342,7 +342,6 @@ __all__ = [
     "Preflight",
     "Probe",
     "ProbeConfig",
-    "Problem",
     "Recorded",
     "Requirement",
     "Respondent",

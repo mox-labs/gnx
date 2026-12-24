@@ -1,13 +1,13 @@
 """Composition root: the only module that joins the use cases to concrete adapters.
 
-Every adapter (subject, probe, sensor, environment) is resolved through matrix's registry by
+Every adapter (subject, probe, sensor, environment) is resolved through the registry by
 the type URL the experiment names, so an installed extension adds one without an edit here;
 so is every runtime a session, a model call or a judge runs on, at matrix's
 ``agent-runtime`` or ``model-runtime`` point. A run's observers are the ones
 matrix's config names for ix, resolved through the same registry. Genre and kind
 declarations are data, not components: they are files, found through the ``ix.genre`` and
 ``ix.kind`` entry points and a lab's own folders, and read, like the experiment and its
-probes, through matrix's loader.
+probes, through gnx's loader.
 
 ix's settings (:class:`~ix.composition.settings.IxSettings`) are the ``ix:`` section of
 matrix's config tiers, read once per root when first needed.
@@ -34,13 +34,13 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import matrix
+from gnx.errors import GnxError
+from gnx.installed import distribution_of
+from gnx.type_urls import check_type_url
 from matrix import (
     Config,
     MatrixConfig,
-    MatrixError,
-    Registry,
     agent_runtime_type_url,
-    check_type_url,
     default_registry,
     load_config,
     model_runtime_type_url,
@@ -50,15 +50,15 @@ from matrix import (
 
 from ix.adapters._in.matrix_components import COMPOSITION, NEED
 from ix.adapters._out import detached
-from ix.adapters._out.matrix_agents import SessionTable
-from ix.adapters._out.matrix_documents import (
+from ix.adapters._out.documents import (
     STDIN_SOURCE,
     GenreFiles,
     KindFiles,
     read_experiment,
     read_probes,
 )
-from ix.adapters._out.matrix_errors import carried_over, converted
+from ix.adapters._out.gnx_errors import carried_over, converted
+from ix.adapters._out.matrix_agents import SessionTable
 from ix.adapters._out.matrix_process import MatrixLauncher
 from ix.adapters._out.matrix_runs import EVENT_LOG, execute
 from ix.adapters._out.matrix_runs import Runs as RunRecords
@@ -108,20 +108,22 @@ from ix.extension import (
 if TYPE_CHECKING:
     from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
 
-    from matrix import ConstructStore, Entry
+    from gnx.problems import Problem
+    from gnx.registry import Entry, Registry
+    from matrix import ConstructStore
 
     from ix.api import PathLike, Source
     from ix.domain.design import Design
     from ix.domain.experiment import ProbeSet
     from ix.domain.plan import Plan, Required
-    from ix.domain.problem import Problem, Validation
+    from ix.domain.problem import Validation
     from ix.domain.registration import Deviations, Registered, Registration
     from ix.domain.report import RunSummary
     from ix.domain.run import Reading, RunManifest, RunRecord
 
 #: The version of the distribution that installs ix (``gnx-sdk``'s, from its wheel);
 #: ``0+unknown`` from a source tree that was never installed.
-VERSION: str = getattr(matrix.distribution_of("ix"), "version", "0+unknown")
+VERSION: str = getattr(distribution_of("ix"), "version", "0+unknown")
 
 
 #: Where an experiment's runs are kept, relative to the experiment's directory, unless the
@@ -142,7 +144,7 @@ RECORDED_VERSIONS = ("ix", "matrix")
 def _distribution(package: str) -> tuple[str, str]:
     """The distribution that installs ``package`` and its version; ``package`` and ``not
     installed`` when no one distribution does."""
-    found = matrix.distribution_of(package)
+    found = distribution_of(package)
     return (found.name, found.version) if found is not None else (package, "not installed")
 
 
@@ -163,7 +165,7 @@ def type_url_problem(name: str) -> str | None:
     The one grammar ix holds genre and kind names to."""
     try:
         check_type_url(name)
-    except MatrixError as error:
+    except GnxError as error:
         return error.message
     return None
 
@@ -184,7 +186,7 @@ def load_settings() -> Config[IxSettings]:
     Raises :class:`ConfigError` with every problem, each naming its key and file."""
     try:
         config: Config[IxSettings] = load_config(client_type=IxSettings, client_key="ix")
-    except MatrixError as error:
+    except GnxError as error:
         raise carried_over(
             "matrix's config for ix cannot be read",
             error,
@@ -239,13 +241,13 @@ class _Runtimes:
 
     def __init__(self, registry: Registry, settings: Callable[[], MatrixConfig]) -> None:
         self._registry = registry
-        self._heard: list[matrix.Problem] | None = None
+        self._heard: list[Problem] | None = None
         self._named = _NamedModelRuntimes(self, settings)
 
     @contextmanager
-    def listening(self) -> Iterator[list[matrix.Problem]]:
+    def listening(self) -> Iterator[list[Problem]]:
         """The warnings of the runtimes built inside the block, each once."""
-        heard: list[matrix.Problem] = []
+        heard: list[Problem] = []
         self._heard = heard
         try:
             yield heard
@@ -255,7 +257,7 @@ class _Runtimes:
     def _entry(self, point: Point, name: str) -> Entry:
         try:
             return self._registry.entry(point, _RUNTIME_URLS[point](name))
-        except MatrixError as error:
+        except GnxError as error:
             raise carried_over(f"no {_RUNTIME_NOUNS[point]} {name!r}", error) from error
 
     def build(
@@ -277,7 +279,7 @@ class _Runtimes:
         return runtime
 
     def stand_in(self, point: Point, name: str) -> bool:
-        return self._entry(point, name).stand_in
+        return matrix.stands_in(self._entry(point, name))
 
     def takes(self, point: Point, name: str) -> frozenset[str] | None:
         try:
@@ -296,7 +298,7 @@ class _Runtimes:
             entry = self._entry(point, name)
         except IxError:
             return None
-        return entry.capabilities(config)
+        return matrix.agent_capabilities(entry, config)
 
 
 class _NamedModelRuntimes(matrix.ModelRuntimes):
@@ -333,7 +335,7 @@ class _NamedModelRuntimes(matrix.ModelRuntimes):
 
 
 class _MutantSources:
-    """The mutant sources installed at ix's ``ix.mutant-source`` point, through matrix's
+    """The mutant sources installed at ix's ``ix.mutant-source`` point, through the
     registry: what the ``test-suite`` subject and ``ix mutants sample`` are handed."""
 
     def __init__(self, registry: Registry) -> None:
@@ -352,7 +354,7 @@ class _MutantSources:
             )
         try:
             built: MutantSource = self._registry.create(MUTANT_SOURCE, name)
-        except MatrixError as error:
+        except GnxError as error:
             raise ConfigError(
                 f"the mutant source {name} cannot be built: {error.message}",
                 fix="fix or uninstall the package that registered it",
@@ -382,7 +384,7 @@ class _JudgeModels:
         drives = tuple(self._runtimes.drives(MODEL_RUNTIME, runtime))
         try:
             return matrix.pydantic_ai_model(built, model, runtime_url=url, drives=drives)
-        except MatrixError as error:
+        except GnxError as error:
             raise carried_over(f"model runtime {runtime!r} cannot judge", error) from error
 
 
@@ -439,9 +441,10 @@ STOP_WAIT_S = 30.0
 
 
 class Root:
-    """The wired experiment model. Build one over another registry to bind other adapters;
-    :func:`root` is the default, over every installed ``gnx.extensions`` extension that
-    declares one of matrix's points or ix's.
+    """The wired experiment model. Build one over another registry to bind other adapters,
+    each registered first: a root closes the registry it is given. :func:`root` is the
+    default, over every installed ``gnx.extensions`` extension that declares one of matrix's
+    points or ix's.
     ``settings`` replaces what matrix's config tiers hold. ``run_store`` is the type URL of
     the store runs are kept in, built at matrix's ``store`` point: one whose config takes
     ``root``, the directory a run's directory is made in. ``tracer`` makes the spans of ix's
@@ -462,11 +465,11 @@ class Root:
     ) -> None:
         self._genre_files = genre_files or GenreFiles()
         self._kind_files = kind_files or KindFiles()
-        self._registry = (
-            default_registry(points={*matrix.MATRIX_POINTS, *POINTS.values(), MUTANT_SOURCE})
-            if registry is None
-            else registry
-        )
+        if registry is None:
+            registry = default_registry(
+                points={*matrix.MATRIX_POINTS, *POINTS.values(), MUTANT_SOURCE}
+            )
+        self._registry = registry.close()
         self._config = settings
         self._version = version
         self._clock = clock
@@ -497,7 +500,7 @@ class Root:
         named with its error, rather than escaping into a command that only lists kinds."""
         try:
             return self._registry.create(entry.point, entry.type_url, needs=self._supplies)
-        except MatrixError as error:
+        except GnxError as error:
             raise self._unbuildable(entry, error.message, error.details) from error
         except Exception as error:
             raise self._unbuildable(entry, f"{type(error).__name__}: {error}", {}) from error
@@ -581,7 +584,7 @@ class Root:
         found = kinds(files, grammar=type_url_problem)
         quarantined = tuple(
             f"{failure.extension} ({failure.origin}): {failure.error}"
-            for failure in self._registry.failures
+            for failure in self._registry.failures()
         )
         built, broken = buildable
         return found.model_copy(
@@ -921,7 +924,7 @@ class Root:
         point = POINTS.get(schema.family_of(kind) or "")
         try:
             return frozenset(self._registry.entry(point, kind).needs) if point else frozenset()
-        except MatrixError:
+        except GnxError:
             return frozenset()
 
     def _store(self, directory: str) -> ConstructStore:
@@ -931,7 +934,7 @@ class Root:
             store: ConstructStore = self._registry.create(
                 "store", self._run_store, {"root": directory}
             )
-        except MatrixError as error:
+        except GnxError as error:
             raise carried_over(
                 f"the run store {self._run_store} cannot keep runs under {directory}",
                 error,
@@ -1528,7 +1531,7 @@ _DEFAULT: Root | None = None
 def root() -> Root:
     """The root the library functions and the ``ix`` command run on: the one :func:`using`
     chose, or else the default wiring: the installed genres and kinds, every adapter in
-    matrix's registry, and the registration file beside the experiment."""
+    the registry, and the registration file beside the experiment."""
     global _DEFAULT  # noqa: PLW0603
     if _DEFAULT is None:
         _DEFAULT = Root()

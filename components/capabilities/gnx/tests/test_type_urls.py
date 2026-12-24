@@ -1,4 +1,4 @@
-"""Type URLs follow slick's grammar (SD-13, GEP-0001), so matrix ids are valid slick ids.
+"""Type URLs follow slick's grammar (SD-13, GEP-0001), so gnx's ids are valid slick ids.
 
 The cases mirror slick's own (``src/manifest.rs`` tests and the ``kind-segment-type-url``
 vector): dot-separated lowercase kebab segments, no kind segment, ``slick.*`` reserved.
@@ -8,8 +8,9 @@ from __future__ import annotations
 
 import pytest
 
-from matrix import ConfigError, check_type_url, is_type_url, parse_type_url, type_url
-from matrix.domain.ids import TypeUrl
+from gnx.errors import ConfigError
+from gnx.registry import Registry
+from gnx.type_urls import TypeUrl, check_type_url, is_type_url, parse_type_url, type_url
 
 VALID = [
     "matrix.v1.agent-runtime.claude-sdk",
@@ -80,11 +81,8 @@ def test_slick_namespace_is_reserved(root: str) -> None:
 def test_the_slick_namespace_is_refused_wherever_a_type_url_is_checked() -> None:
     """``slick.*`` is reserved; only ``type_url()`` refused it, so ``check_type_url`` and
     the registry took ``slick.v1.x``."""
-    from matrix import ConfigError, Registry
-    from matrix.domain.ids import check_type_url, parse_type_url
-
     for check in (check_type_url, parse_type_url):
         with pytest.raises(ConfigError, match="reserved"):
             check("slick.v1.capability-x")
     with pytest.raises(ConfigError, match="reserved"):
-        Registry().register("component", "slick.v1.x", lambda: None)
+        Registry().add_point("component").register("component", "slick.v1.x", lambda: None)

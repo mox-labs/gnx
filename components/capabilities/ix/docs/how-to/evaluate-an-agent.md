@@ -10,7 +10,7 @@ the reply's text, your own graders, and a judge.
 ## What you need
 
 ```bash
-uv tool install "git+https://github.com/mox-labs/gnx@ix-v0.12.0#subdirectory=components/capabilities/ix"
+uv tool install "git+https://github.com/mox-labs/gnx@ix-v0.13.0#subdirectory=components/capabilities/ix"
 ```
 
 The `claude-sdk` agent runtime runs each session through the Claude Agent SDK, which is the
