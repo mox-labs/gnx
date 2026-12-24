@@ -37,6 +37,7 @@ from recon.core import (
     ChangeRow,
     ChangesSince,
     DeliverDocument,
+    Delivered,
     Delivery,
     DeliveryRun,
     NotFoundError,
@@ -55,7 +56,6 @@ from recon.observe.domain.delivery import Failing, SubscriptionState, clean, mat
 
 if TYPE_CHECKING:
     from collections.abc import Callable
-    from pathlib import Path
 
     from recon.core import (
         ArchiveRef,
@@ -63,12 +63,14 @@ if TYPE_CHECKING:
         ArchiveState,
         ChangeOp,
         Clock,
+        DeliverSpec,
         Plan,
         Prepared,
         SubscriptionOutcome,
         SubscriptionSpec,
     )
-    from recon.observe.domain.delivery import Delivered, Deliverer, SubscriptionStore
+    from recon.observe.application.deliverers import Give
+    from recon.observe.domain.delivery import SubscriptionStore
 
 #: A change cursor names its format first: one this recon does not know is refused.
 _CURSOR = "c1"
@@ -428,8 +430,9 @@ class Subscriptions:
     never back. One consumer at a time holds a subscription; a second is refused ``busy``.
 
     ``prepare`` is a mission's config, read once and planned (raising as a survey's would);
-    ``reader`` the reader of an output's change rows in it; ``deliverer`` gives a delivery to a
-    command, run in ``project``."""
+    ``reader`` the reader of an output's change rows in it; ``giving`` what gives a delivery as
+    a mission's ``deliver:`` says (:meth:`~recon.observe.application.deliverers.Deliverers.
+    giving`)."""
 
     def __init__(
         self,
@@ -438,15 +441,13 @@ class Subscriptions:
         clock: Clock,
         prepare: Callable[[str], Prepared],
         reader: Callable[[str, str, Prepared], ChangeReader],
-        deliverer: Deliverer,
-        project: Path,
+        giving: Callable[[str, DeliverSpec], Give],
     ) -> None:
         self._store = store
         self._clock = clock
         self._prepare = prepare
         self._reader = reader
-        self._deliverer = deliverer
-        self._project = project
+        self._giving = giving
 
     def read(
         self,
@@ -595,11 +596,11 @@ class Subscriptions:
     def deliver(
         self, name: str, subscription: str | None = None, *, prepared: Prepared | None = None
     ) -> DeliverDocument:
-        """Give the rows each subscription with ``deliver:`` has not acked to its command, or
+        """Give the rows each subscription with ``deliver:`` has not acked to its deliverer, or
         the one named's alone (ruling R4): at most ``max_per_tick`` one at a time, each acked
-        once its command exits 0, then the rest it can count before its ``deadline`` as one
-        row counting them. A row its command fails waits, holding the rows after it, for the
-        next delivery, and after ``attempts`` is set aside as a dead letter, so a poison row
+        once it is delivered, then the rest it can count before its ``deadline`` as one row
+        counting them. A row that fails waits, holding the rows after it, for the next
+        delivery, and after ``attempts`` is set aside as a dead letter, so a poison row
         never holds the subscription for good. ``prepared`` is the mission's config, when the
         caller has planned it (a tick: the config it checked). Raises NotFoundError for a
         subscription the config does not declare, UsageError for one with no ``deliver:``."""
@@ -613,8 +614,8 @@ class Subscriptions:
                 raise UsageError(
                     f"subscription {subscription} has no deliver:, so there is nothing to give "
                     "its rows to: its subscriber reads them",
-                    fix=f"recon subscribe {name} {subscription}, or give it deliver: {{command: "
-                    "<program>, args: [...]}",
+                    fix=f"recon subscribe {name} {subscription}, or give it deliver: {{type: "
+                    "command, command: <program>, args: [...]}",
                     details={"subscription": subscription},
                 )
             declared = [(i, s) for i, s in declared if s.name == subscription]
@@ -746,7 +747,7 @@ def _document(
 _SCAN_ROWS = 100
 _COUNT_ROWS = 1000
 
-#: The most characters of what a command said when it failed that recon keeps.
+#: The most characters of why a row failed that recon keeps.
 _ERROR_CHARS = 500
 
 
@@ -777,6 +778,7 @@ class _Delivery:
         self._spec = spec
         self._deliver = spec.deliver
         self._reader = owner._reader(name, spec.output, prepared)
+        self._give_to = owner._giving(name, spec.deliver)
         self._clock = owner._clock
         self._started = owner._clock.monotonic()
         self._warnings: list[Problem] = []
@@ -904,14 +906,12 @@ class _Delivery:
             self._warnings.append(
                 Problem(
                     path=self._at,
-                    message=f"subscription {self._spec.name}'s command failed the row counting "
-                    f"{count} "
-                    "more change(s); what it said is not kept, as it may quote what it was "
-                    "given (Vector, re-check)",
+                    message=f"subscription {self._spec.name}'s row counting {count} more "
+                    "change(s) was not delivered; the reason is not kept, as it may quote the "
+                    "row (Vector, re-check)",
                     kind="delivery_failed",
                     fix=f"they are counted again at the next delivery (recon deliver "
-                    f"{self._name}, or the schedule's next tick); run the command by hand with "
-                    "a delivery on its standard input to see why",
+                    f"{self._name}, or the schedule's next tick); check what deliver: names",
                     got=summary.id,
                 )
             )
@@ -920,11 +920,18 @@ class _Delivery:
         return at, count, cut
 
     def _give(self, delivery: Delivery) -> Delivered:
-        payload = (json.dumps(delivery.document(), ensure_ascii=True) + "\n").encode("ascii")
+        """How giving ``delivery`` ended. Whatever a deliverer raises is the row's failed
+        attempt, never the delivery's (or a tick's) end."""
         timeout = max(0.001, min(self._deliver.timeout, self._left()))
-        return self._owner._deliverer.deliver(
-            self._deliver.argv, payload, timeout_s=timeout, cwd=self._owner._project
-        )
+        try:
+            done = self._give_to(delivery, timeout)
+            if not isinstance(done, Delivered):
+                raise TypeError(f"its deliverer gave a {type(done).__name__}, not a Delivered")
+        except ReconError as exc:
+            return Delivered(False, f"{exc.message} (fix: {exc.fix})" if exc.fix else exc.message)
+        except Exception as exc:
+            return Delivered(False, f"{type(exc).__name__}: {exc}")
+        return done
 
     def _change(self, row: ChangeRow) -> Delivery:
         chars = self._deliver.max_chars
@@ -986,29 +993,29 @@ class _Delivery:
         self._warnings.append(
             Problem(
                 path=self._at,
-                message=f"subscription {self._spec.name}'s command failed row {row.id} {attempts} "
+                message=f"subscription {self._spec.name}'s row {row.id} failed {attempts} "
                 "time(s), so it is set aside as a dead letter and the rows after it go on; "
-                "what it said is the dead letter's error, untrusted",
+                "the reason is the dead letter's error, untrusted",
                 kind="delivery_dead_lettered",
                 fix="the row is kept with the subscription's dead letters (`recon status "
-                f"{self._name}` counts them; recon --skill -r subscriptions says where); fix "
-                "the command, then give it the row's delivery by hand",
+                f"{self._name}` counts them; recon --skill -r subscriptions says where); mend "
+                "what failed, then give the row's delivery by hand",
                 got=row.id,
             )
         )
 
     def _failed(self, row: str, attempts: int) -> Problem:
-        """A row's failure, saying where what the command said is: its delivery's
-        ``failing.error``, which the schema marks untrusted, never this message (Vector)."""
+        """A row's failure, saying where the reason is: its delivery's ``failing.error``, which
+        the schema marks untrusted, never this message (Vector)."""
         return Problem(
             path=self._at,
-            message=f"subscription {self._spec.name}'s command failed row {row} (attempt "
-            f"{attempts} of "
-            f"{self._deliver.attempts}); what it said is the delivery's failing.error, untrusted",
+            message=f"subscription {self._spec.name}'s row {row} was not delivered (attempt "
+            f"{attempts} of {self._deliver.attempts}); the reason is the delivery's "
+            "failing.error, untrusted",
             kind="delivery_failed",
             fix=f"the row is given again at the next delivery (recon deliver {self._name}, or "
             f"the schedule's next tick) and set aside after {self._deliver.attempts} attempts; "
-            "run the command by hand with a delivery on its standard input to see why",
+            f"`recon status {self._name} --json` shows the reason",
             got=row,
         )
 

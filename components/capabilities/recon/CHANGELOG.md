@@ -1,5 +1,34 @@
 # Changelog — recon
 
+## 0.24.0 — 2026-12-24
+
+### Changed (breaking)
+
+- **A subscription's `deliver:` names its deliverer.** `deliver: {command: ...}` is now
+  `deliver: {type: command, command: ...}`; one with no `type:` is a plan problem
+  (`missing_key`) whose fix is the form to write. The other keys are unchanged.
+- `recon.composition.root` takes no `deliverer=`: a test registers a deliverer of its own, as any
+  package does (`recon.open(extensions=[register])`).
+
+### Added
+
+- **`recon.deliverer`, an extension point.** What a changed row is given to is registered through
+  `gnx.extensions`, as a collector type is, with a config type of its own; recon keeps for every
+  deliverer the matching, the cleaning and cutting, the cursor, the attempts, the dead letters
+  and the lock (`docs/reference/extending.md`, CONTRACT.md). `recon types` lists them.
+- **`type: webhook`**: each row is one HTTP POST of its `recon.v1.delivery` document to `url`, to
+  `https` or this machine alone, no redirect followed, bounded in time whatever the receiver
+  does. `secret:` names the key that signs it, `env:NAME` or `file:PATH`, by the Standard
+  Webhooks scheme (`webhook-id`, `webhook-timestamp`, `webhook-signature`). The id is the
+  delivery's, the same when a row is given again.
+- The plan warns `env_unset` and `env_unscheduled` for a variable a `deliver:` names.
+
+### Changed
+
+- A plan whose `subscriptions:` holds an entry that does not parse says `complete: false`.
+- A config type may give a refusal's `fix` in its `PydanticCustomError`'s context, and the plan's
+  problem carries it.
+
 ## 0.23.0 — 2026-12-24
 
 ### Changed

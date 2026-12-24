@@ -380,7 +380,7 @@ def test_the_api_collector_still_reads_its_source_s_key(tmp_path: Path) -> None:
     config = _config(entry, catalog=CATALOG)
     collector = ApiCollector(
         requester=requester,
-        credentials=Credentials(ScopedEnv(PROCESS_ENV, {"S2_KEY"}, "api")),
+        credentials=Credentials(ScopedEnv(PROCESS_ENV, {"S2_KEY"}, "api", "{}")),
         user_agent=default_user_agent(),
     )
     records(collector, run_for(config.collectors[0], SourceEntry.model_validate(CATALOG[0])))

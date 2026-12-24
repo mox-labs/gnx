@@ -4,8 +4,8 @@ outputs (round-4 rulings R2-R4).
 A mission declares each in its config, ``subscriptions:``, a list as ``catalog:`` and
 ``collectors:`` are (:class:`SubscriptionSpec`): its ``name``; the ``output`` whose change rows
 it reads (an output whose entry has ``changes:``); ``match:``, which of them; and ``deliver:``,
-the command each is given to (:class:`DeliverSpec`), or none, for a subscriber that reads them
-itself (``recon subscribe``). What a subscription has read and acked is kept beside the mission
+what each is given to (:class:`DeliverSpec`), or none, for a subscriber that reads them itself
+(``recon subscribe``). What a subscription has read and acked is kept beside the mission
 by the observe layer (``recon.observe.domain.delivery``), never in the config.
 
 **match:** maps a field of a change row to a glob, or a list of globs any of which it may
@@ -15,6 +15,8 @@ match, the shape of a ``capture`` collector's ``match:``: ``op``, ``key.<field>`
 """
 
 from __future__ import annotations
+
+from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
@@ -26,15 +28,15 @@ ROW_FIELDS = ("op",)
 #: The parts of a change row whose fields ``match:`` names by ``<part>.<field>``.
 ROW_PARTS = ("key", "record")
 
-#: By default, the most rows one delivery gives a command one at a time; the rest are given as
-#: one row that counts them.
+#: By default, the most rows one delivery gives one at a time; the rest are given as one row
+#: that counts them.
 MAX_PER_TICK = 10
 
-#: By default, how many times a row is given to a command that fails it before it is set aside.
+#: By default, how many times a row that fails is given before it is set aside.
 ATTEMPTS = 3
 
-#: By default, the seconds one delivery of a subscription may take, every command it runs
-#: included; and the seconds one run of the command may take.
+#: By default, the seconds one delivery of a subscription may take, every row it gives included;
+#: and the seconds giving one row may take.
 DELIVER_DEADLINE_S = 30.0
 DELIVER_TIMEOUT_S = 10.0
 
@@ -51,22 +53,23 @@ MAX_LAG_S = 2_592_000.0
 
 
 class DeliverSpec(BaseModel):
-    """``deliver:`` on a subscription: give each row to ``command``.
+    """``deliver:`` on a subscription: what each row is given to, and how.
 
-    ``command`` is the program run for each row and ``args`` its arguments (none by default),
-    the shape an ``mcp`` source's stdio server has: run as given, by no shell, the row on its
-    standard input and in no argument. ``fields``: the record's fields
-    a delivery carries besides the row's op, output and key (none by default: no body).
-    ``max_per_tick``: the most rows one delivery gives one at a time; the rest it gives as one
-    row counting them. ``attempts``: how many times a row is given to a command that fails it,
-    one a delivery, before it is set aside as a dead letter, so it never holds the rows after
-    it. ``deadline``: the seconds one delivery may take; ``timeout``: the seconds one run of the
-    command may take. ``max_chars``: the most characters each string of a row keeps."""
+    ``type`` names a deliverer registered at ``recon.deliverer`` (a built-in by its short name,
+    ``command`` or ``webhook``, any other by its type URL). It is an open string here; whether
+    it is installed is checked at plan time. The other fields here are recon's, the same for
+    every deliverer: ``fields``, the record's fields a delivery carries besides the row's op,
+    output and key (none by default: no body); ``max_per_tick``, the most rows one delivery
+    gives one at a time, the rest given as one row counting them; ``attempts``, how many times
+    a row that fails is given, one a delivery, before it is set aside as a dead letter, so it
+    never holds the rows after it; ``deadline``, the seconds one delivery may take; ``timeout``,
+    the seconds giving one row may take; and ``max_chars``, the most characters each string of a
+    row keeps. Every key beside these is the deliverer's own, kept in :attr:`settings` and
+    validated by its config type at plan time."""
 
-    model_config = ConfigDict(frozen=True, extra="forbid")
+    model_config = ConfigDict(frozen=True, extra="allow")
 
-    command: str = Field(min_length=1)
-    args: list[str] = []
+    type: str
     fields: list[str] = []
     max_per_tick: int = Field(default=MAX_PER_TICK, ge=1)
     attempts: int = Field(default=ATTEMPTS, ge=1)
@@ -74,24 +77,10 @@ class DeliverSpec(BaseModel):
     timeout: float = Field(default=DELIVER_TIMEOUT_S, gt=0, allow_inf_nan=False)
     max_chars: int = Field(default=MAX_CHARS, ge=1)
 
-    @field_validator("args")
-    @classmethod
-    def _arguments(cls, value: list[str]) -> list[str]:
-        if any("\0" in argument for argument in value):
-            raise ValueError("an argument holds a NUL character, which no program is given")
-        return value
-
-    @field_validator("command")
-    @classmethod
-    def _a_program(cls, value: str) -> str:
-        if "\0" in value:
-            raise ValueError("the command holds a NUL character, which names no program")
-        return value
-
     @property
-    def argv(self) -> list[str]:
-        """The argument list each run is: ``command``, then ``args``."""
-        return [self.command, *self.args]
+    def settings(self) -> dict[str, Any]:
+        """The keys that are the deliverer's own settings, as written."""
+        return dict(self.model_extra or {})
 
     @field_validator("fields")
     @classmethod
@@ -106,7 +95,7 @@ class DeliverSpec(BaseModel):
 class SubscriptionSpec(BaseModel):
     """One of a mission's ``subscriptions:``. ``name`` names it among the mission's, and is
     what ``recon subscribe`` takes; ``output`` is the output whose change rows it reads;
-    ``match:`` chooses which (every row by default); ``deliver:`` gives each to a command (none
+    ``match:`` chooses which (every row by default); ``deliver:`` gives each to a deliverer (none
     by default: the subscriber reads them itself). ``max_lag``: the seconds it keeps ``retain:``
     from removing an archive whose rows it has not acked (30 days by default)."""
 

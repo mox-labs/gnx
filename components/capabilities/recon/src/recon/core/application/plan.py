@@ -51,12 +51,18 @@ from recon.core.domain.stream import (
     WindowSpec,
     default_overflow,
 )
-from recon.core.domain.subscriptions import ROW_FIELDS, SubscriptionSpec, match_field
+from recon.core.domain.subscriptions import (
+    ROW_FIELDS,
+    DeliverSpec,
+    SubscriptionSpec,
+    match_field,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Collection, Mapping, Sequence
 
     from recon.core.domain.collector import BrokenPlugin, InstalledType, Plugins
+    from recon.core.domain.deliverer import InstalledDeliverer, Uses
     from recon.core.domain.documents import Origin
     from recon.core.domain.ranges import RangeSpec
     from recon.core.domain.stream import Overflow, Retain
@@ -314,11 +320,11 @@ def build_plan(
             problems.extend(p for p in _run_problems(i, run, ctype)
                             if p.path != at_source and p not in problems)  # fmt: skip
 
-    subscriptions, _ = _validate_items(
+    subscriptions, subscriptions_whole = _validate_items(
         raw.get("subscriptions"), "subscriptions", SubscriptionSpec, problems
     )
-    problems[:] = [_one_program(problem) for problem in problems]
-    found, values = _subscription_problems(subscriptions, changing, dict(entries))
+    problems[:] = [_named_by_type(problem, plugins) for problem in problems]
+    found, values, uses = _subscription_problems(subscriptions, changing, dict(entries), plugins)
     problems += found
     provenance += values
 
@@ -326,9 +332,10 @@ def build_plan(
     if is_directory is not None:
         problems += _directory_problems(sources, used_sources, is_directory, base)
     warnings += _credential_warnings(sources, used_sources - refused, env, plugins)
+    warnings += _delivery_env(uses, env, scheduled=schedule is not None)
     if schedule is not None:
         warnings += _unscheduled_env(sources, used_sources - refused, plugins)
-        warnings += _unpinned_packages(runs, entries, sources, subscriptions)
+        warnings += _unpinned_packages(runs, entries, sources, uses)
     config = None
     if not problems:
         deadline = raw.get("deadline")
@@ -354,7 +361,11 @@ def build_plan(
         runs=runs,
         problems=problems,
         warnings=warnings,
-        complete=sources_whole and entries_whole and settings_whole and not refused,
+        complete=sources_whole
+        and entries_whole
+        and settings_whole
+        and subscriptions_whole
+        and not refused,
         skipped=skipped,
         streams=streams,
         provenance=provenance,
@@ -911,7 +922,8 @@ def _from_pydantic(prefix: str, model: type[BaseModel], exc: ValidationError) ->
             err = {**err, "loc": tuple(p for p in err["loc"] if not _member_label(p))}
         path = ".".join([prefix, *(str(part) for part in err["loc"])])
         kind = _problem_kind(err)
-        fix = {
+        # A schema that knows the way out says it, as ``fix`` in its error's context.
+        fix = (err.get("ctx") or {}).get("fix") or {
             "unknown_key": f"remove {path} or correct its spelling",
             "missing_key": f"set {path}",
         }.get(kind, f"correct {path}")
@@ -1697,31 +1709,110 @@ def _changes(i: int, entry: CollectorEntry) -> tuple[list[SourcedValue], list[Pr
     return values, problems
 
 
-def _one_program(problem: Problem) -> Problem:
-    """A ``deliver.command`` written as a list is an ``mcp`` server's shape half kept: the fix
-    says to write the program as ``command`` and its arguments as ``args``."""
-    if problem.path.endswith(".deliver.command") and problem.kind == "wrong_shape":
-        fix = (
-            "write the program as command: and its arguments as args: (command: "
-            "/usr/local/bin/notify, args: [--mail]), as an mcp source's server is written: it "
-            "runs by no shell, so a row can never become a word of it"
-        )
-        return problem.model_copy(update={"fix": fix})
-    return problem
+def _named_by_type(problem: Problem, plugins: Plugins) -> Problem:
+    """The problem of a ``deliver:`` with no ``type:`` (how one was written before 0.24, when it
+    ran a command and nothing else), its fix the form to write."""
+    if not (problem.path.endswith(".deliver.type") and problem.kind == "missing_key"):
+        return problem
+    fix = (
+        "name what each row is given to, beside its own keys: deliver: {type: command, command: "
+        "/usr/local/bin/notify-mail}, or deliver: {type: webhook, url: https://...}"
+    )
+    return problem.model_copy(update={"fix": fix, "allowed": tuple(sorted(plugins.deliverers))})
+
+
+def _deliver_settings(
+    at: str, deliver: DeliverSpec, plugins: Plugins
+) -> tuple[list[Problem], BaseModel | None]:
+    """The problems in a ``deliver:``'s deliverer and in the keys that are its own, and those
+    keys as its config type holds them, or None when it does not take them. No problem quotes
+    what was written (``got``): a credential may stand where a reference to it belongs."""
+    installed = plugins.deliverers.get(deliver.type)
+    if installed is None:
+        return [_unknown_deliverer(at, deliver.type, plugins)], None
+    try:
+        return [], installed.settings.model_validate(deliver.settings)
+    except ValidationError as exc:
+        keys = tuple(sorted({*DeliverSpec.model_fields, *installed.settings.model_fields}))
+        own = at.count(".") + 1
+        return [
+            problem.model_copy(
+                update={"got": None, "allowed": keys}
+                if problem.kind == "unknown_key" and problem.path.count(".") == own
+                else {"got": None}
+            )
+            for problem in _from_pydantic(at, installed.settings, exc)
+        ], None
+
+
+def _unknown_deliverer(at: str, name: str, plugins: Plugins) -> Problem:
+    broken = next((b for b in plugins.broken if b.name == name), None)
+    installed = tuple(sorted(plugins.deliverers))
+    known = ", ".join(installed) or "(none)"
+    return Problem(
+        path=f"{at}.type",
+        message=f"unknown deliverer {name!r}; installed: {known}"
+        if broken is None
+        else f"deliverer {name!r} is installed but failed to load: {broken.error}",
+        kind="name_unknown",
+        fix=f"use one of: {known}, or install the package that registers {name!r}"
+        if broken is None
+        else "fix or reinstall the package that registers it (recon status --json shows why)",
+        got=name,
+        allowed=installed,
+    )
+
+
+def _delivery_env(
+    uses: Mapping[str, Uses], env: Mapping[str, str], *, scheduled: bool
+) -> list[Problem]:
+    """A warning for each environment variable a delivery reads that ``env`` does not set
+    (``env_unset``), and for each a scheduled mission's reads: a tick runs in the scheduler's
+    environment, where it is not set however it is set where the plan runs
+    (``env_unscheduled``, as :func:`_unscheduled_env` says of a source's)."""
+    warnings = []
+    for at, used in uses.items():
+        for name, where in used.env.items():
+            if not env.get(name):
+                warnings.append(
+                    Problem(
+                        path=f"{at}.{where}",
+                        message=f"{name} is not set, and a delivery reads it",
+                        kind="env_unset",
+                        fix=f"set {name}",
+                        got=name,
+                    )
+                )
+            if scheduled:
+                warnings.append(
+                    Problem(
+                        path=f"{at}.{where}",
+                        message=f"{name} is read from the environment, and a scheduled tick runs "
+                        "in the scheduler's, not your shell's: a tick's delivery will not have it",
+                        kind="env_unscheduled",
+                        fix=f"name it as {where}: file:PATH (a file only you can read, mode "
+                        "0600), then `recon schedule install` again",
+                        got=name,
+                    )
+                )
+    return warnings
 
 
 def _subscription_problems(
     subscriptions: list[tuple[int, SubscriptionSpec]],
     changing: Mapping[str, int],
     entries: Mapping[int, CollectorEntry],
-) -> tuple[list[Problem], list[SourcedValue]]:
-    """What ``subscriptions:`` may not say, and each one's ``match:`` with where it came from:
-    a name given twice; an output no entry with ``changes:`` makes; a ``match:`` field no change
-    row has (ruling R2: checked against the change row's schema here, at plan time): ``op``,
-    ``key.<field>`` of the entry's ``changes.key``, or ``record.<field>``, one of its
-    ``normalize:`` columns when it has some."""
+    plugins: Plugins,
+) -> tuple[list[Problem], list[SourcedValue], dict[str, Uses]]:
+    """What is wrong in ``subscriptions:``; each one's settings, with where they came from; and
+    what each ``deliver:`` uses of this host, by its path. Wrong are a name given twice, a
+    ``deliver:`` its deliverer does not take, an output no entry with ``changes:`` makes, and a
+    ``match:`` field no change row has (ruling R2: checked against the change row's schema here,
+    at plan time): ``op``, ``key.<field>`` of the entry's ``changes.key``, or
+    ``record.<field>``, one of its ``normalize:`` columns when it has some."""
     problems: list[Problem] = []
     values: list[SourcedValue] = []
+    uses: dict[str, Uses] = {}
     named: set[str] = set()
     for i, subscription in subscriptions:
         at = f"subscriptions.{i}"
@@ -1754,6 +1845,14 @@ def _subscription_problems(
                 note="" if lagging else "30 days: retain: keeps what it has not acked that long",
             )
         )
+        deliver = subscription.deliver
+        if deliver is not None:
+            found, settings = _deliver_settings(f"{at}.deliver", deliver, plugins)
+            problems += found
+            if settings is not None:
+                installed = plugins.deliverers[deliver.type]
+                values += _delivered(f"{at}.deliver", deliver, installed, settings)
+                uses[f"{at}.deliver"] = installed.declared.uses(settings)
         if subscription.output not in changing:
             problems.append(
                 Problem(
@@ -1771,23 +1870,8 @@ def _subscription_problems(
         entry = entries[changing[subscription.output]]
         assert entry.changes is not None
         columns = tuple(entry.normalize or ())
-        if subscription.deliver is not None:
-            values += _delivered(at, subscription)
-            if not subscription.deliver.command.startswith("/"):
-                problems.append(
-                    Problem(
-                        path=f"{at}.deliver.command",
-                        message=f"{subscription.deliver.command!r} is not an absolute path: it "
-                        f"would be "
-                        "found on PATH, or in the project, the command's directory, where a pull "
-                        "or a dependency can put another program of that name",
-                        kind="invalid_value",
-                        fix="name the program by its absolute path (command: "
-                        "/usr/local/bin/notify-mail; `command -v <name>` finds it)",
-                        got=subscription.deliver.command,
-                    )
-                )
-            for position, wanted in enumerate(subscription.deliver.fields):
+        if deliver is not None:
+            for position, wanted in enumerate(deliver.fields):
                 if columns and wanted not in columns:
                     problems.append(
                         Problem(
@@ -1826,35 +1910,41 @@ def _subscription_problems(
                         allowed=allowed,
                     )
                 )
-    return problems, values
+    return problems, values, uses
 
 
-def _delivered(at: str, subscription: SubscriptionSpec) -> list[SourcedValue]:
-    """``deliver:``'s effective settings, each with where it came from: the command and the
-    fields it is given, how many rows one delivery gives one at a time, the attempts before a
-    row is set aside, the seconds a delivery and each run may take, and the characters a
-    string keeps."""
-    deliver = subscription.deliver
-    assert deliver is not None
+def _delivered(
+    at: str, deliver: DeliverSpec, installed: InstalledDeliverer, settings: BaseModel
+) -> list[SourcedValue]:
+    """``deliver:``'s effective settings, each with where it came from: what the rows are given
+    to, its own keys as its config type describes them, then recon's: the fields a delivery
+    carries, how many rows one gives one at a time, the attempts before a row is set aside, the
+    seconds a delivery and each row may take, and the characters a string keeps."""
     notes = {
         "fields": "no record field: a delivery carries the row's op, output and key, no body",
         "max_per_tick": "rows given one at a time a delivery; the rest as one row counting them",
-        "attempts": "times a row is given to a command that fails it before it is set aside",
-        "deadline": "seconds one delivery of the subscription may take, every run included",
-        "timeout": "seconds one run of the command may take",
+        "attempts": "times a row that fails is given before it is set aside",
+        "deadline": "seconds one delivery of the subscription may take, every row included",
+        "timeout": "seconds giving one row may take",
         "max_chars": "characters each string of a row keeps",
     }
-    said = "run as given, by no shell, the row on its standard input"
-    values = [
-        SourcedValue(path=f"{at}.deliver.command", value=deliver.command, origin="mission",
-                     note=said)
-    ]  # fmt: skip
-    notes = {"args": "no argument: the row goes on standard input, never in one", **notes}
+    own = settings.model_dump(mode="json")
+    values = [SourcedValue(path=f"{at}.type", value=deliver.type, origin="mission",
+                           note=installed.summary)]  # fmt: skip
+    values += [
+        SourcedValue(
+            path=f"{at}.{key}",
+            value=own[key],
+            origin="mission" if key in settings.model_fields_set else "recon",
+            note=info.description or "",
+        )
+        for key, info in type(settings).model_fields.items()
+    ]
     for key, note in notes.items():
         given = key in deliver.model_fields_set
         values.append(
             SourcedValue(
-                path=f"{at}.deliver.{key}",
+                path=f"{at}.{key}",
                 value=getattr(deliver, key),
                 origin="mission" if given else "recon",
                 note="" if given else note,
@@ -2014,7 +2104,7 @@ def _unpinned_packages(
     runs: list[PlannedRun],
     entries: list[tuple[int, CollectorEntry]],
     sources: list[tuple[int, SourceEntry]],
-    subscriptions: Sequence[tuple[int, SubscriptionSpec]] = (),
+    uses: Mapping[str, Uses],
 ) -> list[Problem]:
     """A scheduled mission's warning for each package a command it runs has a fetcher
     (``npx``, ``uvx``, ``pnpm dlx``...: ``recon.core.domain.schedule.FETCHERS``) fetch without an
@@ -2024,8 +2114,8 @@ def _unpinned_packages(
     source's, at ``catalog.<i>``), shell lines as ``commands`` (a ``cli`` entry's, at
     ``collectors.<i>``), a ``headers_helper`` (an ``mcp`` source's, at
     ``catalog.<i>.headers_helper``), so a type of a third party's that describes its commands
-    so is held to it too; each source's own ``auth.headers_helper``; and each subscription's
-    ``deliver`` argument list, at ``subscriptions.<i>.deliver.command`` (Vector, review S2)."""
+    so is held to it too; each source's own ``auth.headers_helper``; and each program a delivery
+    starts (``Uses.programs``), at ``subscriptions.<i>.deliver.<key>`` (Vector, review S2)."""
     entry_at = {entry.name: i for i, entry in entries}
     source_at = {source.name: i for i, source in sources}
     by_name = {source.name: source for _, source in sources}
@@ -2053,9 +2143,9 @@ def _unpinned_packages(
         for line in commands if isinstance(commands, list) else []:
             if isinstance(line, str) and run.collector in entry_at:
                 judge(f"collectors.{entry_at[run.collector]}", line)
-    for i, subscription in subscriptions:
-        if subscription.deliver is not None:
-            judge(f"subscriptions.{i}.deliver.command", subscription.deliver.argv)
+    for at_deliver, used in uses.items():
+        for key, argv in used.programs.items():
+            judge(f"{at_deliver}.{key}", list(argv))
     return [
         Problem(
             path=path,

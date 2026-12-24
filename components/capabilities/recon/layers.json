@@ -332,8 +332,7 @@
         "src/recon/adapters/_out/event_channel.py",
         "src/recon/adapters/_out/http_requester.py",
         "src/recon/adapters/_out/otel_telemetry.py",
-        "src/recon/adapters/_out/system_clock.py",
-        "src/recon/adapters/_out/command_deliverer.py"
+        "src/recon/adapters/_out/system_clock.py"
       ],
       "allow": [
         "*",
@@ -344,8 +343,26 @@
         "yaml"
       ],
       "why": {
-        "*": "one technology each behind one port: httpx2 and tenacity (Requester), markitdown (DocumentConverter), OpenTelemetry (EventSink), the system clock (Clock), a child process given a delivery on its standard input (Deliverer)",
+        "*": "one technology each behind one port: httpx2, with tenacity for a source (Requester) and alone for a deliverer (Post), OpenTelemetry (EventSink), the system clock (Clock)",
         "recon.core.domain only": "an adapter reaches the port it implements, and no other adapter"
+      }
+    },
+    {
+      "name": "deliverers",
+      "files": [
+        "src/recon/adapters/_out/command_deliverer.py",
+        "src/recon/adapters/_out/webhook_deliverer.py"
+      ],
+      "allow": [
+        "*",
+        "recon.core.domain"
+      ],
+      "forbid": [
+        "yaml"
+      ],
+      "why": {
+        "*": "one way of giving a delivery each, behind the Deliverer port (recon.deliverer): a child process given it on its standard input, and a signed request, whose sending is the post need's, never an HTTP client of its own",
+        "recon.core.domain": "the port, the delivery it gives, and the errors a failure raises; a deliverer reaches no other adapter and nothing of a subscription's"
       }
     },
     {

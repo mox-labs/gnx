@@ -10,13 +10,16 @@ from typing import TYPE_CHECKING, Any
 
 import yaml
 
-from recon.composition import root
-from recon.observe.domain.delivery import Delivered
+from recon.composition import load_plugins, root
 from tests.recon_fakes import VirtualClock, plugins_with
 from tests.test_changes import Surveys, _Feed, _stream_mission, _windows
+from tests.test_deliver import RECORDING, Recording
 
 if TYPE_CHECKING:
     from pathlib import Path
+
+#: A ``deliver:`` that runs nothing worth running.
+TRUE = {"type": "command", "command": "/usr/bin/true"}
 
 A, B, C, D = ({"id": k, "subject": k} for k in "abcd")
 
@@ -115,17 +118,6 @@ class TestASubscriptionHoldsItsArchives:
         assert len(_windows(tmp_path)) == 1
 
 
-class Recording:
-    """The Deliverer port, recording each payload and running nothing."""
-
-    def __init__(self) -> None:
-        self.given: list[bytes] = []
-
-    def deliver(self, argv: Any, payload: bytes, **kw: Any) -> Delivered:
-        self.given.append(payload)
-        return Delivered(True, 0)
-
-
 class TestTheHoldIsBounded:
     """Erlang F2: a subscription nobody reads must not grow a mission for ever. It holds an
     archive for ``max_lag`` seconds (30 days by default, which the plan reports); past that,
@@ -133,7 +125,7 @@ class TestTheHoldIsBounded:
 
     def _surveyed(self, tmp_path: Path, max_lag: int) -> Surveys:
         _mission(tmp_path, [{"name": "all", "output": "inbox", "max_lag": max_lag,
-                             "deliver": {"command": "/usr/bin/true"}}])  # fmt: skip
+                             "deliver": TRUE}])  # fmt: skip
         surveys = Surveys(tmp_path)
         surveys.survey(A)
         surveys.clock.advance(100)
@@ -145,9 +137,14 @@ class TestTheHoldIsBounded:
         self, tmp_path: Path
     ) -> None:
         surveys = self._surveyed(tmp_path, max_lag=50)
+        config = tmp_path / ".recon" / "m" / "config.yaml"
+        mission = yaml.safe_load(config.read_text())
+        mission["subscriptions"][0]["deliver"] = {"type": RECORDING}
+        config.write_text(yaml.safe_dump(mission))
         assert len(_archives(tmp_path)) == 2, "the first, 100 s old, went; the second is held"
         recording = Recording()
-        recon = root({}, project=tmp_path, clock=surveys.clock, deliverer=recording,
+        recon = root({}, project=tmp_path, clock=surveys.clock,
+                     plugins=load_plugins([recording.register]),
                      requester=lambda t, d, r: surveys.inbox)  # fmt: skip
         document = recon.observation.deliver("m")
         assert [w["kind"] for w in document.warnings] == ["changes_retired"]
@@ -162,7 +159,7 @@ class TestTheHoldIsBounded:
         """Erlang, re-check: an archive whose meta.yaml says no time was held whatever its
         age, so one such archive held a mission's retention for ever. It is now past the lag."""
         _mission(tmp_path, [{"name": "all", "output": "inbox", "max_lag": 1000,
-                             "deliver": {"command": "/usr/bin/true"}}])  # fmt: skip
+                             "deliver": TRUE}])  # fmt: skip
         surveys = Surveys(tmp_path)
         first, _ = surveys.survey(A)
         second, _ = surveys.survey(A, B)

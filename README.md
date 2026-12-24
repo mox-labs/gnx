@@ -88,7 +88,7 @@ Each package also installs alone, from this repository at its own tag:
 
 ```
 uv tool install "git+https://github.com/mox-labs/gnx@ix-v0.13.0#subdirectory=components/capabilities/ix"
-uv tool install "git+https://github.com/mox-labs/gnx@recon-v0.23.0#subdirectory=components/capabilities/recon"
+uv tool install "git+https://github.com/mox-labs/gnx@recon-v0.24.0#subdirectory=components/capabilities/recon"
 uv tool install "git+https://github.com/mox-labs/gnx@matrix-v0.14.0#subdirectory=components/capabilities/matrix"
 uv tool install "git+https://github.com/mox-labs/gnx@hardline-v0.5.0#subdirectory=components/capabilities/hardline"
 uv tool install "git+https://github.com/mox-labs/gnx@dao-v0.2.0#subdirectory=components/capabilities/dao"

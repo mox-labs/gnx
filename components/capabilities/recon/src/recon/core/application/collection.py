@@ -39,6 +39,7 @@ from recon.core.domain.documents import (
     BrokenPluginInfo,
     CollectorTypeInfo,
     ConverterInfo,
+    DelivererInfo,
     InstalledPlugins,
     MissionDocument,
     QueryRows,
@@ -452,7 +453,8 @@ class Collection:
     def types(self) -> TypesDocument:
         """Every collector type a mission may name, installed or given, with its config's JSON
         Schema; every source kind and whose it is; every transform; every converter and the
-        media types it converts; and what failed to load. ``recon.v1.types``."""
+        media types it converts; every deliverer, with its config's JSON Schema; and what failed
+        to load. ``recon.v1.types``."""
         plugins = self._plugins
         collectors = []
         for name, it in sorted(plugins.collector_types.items()):
@@ -479,10 +481,15 @@ class Collection:
                           media_types=sorted(found.converter.media_types))
             for name, found in sorted(plugins.converters.items())
         ]  # fmt: skip
+        deliverers = [
+            DelivererInfo(type=name, origin=it.package, summary=it.summary,
+                          config=it.settings.model_json_schema())
+            for name, it in sorted(plugins.deliverers.items())
+        ]  # fmt: skip
         installed = self.installed()
         return TypesDocument(collectors=collectors, sources=sources,
                              transforms=installed.transforms, converters=converters,
-                             broken=installed.broken)  # fmt: skip
+                             deliverers=deliverers, broken=installed.broken)  # fmt: skip
 
     def schema(self) -> SchemaDocument:
         """The JSON Schema of a mission's config. ``recon.v1.mission-config``."""
