@@ -75,7 +75,10 @@ class Status:
             warnings=[
                 w.document()
                 for name in names
-                for w in self._abandoned(name) + self._exposed(name) + self.behind(name)
+                for w in self._abandoned(name)
+                + self._exposed(name)
+                + self.behind(name)
+                + ([] if self._subscriptions is None else self._subscriptions.unreadable(name))
             ],
         )
 

@@ -30,6 +30,7 @@
         "pydantic",
         "gnx.errors",
         "gnx.problems",
+        "gnx.type_urls",
         "recon.core.domain"
       ],
       "forbid": [
@@ -47,7 +48,7 @@
         "fnmatch": "fnmatchcase alone, a glob matched against a string (a subscription's match:, domain/subscriptions.py), as the capture collector's match: is; it reads no file",
         "threading": "TIMEOUT_MAX alone, the longest wait the platform's timers take, which the plan holds a source's timeout and rate to (domain/clock.py); the domain starts no thread (test_layering's LAYER_STDLIB). Accepted: owner ruling 2026-10-22",
         "pydantic": "every published document and config model is a pydantic model",
-        "gnx.errors, gnx.problems": "the one problem record and error base every component shares: pydantic and the standard library alone (gnx/layers.json)",
+        "gnx.errors, gnx.problems, gnx.type_urls": "the one problem record, error base and type URL grammar every component shares: pydantic and the standard library alone (gnx/layers.json)",
         "forbid": "the adapters' technologies, YAML, and the builtin open, which no import shows"
       }
     },

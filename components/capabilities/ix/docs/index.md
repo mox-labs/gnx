@@ -50,4 +50,4 @@ result, your own experiment.
 | Document | What it covers |
 |----------|----------------|
 | [Design record, 2026-12-24](design/2026-12-24-record.md) | Inspect AI as a program under a trial, `fuzz` and its three probes, and typed configs: the alternatives weighed, the verdicts and their named weaknesses |
-| [Design record, 2026-10-19](design/2026-10-19-record.md) | Every design judgment ix rests on, one row each with its test and evidence: the verdict's statistics with their sources and simulations, the agent path, the runtime ports, what a verdict is tied to, requirements in place of effects, environments, the layer map, the evaluator sensor, trials in flight, and the owner's rulings they follow |
+| [Design record, 2026-10-19](design/2026-10-19-record.md) | Every design judgment ix rests on, one row each with its test and evidence: the verdict's statistics with their sources and simulations, the agent path, the runtime ports, what a verdict is tied to, requirements in place of effects, environments, the layer map, the evaluator sensor, trials in flight, and yzavyas's rulings they follow |

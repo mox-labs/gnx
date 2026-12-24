@@ -14,7 +14,7 @@ from typing import TYPE_CHECKING, Any
 import pytest
 import yaml
 from gnx.config import Config
-from pydantic import BaseModel, Field
+from pydantic import Field
 
 import recon
 from recon.composition import load_plugins, root
@@ -200,7 +200,6 @@ class TestOneThatIsAtFault:
         ("build", "config", "needs", "why"),
         [
             (Appending, None, (), "no config"),
-            (Appending, type("Lax", (BaseModel,), {}), (), "unknown keys"),
             (Appending, type("Taking", (Config,), {"__annotations__": {"timeout": int}}),
              ("project", "credentials"), "its config takes timeout"),
             (Appending, AppendConfig, ("project", "shell"), "it needs shell"),
@@ -218,6 +217,31 @@ class TestOneThatIsAtFault:
         assert why in broken.error and APPENDING not in plugins.deliverers
         [problem] = _plan({"type": APPENDING, "path": "x"}, extension).problems
         assert problem.path == "subscriptions.0.deliver.type" and why in problem.message
+
+    @pytest.mark.parametrize("said", [RuntimeError("no such library"), None, Uses(env=None)])  # type: ignore[arg-type]
+    def test_a_uses_that_fails_is_said_and_ends_no_plan_and_no_other_delivery(
+        self, tmp_path: Path, said: Any
+    ) -> None:
+        """Regression: it was called unguarded, so one package's fault was a traceback from the
+        plan, and from a tick, for every subscription."""
+
+        class Faulty(Appending):
+            def uses(self, settings: AppendConfig) -> Uses:
+                if isinstance(said, Exception):
+                    raise said
+                uses: Uses = said
+                return uses
+
+        extension = _registers(Faulty, needs={"project", "credentials"})
+        deliver = {"type": APPENDING, "path": "x"}
+        plan = _plan(deliver, extension)
+        [warning] = plan.warnings
+        assert plan.valid and warning.kind == "plugin_broken"
+        assert warning.path == "subscriptions.0.deliver.type" and "uses()" in warning.message
+
+        document = _delivered(tmp_path, extension, deliver)
+        assert [w["kind"] for w in document.warnings] == ["delivery_failed"]
+        assert "uses()" in document.warnings[0]["message"] and not (tmp_path / "x").exists()
 
 
 def test_every_need_recon_names_is_supplied(tmp_path: Path) -> None:

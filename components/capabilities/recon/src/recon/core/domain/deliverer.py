@@ -18,6 +18,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Final, Protocol, runtime_checkable
 
+from recon.core.domain.errors import ReconError
+
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping, Sequence
 
@@ -88,3 +90,16 @@ class InstalledDeliverer:
     settings: type[BaseModel]
     summary: str = ""
     package: str = "unknown"
+
+    def uses(self, settings: BaseModel) -> Uses:
+        """What it says delivering under ``settings`` uses. Its code is another package's, so
+        whatever it raises, or a reply that is no :class:`Uses`, is a ReconError."""
+        try:
+            said = self.declared.uses(settings)
+            return Uses(programs=dict(said.programs), env=dict(said.env))
+        except Exception as exc:
+            raise ReconError(
+                f"deliverer {self.name!r}: its uses() failed: {type(exc).__name__}: {exc}",
+                kind="config",
+                fix="fix or reinstall the package that registers it",
+            ) from exc

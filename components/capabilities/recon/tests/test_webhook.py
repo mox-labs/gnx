@@ -261,7 +261,10 @@ class TestWhereItSends:
         ["http://hooks.test/x", "http://127.0.0.1.hooks.test/x", "http://localhost.hooks.test/",
          "http://localhost\\@hooks.test/", "http://10.0.0.1/x", "http://0.0.0.0/x",
          "https://me:pw-SENTINEL@hooks.test/x", "ftp://localhost/x", "file:///etc/hosts",
-         "hooks.test/x", "https://", "https://hooks.test:port/", "http://[::1", ""],
+         "hooks.test/x", "https://", "https://hooks.test:port/", "http://[::1", "",
+         "https://hooks.test/SENTINEL\n", "https://hooks.test/\tSENTINEL", "\rhttps://hooks.test/",
+         "https://hooks.test/SENTINEL\x7f", "https://hooks.test/SENTINEL\x00", " https://hooks.test/",
+         "https://hooks.test/SENTINEL\u2028", "http://localhost\n/SENTINEL"],
     )  # fmt: skip
     def test_a_url_it_does_not_send_to_is_refused_by_the_plan_and_by_the_port(
         self, url: str
@@ -299,6 +302,29 @@ class TestWhereItSends:
         assert len(receiver.requests) == 1 and proxy.requests == []
         proxy.server.shutdown()
         proxy.server.server_close()
+
+    @pytest.mark.parametrize(
+        ("fault", "kind"),
+        [
+            (httpx2.InvalidURL("not a URL: {url}"), "config"),
+            (ValueError("what of {url}?"), "transient"),
+        ],
+    )
+    def test_no_error_quotes_more_of_the_url_than_its_origin(
+        self, monkeypatch: pytest.MonkeyPatch, fault: Exception, kind: str
+    ) -> None:
+        """Regression: whatever the client raised was quoted, and it may quote the URL."""
+        url = "https://hooks.test/T0KEN/hook?k=SENTINEL"
+        raised = type(fault)(str(fault).format(url=url))
+
+        def refuse(*args: Any, **kw: Any) -> Any:
+            raise raised
+
+        monkeypatch.setattr(httpx2.Client, "build_request", refuse)
+        with pytest.raises(CollectionError) as failed:
+            post(url, b"{}", {}, timeout_s=1)
+        assert failed.value.kind == kind and "https://hooks.test" in failed.value.message
+        assert "T0KEN" not in str(failed.value) and "SENTINEL" not in str(failed.value)
 
     def test_a_receiver_that_is_not_there_is_a_failed_attempt_naming_its_origin_alone(
         self, tmp_path: Path

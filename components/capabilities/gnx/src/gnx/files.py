@@ -11,7 +11,8 @@ all body.
 :func:`load` reads one document as the type its caller names, :func:`load_each` every one in a
 folder; :mod:`gnx.config` says how each is validated.
 
-Files are data: ``yaml.safe_load`` builds no objects and runs no code.
+Files are data: YAML is read by its safe loader, which builds no objects and runs no code, and
+a key a mapping holds twice is refused.
 """
 
 from __future__ import annotations
@@ -40,6 +41,24 @@ Location = str | os.PathLike[str] | Traversable | IO[str]
 _MARKDOWN = (".md", ".markdown")
 
 
+class _SafeLoader(yaml.SafeLoader):
+    """Safe YAML that holds a mapping's keys to be written once, as YAML asks and PyYAML does
+    not: it keeps the last. Held as the text is read, before a merge key (``<<``) adds any."""
+
+    def compose_mapping_node(self, anchor: Any) -> yaml.MappingNode:
+        node = super().compose_mapping_node(anchor)
+        written: set[tuple[str, str]] = set()
+        for key, _ in node.value:
+            if isinstance(key, yaml.ScalarNode):
+                if (key.tag, key.value) in written:
+                    raise yaml.MarkedYAMLError(
+                        problem=f"a mapping has the key {key.value!r} twice",
+                        problem_mark=key.start_mark,
+                    )
+                written.add((key.tag, key.value))
+        return node
+
+
 def _flat(error: Exception) -> str:
     return " ".join(str(error).split())
 
@@ -47,7 +66,7 @@ def _flat(error: Exception) -> str:
 def _mapping(text: str, source: str, *, what: str) -> tuple[dict[str, Any] | None, Any]:
     """``text`` parsed as a YAML mapping, or None and the problem that says why not."""
     try:
-        data = yaml.safe_load(text)
+        data = yaml.load(text, _SafeLoader)  # noqa: S506 - a SafeLoader
     except yaml.YAMLError as e:
         return None, problem(
             "",
@@ -82,6 +101,14 @@ def parse(text: str, source: str, *, markdown: bool) -> tuple[dict[str, Any] | N
             data, found = _mapping(head, source, what="the frontmatter")
             if data is None:
                 return None, found
+            if BODY in data:
+                return None, problem(
+                    BODY,
+                    "name_taken",
+                    f"the frontmatter has the key {BODY!r}, which the text after it is",
+                    fix=f"write it as the text after the frontmatter, and remove {BODY!r}",
+                    source=source,
+                )
             return {**data, BODY: "".join(lines[index + 1 :])}, None
     return None, problem(
         "",

@@ -124,7 +124,8 @@ class SubscriptionStore(Protocol):
         ...
 
     def state(self, mission: str, name: str) -> SubscriptionState | None:
-        """What is kept of ``name``; None when nothing is."""
+        """What is kept of ``name``; None when nothing is. Raises UsageError when something is
+        that cannot be read: it is never taken for nothing, which would give every row again."""
         ...
 
     def keep(self, mission: str, name: str, state: SubscriptionState) -> None:

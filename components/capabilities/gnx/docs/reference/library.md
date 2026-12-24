@@ -59,16 +59,16 @@ root (`acme.probe`).
 
 | Method of `Registry(*, scope=None, schema_help=None)` | Behaviour |
 |---|---|
-| `add_point(point, *, port=None, declares=None, must_declare=False)` | Declares a point, owned by the origin declaring it. `port` is a Protocol whatever is registered there must keep; `declares` a pydantic model, the type of what an entry there says of itself, which every entry must with `must_declare`. `ConfigError` when another origin owns the point, or the extension loading did not declare it |
-| `register(point, type_url, build, *, config=None, needs=(), summary="", stability="beta", drives=(), declares=None)` | Registers `build(validated_config, **needs)`, or `build(**needs)` with no `config`. Without a `summary`, a class's is the first line of its docstring. `ConfigError` for an undeclared point, a type URL that is not one or has no version, a class that does not keep the point's port (naming each member it lacks), a `declares` that is not what the point asks for, a point the extension loading did not declare, or a type URL registered already there (naming both origins) unless its namespace's owner takes it. At a point the session does not read, registers nothing |
+| `add_point(point, *, port=None, declares=None, must_declare=False)` | Declares a point, owned by the origin declaring it. `port` is a Protocol whatever is registered there must keep: its methods, and on what is built its attributes; `declares` a pydantic model, the type of what an entry there says of itself, which every entry must with `must_declare`. `ConfigError` when another origin or the host owns the point, or the extension loading did not declare it. At a point the session does not read, declares nothing |
+| `register(point, type_url, build, *, config=None, needs=(), summary="", stability="beta", drives=(), declares=None)` | Registers `build(validated_config, **needs)`, or `build(**needs)` with no `config`. Without a `summary`, a class's is the first line of its docstring. `ConfigError` for an undeclared point, a type URL that is not one or has no version, a `config` type that lets an unknown key through (`extra` is not `forbid`), a class that does not keep the point's port (naming each member it lacks), a `declares` that is not what the point asks for, a point the extension loading did not declare, or a type URL registered already there (naming both origins) unless its namespace's owner takes it. At a point the session does not read, registers nothing |
 | `entry(point, type_url)`, `entries(point=None)`, `(point, type_url) in registry` | One `Entry` (`NotFoundError` lists what is registered), every one sorted, and whether one is there |
 | `create(point, type_url, config=None, *, needs=None, where="")` | Validates `config` and builds the entry with the needs it declared. `ConfigError` for a need `needs` does not hold (`details["needs"]`), an invalid config (each problem a key path under `where`), or a build that does not keep the point's port |
 | `load(extensions)` | Loads each `Extension` that declares a point the session reads, in name order |
 | `close()` | Takes no more registrations. One made after is a `ConfigError` naming the module that made it |
 | `points()`, `failures()`, `serves(point)` | Every `Point` by name; every `Failure`; whether the session reads `point` |
 
-`scope` is the points the session reads (`None`: every point): a registration at any other is
-ignored, so an extension that serves two owners' points loads in a session of either.
+`scope` is the points the session reads (`None`: every point): a declaration of or a registration
+at any other is ignored, so an extension that serves two owners' points loads in a session of either.
 `schema_help` is where the host shows an entry's config schema, in its own words with
 `{type_url}` for the entry's; it is the `fix` of a config that is refused.
 
@@ -82,10 +82,13 @@ own type, with nothing built: a caller asks that object what the entry would do 
 depends on the config is a method of the config's type.
 
 **Owners.** A point under an origin's name (`acme.probe`) belongs to that origin whoever declared
-it first; any other belongs to whoever declared it first. An origin owns the type URLs whose root
+it first; any other belongs to whoever declared it first. A point the host declared itself, by calling
+`add_point`, is the host's whatever its name, and an extension that declares it is refused: a host
+leaves a component's points to that component's `register`. An origin owns the type URLs whose root
 segment is its own name (`acme` owns `acme.*`): when two extensions register one, the owner keeps
-it whichever loads first. Whoever took what another owns is quarantined whole. Code calling the
-registry directly is trusted as the owner.
+it whichever loads first. Whoever took what another owns is quarantined whole, and the extensions
+given with it load again without it, as if it had not been installed. Code calling the registry
+directly is trusted as the owner.
 
 **Quarantine.** An extension registers all or nothing: when its `register` raises, importing
 included, none of its entries or points stay, the failure is recorded, and the rest load. One that
@@ -113,7 +116,9 @@ only when the distribution declaring the entry point alone installs that package
 record lists the file Python would import as it, or, for an editable install, its `.pth` file lists
 the directory holding it (a `.pth` file with any line that is not a plain absolute directory shows
 nothing). Any other is refused unimported and recorded among the failures under
-`distribution:<name>`. One wheel installing several packages gives each its own origin.
+`distribution:<name>`, of every session whatever points it reads, and so is a distribution whose entry
+points cannot be read or are in the group's old name. One wheel installing several packages gives each
+its own origin.
 
 `installed_extensions()` lists them without loading any. `gnx.installed.distribution_of(package)` is
 the one distribution that installs a package by that rule, or `None`.
@@ -174,8 +179,9 @@ def read(path: str) -> tuple[Experiment, tuple[Probe, ...]]:
 - **`Config`** is the base of a config type: frozen, and a key it does not have is refused.
 - A **location** is a path, a folder or file inside an installed package
   (`importlib.resources.files("acme") / "kinds"`), or an open text stream, read as YAML.
-- A **YAML file** is its mapping. A **markdown file** is its frontmatter mapping with the text after
-  it, exactly as written, under the key `body`; with no frontmatter it is all body. A field takes it
+- A **YAML file** is its mapping; a key written twice in one is a `yaml_syntax` problem. A **markdown
+  file** is its frontmatter mapping with the text after it, exactly as written, under the key `body`,
+  which the frontmatter may not have; with no frontmatter it is all body. A field takes it
   by alias (`prompt: str = Field("", alias="body")`).
 - `load(model, location)` reads one document: nothing there is a `NotFoundError`, a folder a problem.
 - `load_each(model, *locations, key="name", name_from_file=False, suffixes=(".yaml", ".yml",
@@ -183,7 +189,9 @@ def read(path: str) -> tuple[Experiment, tuple[Probe, ...]]:
   problem naming both files; `name_from_file` fills `key` from the file's stem. One unreadable file
   hides nothing.
 - `Loader(source).merge(sections, locations, *, fix=None)` layers documents as tiers, later ones
-  winning: mappings merge key by key, anything else is replaced. Which files are tiers is the
+  winning: mappings merge key by key, anything else is replaced. A section with nothing under it
+  (`acme:`, null in YAML) sets nothing, so it does not undo an earlier tier; one that is anything else
+  but a mapping is a `wrong_shape` problem. Which files are tiers is the
   caller's to say, and so is a `fix` that names a command.
 - **Markers** on a model's top-level fields: `BesideFile()` resolves a relative path against the
   folder of the file that wrote it; `Accumulate()` keeps a list from every tier.

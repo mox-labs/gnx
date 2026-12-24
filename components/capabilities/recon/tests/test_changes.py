@@ -1,4 +1,4 @@
-"""Change detection through recon's surveys and streams (rulings C1-C7, and the owner's of
+"""Change detection through recon's surveys and streams (rulings C1-C7, and yzavyas's of
 2026-10-24 on what was told): what a spec change does, the rebaseline, the told index as a
 cache, the mission's key, the change table as a table, the plan's refusals and reports,
 deletes withheld, and a stream's windows told against their chain. The comparison's own

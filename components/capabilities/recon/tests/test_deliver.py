@@ -42,6 +42,7 @@ from recon.core.application.plan import build_plan
 from recon.core.domain.documents import ChangesSince
 from recon.extension import POINTS, Delivered, Delivery, Uses
 from recon.observe.application.schedules import offset_s
+from recon.observe.application.subscriptions import ChangeReader
 from recon.observe.domain.delivery import clean
 from recon.observe.domain.scheduling import ScheduleHost
 from tests.recon_fakes import FixedClock
@@ -277,6 +278,65 @@ class TestADeadline:
         assert 1 <= run.delivered < 10 and run.more and run.coalesced == 0
         on = mail.recon.observation.deliver("m").deliveries[0]
         assert on.delivered >= 1, "the rest are the next delivery's"
+
+    @pytest.fixture
+    def reads(self, monkeypatch: pytest.MonkeyPatch) -> Callable[[Mail, float], None]:
+        """Makes each read of a mail's change rows take so many seconds of its clock."""
+
+        def take(mail: Mail, seconds: float) -> None:
+            def slow(reader: ChangeReader, *args: Any, **kw: Any) -> Any:
+                mail.clock.sleep(seconds)
+                return read(reader, *args, **kw)
+
+            monkeypatch.setattr(ChangeReader, "read", slow)
+
+        read = ChangeReader.read
+        return take
+
+    def test_a_row_found_once_the_deadline_has_passed_waits_and_loses_no_attempt(
+        self, tmp_path: Path, reads: Callable[[Mail, float], None]
+    ) -> None:
+        """Regression: it was given with a millisecond to take it, and that attempt counted."""
+        _mission(tmp_path, {"attempts": 1})
+        recording = Recording()
+        mail = Mail(tmp_path, recording)
+        mail.survey(*_messages(1))
+        reads(mail, 40)
+        [run] = mail.recon.observation.deliver("m").deliveries
+        assert recording.given == []
+        assert (run.delivered, run.dead_lettered, run.failing, run.more) == (0, 0, None, True)
+        reads(mail, 0)
+        [run] = mail.recon.observation.deliver("m").deliveries
+        assert (run.delivered, run.more) == (1, False)
+
+    def test_what_a_long_count_reached_is_given_in_the_time_left_for_it(
+        self, tmp_path: Path, reads: Callable[[Mail, float], None]
+    ) -> None:
+        """Regression: rows were counted until the deadline, then given with a millisecond to
+        take them. Counting leaves time, and a count that ran past the deadline is not given."""
+        _mission(tmp_path, {"max_per_tick": 1, "deadline": 30.0})
+        times: list[float] = []
+
+        class Timed(Recording):
+            def deliver(self, *args: Any, timeout_s: float, **kw: Any) -> Delivered:
+                times.append(timeout_s)
+                return super().deliver(*args, timeout_s=timeout_s, **kw)
+
+        recording = Timed()
+        mail = Mail(tmp_path, recording)
+        mail.survey(*_messages(2500))
+        reads(mail, 14)
+        [run] = mail.recon.observation.deliver("m").deliveries
+        assert (run.delivered, run.coalesced, run.more) == (1, 0, True)
+        assert [d["kind"] for d in recording.given] == ["change"]
+        reads(mail, 6)
+        [run] = mail.recon.observation.deliver("m").deliveries
+        assert run.delivered == 1 and 0 < run.coalesced < 2498 and run.more
+        assert recording.given[-1]["count"] == run.coalesced
+        assert min(times) >= 1.0
+        reads(mail, 0)
+        [rest] = mail.recon.observation.deliver("m").deliveries
+        assert (run.coalesced + rest.coalesced, rest.more) == (2500 - 3, False)
 
     def test_a_command_that_hangs_is_stopped_at_its_timeout(self, tmp_path: Path) -> None:
         marker = tmp_path / "child.pid"
@@ -608,6 +668,29 @@ class TestAcksInADelivery:
         assert [w["kind"] for w in document.warnings] == ["delivery_failed"]
         assert document.warnings[0]["fix"] == "survey again"
 
+    def test_a_state_that_cannot_be_read_delivers_nothing_and_ends_no_other_delivery(
+        self, tmp_path: Path
+    ) -> None:
+        """Regression: every row kept was given again, and a failing row's attempts were lost."""
+        _mission(tmp_path, {})
+        file = tmp_path / ".recon" / "m" / "config.yaml"
+        mission = yaml.safe_load(file.read_text())
+        mission["subscriptions"].append({**mission["subscriptions"][0], "name": "other"})
+        file.write_text(yaml.safe_dump(mission))
+        recording = Recording()
+        mail = Mail(tmp_path, recording)
+        mail.survey(*_messages(1))
+        mail.recon.observation.deliver("m")
+        kept = tmp_path / ".recon" / "m" / "subscriptions" / "new.json"
+        kept.write_text(kept.read_text()[:-10])
+        mail.survey(*_messages(2))
+        recording.given.clear()
+        document = mail.recon.observation.deliver("m")
+        assert [(d["subscription"], d["key"]["id"]) for d in recording.given] == [("other", "m1")]
+        [warning] = document.warnings
+        assert (warning["kind"], warning["got"]) == ("delivery_failed", "new")
+        assert str(kept) in warning["message"] and "recon unsubscribe m new" in warning["fix"]
+
     def test_a_lost_mission_key_refuses_what_was_acked_and_says_how_to_start_again(
         self, tmp_path: Path
     ) -> None:
@@ -666,6 +749,12 @@ class TestThePlan:
                                "deliver": {"type": "command", **deliver}}],
         }  # fmt: skip
         return build_plan(mission, load_plugins(), {})
+
+    @pytest.mark.parametrize("key", ["timeout", "deadline"])
+    def test_a_time_no_timer_takes_is_refused_as_a_source_s_is(self, key: str) -> None:
+        """Regression: 1e12 planned, and every delivery then failed with an OverflowError."""
+        [problem] = self._plan({"command": "/bin/true", key: 1e12}).problems
+        assert (problem.path, problem.kind) == (f"subscriptions.0.deliver.{key}", "invalid_value")
 
     def test_a_command_as_a_list_is_refused_with_the_mcp_shape_to_write(self) -> None:
         """deliver: has an mcp stdio server's shape: the program as command:, its arguments

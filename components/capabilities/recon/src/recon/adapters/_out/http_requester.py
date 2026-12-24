@@ -861,9 +861,11 @@ def post(
         budget = _SendBudget(clock, timeout_s, None)
         return _timed(line, budget, request, lambda: _replied(line.client, request))
     except Exception as exc:
+        # The transport's own words are the wire's; any other error may quote the URL.
+        said = f": {exc}" if isinstance(exc, httpx2.TransportError) else ""
         raise CollectionError(
-            f"{parts.scheme}://{parts.netloc} did not answer: {type(exc).__name__}: {exc}",
-            kind="transient",
+            f"{parts.scheme}://{parts.netloc} did not answer: {type(exc).__name__}{said}",
+            kind="config" if isinstance(exc, httpx2.InvalidURL) else "transient",
         ) from exc
     finally:
         line.close()

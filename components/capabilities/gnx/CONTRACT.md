@@ -24,12 +24,14 @@ registry can be replaced with no edit outside gnx.
 **Guarantees.**
 
 - A registry knows no point its owner has not declared, and no point by name.
-- A point's entries keep its port and declare what it asks for, or are refused naming what is wrong.
-- An extension registers all or nothing. One that fails is recorded, and the rest load.
+- A point's entries keep its port and declare what it asks for, or are refused naming what is wrong;
+  so is a config type that lets an unknown key through.
+- An extension registers all or nothing. One that fails is recorded, and the rest load. One that
+  cannot be read, or is refused before it is loaded, is recorded in every session.
 - An extension is imported only by a session that reads a point it declares.
 - An origin keeps its own points and type URLs whatever loads first. A point whose name carries no
   package's (`component`) belongs to whoever declares it first: its owner declares it before
-  anything is discovered.
+  anything is discovered. A point the host declared itself is the host's, whatever its name.
 - After `close()` nothing is registered.
 
 **Failure behaviour.** A refusal is a `ConfigError` with a `fix`; a name nothing registered is a
@@ -43,8 +45,9 @@ reading of an old one.
 ## Typed configuration: `gnx.config`, `gnx.files`
 
 **Stability: public.** The decision it hides is where documents are read from and in what format.
-Every problem in every document is reported at once, in one `ConfigError`. Files are data:
-`yaml.safe_load` builds no objects and runs no code. YAML is held by `gnx.files` alone, so a
+Every problem in every document is reported at once, in one `ConfigError`, and nothing written is
+dropped unsaid: a key given twice is a problem. Files are data: the safe YAML loader builds no objects
+and runs no code. YAML is held by `gnx.files` alone, so a
 component that reads no document loads no file format.
 
 ## Problems and errors: `gnx.problems`, `gnx.errors`

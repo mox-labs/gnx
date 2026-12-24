@@ -34,8 +34,30 @@ agent runtime.
   `--json` where it was `null`.
 - **An extension waiting on a point is retried until nothing more loads**, where it was retried
   once: the point's owner may itself be waiting for another's.
+- **A `config` type registered must refuse an unknown key** (`extra="forbid"`, as `gnx.config.Config`
+  does): one that does not is refused, whichever host loads it.
+- **A point the host declares itself is the host's.** An extension that declares it is refused, where
+  it took the point, with a port of its own; a host leaves a component's points to that component.
 - `gnx --version` and `gnx.__version__` read the distribution that installs gnx as every component
   does, and say `0+unknown` when none does.
+
+### Fixed
+
+In what moved from matrix 0.12:
+
+- **A badly installed extension is said by every session**: one whose entry points cannot be read, or
+  are named with no point, was left out unsaid by a registry with a scope, which every tool's is.
+- **An entry never stays at a point that is gone.** When an extension was quarantined for taking
+  another's name, what others had registered at its points stayed (building it was a `KeyError`), and
+  what was registered at a point its owner took back was never held to the owner's port. The rest now
+  load again without it.
+- **A port may have attributes.** One with a property or an annotated attribute refused every class.
+- **A config section that is no mapping is a problem**: `acme: []`, `false`, `0` and `''` were read as
+  no settings, and one in a later file could end in a `TypeError`. A section with nothing under it
+  (`acme:`) no longer undoes what an earlier file set.
+- **A key written twice in a YAML mapping, and `body:` in a markdown file's frontmatter, are
+  problems.** The last one won, and the text after the frontmatter took the place of `body:`.
+- `Registry.add_point` declares no point outside the registry's scope.
 
 ## 0.3.1 — 2026-12-18
 

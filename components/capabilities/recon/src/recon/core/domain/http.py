@@ -125,6 +125,8 @@ def post_refusal(url: str) -> str | None:
     """Why recon sends no POST to ``url``, or None when it does: what is sent is a source's
     content, so it leaves this machine encrypted or not at all. Never quotes ``url``, which may
     hold a credential."""
+    if " " in url or not url.isprintable():  # which urlsplit drops, and the client refuses
+        return "it holds a space, a line break or another character no URL holds"
     try:
         parts = urlsplit(url)
         host = parts.hostname
