@@ -363,7 +363,7 @@ async def map_suites(
     if not subjects:
         raise SampleRefusedError(
             "the experiment has no test-suite subject to make a map for",
-            fix="give it a subject of kind test-suite",
+            fix="give it a subject of type test-suite",
         )
     if settings.timeout_s <= 0:
         raise SampleRefusedError(
@@ -404,7 +404,7 @@ async def sample(
     if not subjects:
         raise SampleRefusedError(
             "the experiment has no test-suite subject to sample mutants for",
-            fix="give it a subject of kind test-suite",
+            fix="give it a subject of type test-suite",
         )
     n, seed, timeout_s = settings.n, settings.seed, settings.timeout_s
     if n < 1:

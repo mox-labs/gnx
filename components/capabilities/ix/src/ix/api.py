@@ -20,11 +20,11 @@ if TYPE_CHECKING:
     from ix.domain.design import Design
     from ix.domain.experiment import Experiment
     from ix.domain.genre import Genres
-    from ix.domain.kind import Kinds
     from ix.domain.plan import Plan
     from ix.domain.problem import Validation
     from ix.domain.registration import Deviations, Registered
     from ix.domain.report import Report, Runs, Status
+    from ix.domain.types import Types
 
 type PathLike = str | os.PathLike[str]
 type Source = PathLike | Experiment
@@ -56,7 +56,7 @@ def validate(source: Source, *, base: PathLike | None = None) -> Validation:
 
 
 def resolve(source: Source, *, base: PathLike | None = None) -> Design:
-    """The design: the experiment plus everything its genre and its kinds supply, each value
+    """The design: the experiment plus everything its genre and its types supply, each value
     with its source. Raises :class:`InvalidExperimentError` when the experiment is invalid."""
     return _root().design(source, base=base)
 
@@ -81,7 +81,7 @@ def plan(
     ``trials_in_flight`` plans the run :func:`run` would carry out given the same width in
     place of the file's: the plan's ``order`` and digest are at that width, and
     ``Plan.overridden`` notes the change. It is refused as that run would refuse it: below 1
-    (:class:`UsageError`), and where the experiment's kinds, deciding metrics or genre
+    (:class:`UsageError`), and where the experiment's types, deciding metrics or genre
     forbid overlap (:class:`InvalidExperimentError`, problem ``trials_in_flight_refused``).
     A run that gives a verdict refuses the width as an override, so the run to try it is
     ``exploratory`` or ``dry_run``.
@@ -135,7 +135,7 @@ def run(
     records everything under ``<experiment directory>/.ix/runs/<run id>/``.
 
     Raises before anything starts: :class:`InvalidExperimentError`; :class:`ConfigError`
-    when a kind the experiment names has no adapter, or something it requires of this host
+    when an adapter the experiment names cannot be built, or something it requires of this host
     does not hold (:attr:`Plan.requirements` lists each beforehand, with whether it holds);
     :class:`UnregisteredError` when the experiment has no registration and neither
     ``exploratory`` nor ``dry_run`` is set. An exploratory run gives no verdict.
@@ -155,7 +155,7 @@ def run(
     ``trials_in_flight`` carries that many trials out at once in place of the file's width,
     noted in ``Report.overridden``; only with ``exploratory`` or ``dry_run`` (else
     :class:`UsageError`, as ``repeats`` is), at least 1 (else :class:`UsageError`), and
-    refused where the experiment's kinds, deciding metrics or genre forbid overlap
+    refused where the experiment's types, deciding metrics or genre forbid overlap
     (:class:`InvalidExperimentError`, problem ``trials_in_flight_refused``).
     ``Report.best_case`` says when the run is too small for even every trial passing to
     show a pass rate's threshold. ``run_id`` names the run (letters, digits, ``.``, ``_``
@@ -262,10 +262,10 @@ def genres(lab: PathLike | None = None) -> Genres:
     return _root().genres(lab)
 
 
-def kinds(lab: PathLike | None = None) -> Kinds:
-    """The installed subject kinds, probe kinds, sensors and environment kinds, plus those
-    in ``<lab>/kinds``. Refused kind files are in ``Kinds.rejected``."""
-    return _root().kinds(lab)
+def types() -> Types:
+    """The types of subject, probe, sensor and environment an experiment may name, each with its
+    config and its spec, and why any of them cannot be used here."""
+    return _root().types()
 
 
 def configure_telemetry() -> Telemetry:
@@ -283,5 +283,5 @@ def configure_telemetry() -> Telemetry:
 def skill(reference: str | None = None) -> str:
     """The skill an agent reads (what ix is for, a working example, the commands, the exit
     codes), or one of the references it lists; both generated from the installed genres and
-    kinds. Raises :class:`~ix.UsageError` for a reference that does not exist."""
+    types. Raises :class:`~ix.UsageError` for a reference that does not exist."""
     return _root().skill(reference)

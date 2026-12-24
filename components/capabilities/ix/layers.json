@@ -19,7 +19,6 @@
         "src/ix/domain/facets.py",
         "src/ix/domain/genre.py",
         "src/ix/domain/intervals.py",
-        "src/ix/domain/kind.py",
         "src/ix/domain/placeholders.py",
         "src/ix/domain/plan.py",
         "src/ix/domain/problem.py",
@@ -29,6 +28,7 @@
         "src/ix/domain/run.py",
         "src/ix/domain/schema.py",
         "src/ix/domain/summaries.py",
+        "src/ix/domain/types.py",
         "src/ix/domain/validation.py"
       ],
       "allow": [
@@ -143,6 +143,7 @@
         "dataclasses",
         "typing",
         "pydantic",
+        "gnx.config",
         "matrix",
         "ix.domain"
       ],
@@ -156,17 +157,7 @@
         "asyncio, matrix": "type-only: a Launcher starts an asyncio subprocess, and Runtimes answers with matrix's AgentCapabilities, which ix does not wrap",
         "nothing else": "the contract declares; it implements nothing and wires nothing",
         "dataclasses": "the records a mutant source returns (Mutation, Mutations, Unmade) are frozen dataclasses: the point is ix's, so its records are the contract's, not the domain's",
-        "pydantic": "the published facet InspectScores names one tool's scores, so its record is the contract's and not the domain's, and its schema key is a field's alias"
-      }
-    },
-    {
-      "name": "builtin_data",
-      "files": [
-        "src/ix/builtin/**/*.py"
-      ],
-      "allow": [],
-      "why": {
-        "nothing": "packages that hold the genre and kind YAML for the ix.genre and ix.kind entry points; importing one runs its __init__ (SECURITY.md), so it runs nothing"
+        "pydantic, gnx.config": "the published facet InspectScores names one tool's scores, so its record is the contract's and not the domain's; Feedback is part of what a probe asks a respondent, and of a probe's config"
       }
     },
     {
@@ -185,7 +176,6 @@
         "src/ix/adapters/_out/fuzz/*.py",
         "src/ix/adapters/_out/inspect_samples.py",
         "src/ix/adapters/_out/k6_load.py",
-        "src/ix/adapters/_out/options.py",
         "src/ix/adapters/_out/processes.py",
         "src/ix/adapters/_out/provenance.py",
         "src/ix/adapters/_out/python_checks.py",
@@ -239,6 +229,7 @@
         "time",
         "typing",
         "pydantic",
+        "gnx.config",
         "gnx.problems",
         "ix.extension",
         "ix.adapters._out.mutation"
@@ -251,7 +242,7 @@
         "cosmic_ray"
       ],
       "why": {
-        "stdlib, pydantic, gnx.problems, ix.extension": "the mutation kit stays liftable (ruling R8): it imports the published extension contract, pydantic for its records, the problem a review returns, the standard library and itself, nothing else of ix, so it could be a package of its own with no edit but the package's name",
+        "stdlib, pydantic, gnx.config, gnx.problems, ix.extension": "the mutation kit stays liftable (ruling R8): it imports the published extension contract, pydantic and the closed config base for its records, the problem a review returns, the standard library and itself, nothing else of ix, so it could be a package of its own with no edit but the package's name",
         "subprocess, shutil, tempfile": "the copy of the tree each trial runs in, and the quick check that the suite's Python has coverage.py",
         "random": "the seeded sample of the population",
         "forbid coverage, cosmic_ray": "coverage.py runs in the suite's interpreter (scripts/read_coverage.py), never in ix's; a mutant source is a package of its own at the ix.mutant-source point"

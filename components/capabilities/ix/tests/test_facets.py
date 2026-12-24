@@ -6,7 +6,7 @@ from __future__ import annotations
 import pytest
 from pydantic import ValidationError
 
-from ix.adapters._out.mutation import Outcome
+from ix.adapters._out.mutation.suite import Outcome
 from ix.extension import FACETS, Facet, Response, Usage
 
 EVERY: list[type[Facet]] = [*FACETS.values(), Outcome]

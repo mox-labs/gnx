@@ -168,5 +168,5 @@ the `deadline` it sets are kept.
 ix cannot see state your code keeps elsewhere: a database, a file outside the project, a service it
 calls. Where there is some, the limit is not to be relied on.
 
-Next: [genres](../reference/genres.md) for what `fuzz` asks of an experiment, [kinds](../reference/kinds.md)
+Next: [genres](../reference/genres.md) for what `fuzz` asks of an experiment, [types](../reference/types.md)
 for the probes, and `ix --skill -r fuzzing`.

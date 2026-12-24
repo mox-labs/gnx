@@ -375,7 +375,7 @@ class Experiment(Record):
     seed: int | None = Field(default=None, ge=0)
     #: How many trials a run carries out at once: 1, one at a time, unless written. A
     #: condition of the run, so it is in the plan's digest; writing 1 digests as leaving it
-    #: out. Above 1 is refused where a kind, a deciding metric or the genre forbids overlap.
+    #: out. Above 1 is refused where a type, a deciding metric or the genre forbids overlap.
     trials_in_flight: int = Field(default=1, ge=1)
 
     @model_validator(mode="before")

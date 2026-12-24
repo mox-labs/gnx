@@ -4,98 +4,118 @@ from __future__ import annotations
 
 import asyncio
 import os
-from collections.abc import Mapping
 from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
 
+from gnx.config import Config
+from pydantic import Field
+
 from ix.adapters._out.processes import answers, is_up, startable, wait_ready
-from ix.domain.kind import seconds
-from ix.domain.ports import StoodIn
-from ix.domain.run import HarnessError
+from ix.extension import (
+    Command,
+    Duration,
+    HarnessError,
+    StoodIn,
+    Text,
+)
 
 if TYPE_CHECKING:
-    from ix.domain.experiment import EnvironmentConfig
-    from ix.domain.ports import Requirement, Scope
-    from ix.domain.run import Bindings
-    from ix.extension import Launcher
+    from ix.extension import Bindings, Launcher, Requirement, Scope
 
 
 class NoEnvironment:
     """Nothing to bring up; and so its own stand-in in a dry run."""
 
-    async def up(self, environment: EnvironmentConfig, *, base: str, scope: Scope) -> Bindings:
+    async def up(self, *, base: str, scope: Scope) -> Bindings:
         return {}
 
-    def stand_in(self, options: Mapping[str, Any]) -> StoodIn:
-        return StoodIn(options=options)
+    def stand_in(self) -> StoodIn:
+        return StoodIn()
 
     async def lost(self, bindings: Bindings) -> str | None:
         return None
 
 
+class ServiceConfig(Config):
+    """One program a ``process`` environment starts."""
+
+    command: Command = Field(description="the program and its arguments")
+    url: str | None = Field(default=None, description="where the program listens once it is up")
+    ready: str | None = Field(
+        default=None,
+        description="a URL that answers when the program is ready; without one, it is up once "
+        "it has started",
+    )
+    cwd: str = Field(
+        default=".", description="the directory to start it in, relative to the experiment"
+    )
+    env: dict[str, Text] = Field(default={}, description="environment variables to add")
+    startup_timeout: Duration = Field(
+        default=30.0,
+        description="how long it has to come up; one that is not up in time fails the run",
+    )
+
+
+class ProcessesConfig(Config):
+    """The ``process`` environment's options."""
+
+    services: dict[str, ServiceConfig] = Field(
+        description="each program by the name a subject or a probe binds it under "
+        "({<name>.url}): where it listens, and the URL that says it is up"
+    )
+
+
 class ProcessEnvironment:
     """Programs started before the trials and stopped when the run ends.
 
-    Option ``services``: name to ``{command, url, ready, cwd, env, startup_timeout}``. Each
-    is started in order and waited for; its stop is deferred with the run, so it comes down
-    however the run ends. A service that does not come up, or that is found down between
-    trials, fails the run: nothing measured without it would mean what the experiment says.
+    Each of the ``services`` is started in order and waited for; its stop is deferred with the
+    run, so it comes down however the run ends. A service that does not come up, or that is
+    found down between trials, fails the run: nothing measured without it would mean what the
+    experiment says.
 
-    Each service is bound with where it listens, its ``url`` (or, without one, the address
-    of its ``ready`` URL), as ``host``, ``port`` and ``url``, which a subject or a probe names
-    as ``{<service>.url}``.
+    Each is bound with where it listens, its ``url`` (or, without one, the address of its
+    ``ready`` URL), as ``host``, ``port`` and ``url``, which a subject or a probe names as
+    ``{<service>.url}``. A :class:`~ix.extension.Preflight`: each program can be started here.
     """
 
-    def __init__(self, launcher: Launcher) -> None:
+    def __init__(self, config: ProcessesConfig, launcher: Launcher) -> None:
+        self._config = config
         self._launcher = launcher
         #: Each process started, by pid: whether it is still up is asked of the process
         #: itself, never of a pid the system may have given to another since.
         self._started: dict[int, asyncio.subprocess.Process] = {}
 
-    def requirements(self, options: Mapping[str, Any], *, base: str) -> list[Requirement]:
-        """That each service's program can be started here."""
-        services = options.get("services")
-        found: list[Requirement] = []
-        for service in services.values() if isinstance(services, Mapping) else ():
-            command = service.get("command") if isinstance(service, Mapping) else None
-            if isinstance(command, list | tuple) and command:
-                program = startable(str(command[0]), base=base, cwd=str(service["cwd"]))
-                if program is not None:
-                    found.append(program)
-        return found
+    def requirements(self, *, base: str) -> list[Requirement]:
+        programs = [
+            startable(service.command[0], base=base, cwd=service.cwd)
+            for service in self._config.services.values()
+        ]
+        return [program for program in programs if program is not None]
 
-    async def up(self, environment: EnvironmentConfig, *, base: str, scope: Scope) -> Bindings:
+    async def up(self, *, base: str, scope: Scope) -> Bindings:
         bindings: Bindings = {}
-        for name, service in environment.options["services"].items():
-            command = [str(part) for part in service["command"]]
-            ready = service.get("ready")
-            timeout_s = seconds(service["startup_timeout"])
-            if timeout_s is None:
-                raise HarnessError(
-                    "option",
-                    f"service {name}: startup_timeout {service['startup_timeout']!r} is not a "
-                    "duration",
-                )
+        for name, service in self._config.services.items():
+            ready, timeout_s = service.ready, service.startup_timeout
             if ready and await is_up(ready=ready):
                 raise HarnessError(
                     "address_in_use",
                     f"{ready} already answers before service {name} was started",
                 )
-            added = {key: str(value) for key, value in (service.get("env") or {}).items()}
             try:
                 process = await self._launcher.start(
-                    command,
-                    cwd=str(Path(base, service["cwd"])),
-                    env={**os.environ, **added},
+                    service.command,
+                    cwd=str(Path(base, service.cwd)),
+                    env={**os.environ, **service.env},
                     stdin=asyncio.subprocess.DEVNULL,
                     stdout=asyncio.subprocess.DEVNULL,
                     stderr=asyncio.subprocess.DEVNULL,
                 )
             except OSError as error:
                 raise HarnessError(
-                    "not_started", f"service {name}: {command[0]!r} could not be started: {error}"
+                    "not_started",
+                    f"service {name}: {service.command[0]!r} could not be started: {error}",
                 ) from error
             scope.defer(partial(self._launcher.stop, process))
             self._started[process.pid] = process
@@ -112,7 +132,7 @@ class ProcessEnvironment:
                 )
             bindings[name] = {
                 "pid": process.pid,
-                **address(service.get("url") or ready),
+                **address(service.url or ready),
                 **({"ready": ready} if ready else {}),
             }
         return bindings

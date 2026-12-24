@@ -38,21 +38,24 @@ import subprocess
 import tempfile
 from collections.abc import Mapping
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Annotated, Any, Literal
+
+from gnx.config import Config
+from pydantic import Field
 
 from ix.adapters._out.processes import startable
-from ix.domain.kind import duration_of
-from ix.domain.placeholders import placeholders
-from ix.domain.ports import Requirement
-from ix.domain.run import HarnessError
+from ix.extension import (
+    Duration,
+    Files,
+    HarnessError,
+    Requirement,
+    Text,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
-    from ix.domain.experiment import EnvironmentConfig
-    from ix.domain.ports import Scope
-    from ix.domain.run import Bindings
-    from ix.extension import Launcher
+    from ix.extension import Bindings, Launcher, Scope
 
 #: How long a docker command other than ``up`` and ``down`` may take.
 COMMAND_TIMEOUT_S = 60.0
@@ -153,17 +156,49 @@ def _binding(row: Mapping[str, Any]) -> dict[str, Any]:
     return found
 
 
+class ComposeConfig(Config):
+    """The ``compose`` environment's options."""
+
+    file: Annotated[str, Files()] = Field(
+        description="the compose file, relative to the experiment"
+    )
+    project: str | None = Field(
+        default=None,
+        description="the project name; one named for the run when absent, so two runs never "
+        "share one and a stack a killed run left is swept. A project named here that already "
+        "has containers is refused",
+    )
+    services: tuple[Text, ...] = Field(
+        default=(), description="the services to bring up; all of the file's when absent"
+    )
+    wait_timeout: Duration = Field(
+        default=120.0,
+        description="how long the services have to be running, and healthy where they declare a "
+        "healthcheck",
+    )
+    profiles: tuple[Text, ...] = Field(default=(), description="compose profiles to enable")
+    env_file: Annotated[str | None, Files()] = Field(
+        default=None,
+        description="a file of variables compose substitutes into the file, relative to the "
+        "experiment",
+    )
+    build: bool = Field(
+        default=False, description="build the services' images before bringing them up"
+    )
+    pull: Literal["always", "missing", "never"] | None = Field(
+        default=None,
+        description="when to pull the services' images; left out, each service's own "
+        "pull_policy in the file decides",
+    )
+
+
 class ComposeEnvironment:
-    """A docker compose project, up for the run: see the module docstring.
+    """A docker compose project, up for the run: see the module docstring. A
+    :class:`~ix.extension.Preflight` (docker, its daemon, compose, the file) and a
+    :class:`~ix.extension.Liveness`."""
 
-    Options: ``file`` (the compose file, relative to the experiment), ``project``,
-    ``services`` (all of the file's when absent), ``wait_timeout`` (120s), ``profiles``,
-    ``env_file``, ``build`` (build images first) and ``pull`` (``always``, ``missing`` or
-    ``never``). A :class:`~ix.domain.ports.Preflight` (docker, its daemon, compose, the file)
-    and a :class:`~ix.domain.ports.Liveness`.
-    """
-
-    def __init__(self, launcher: Launcher, binary: str = "docker") -> None:
+    def __init__(self, config: ComposeConfig, launcher: Launcher, binary: str = "docker") -> None:
+        self._config = config
         self._launcher = launcher
         self._binary = binary
         #: ``docker compose -f <file> -p <project> ...``, once ``up`` has named the project.
@@ -173,7 +208,7 @@ class ComposeEnvironment:
 
     # --- before anything starts ---
 
-    def requirements(self, options: Mapping[str, Any], *, base: str) -> list[Requirement]:
+    def requirements(self, *, base: str) -> list[Requirement]:
         """docker on PATH, its daemon answering, compose installed, and the files the
         options name there."""
         found: list[Requirement] = []
@@ -196,14 +231,13 @@ class ComposeEnvironment:
                     fix="install the compose plugin (docker compose version should answer)",
                 )
             )
-        for key in ("file", "env_file"):
-            named = options.get(key)
-            if isinstance(named, str) and named and not placeholders(named):
+        for what, named in (("file", self._config.file), ("env file", self._config.env_file)):
+            if named:
                 at = Path(base, named)
                 there = at.is_file()
                 found.append(
                     Requirement(
-                        need=f"the compose {key.replace('_', ' ')} {named!r} is there",
+                        need=f"the compose {what} {named!r} is there",
                         holds=there,
                         why="" if there else f"{named!r} is not a file at {at}",
                         fix=""
@@ -230,11 +264,11 @@ class ComposeEnvironment:
 
     # --- the run ---
 
-    async def up(self, environment: EnvironmentConfig, *, base: str, scope: Scope) -> Bindings:
-        options = environment.options
-        file = str(Path(base, str(options["file"])).resolve())
-        named = options.get("project")
-        project = str(named) if named else _project(scope.run_id)
+    async def up(self, *, base: str, scope: Scope) -> Bindings:
+        config = self._config
+        file = str(Path(base, config.file).resolve())
+        named = config.project
+        project = named or _project(scope.run_id)
         compose = [self._binary, "compose", "-f", file]
         if not named:
             self._owned = ownership_file(project)
@@ -246,10 +280,10 @@ class ComposeEnvironment:
             )
             compose += ["-f", str(self._owned)]
         compose += ["-p", project]
-        for profile in options.get("profiles") or ():
-            compose += ["--profile", str(profile)]
-        if options.get("env_file"):
-            compose += ["--env-file", str(Path(base, str(options["env_file"])))]
+        for profile in config.profiles:
+            compose += ["--profile", profile]
+        if config.env_file:
+            compose += ["--env-file", str(Path(base, config.env_file))]
         if named:
             await self._refuse_taken(compose, project)
         else:
@@ -257,16 +291,13 @@ class ComposeEnvironment:
         self._compose = compose
         # Before up: a stack that comes up in part, or whose up is cancelled, comes down.
         scope.defer(self._down)
-        try:
-            wait_s = duration_of(options, "wait_timeout")
-        except ValueError as error:
-            raise HarnessError("option", str(error)) from error
+        wait_s = config.wait_timeout
         argv = [*compose, "up", "-d", "--wait", "--wait-timeout", str(math.ceil(wait_s))]
-        if options["build"]:
+        if config.build:
             argv.append("--build")
-        if options.get("pull"):
-            argv += ["--pull", str(options["pull"])]
-        argv += [str(service) for service in options.get("services") or ()]
+        if config.pull:
+            argv += ["--pull", config.pull]
+        argv += config.services
         code, _, said = await self._run(argv, timeout_s=wait_s + COMMAND_TIMEOUT_S)
         if code != 0:
             raise HarnessError(

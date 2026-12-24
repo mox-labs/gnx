@@ -26,13 +26,22 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
 
 import matrix
 import pytest
 import yaml
 from click.testing import CliRunner
-from ix_fakes import LOG, FakeSubject, FakeTiming, experiment, fake_registry
+from ix_fakes import (
+    LOG,
+    FakeSubject,
+    FakeTiming,
+    experiment,
+    fake_registry,
+    load,
+    shipped,
+    shipped_types,
+)
 from matrix import (
     TASK,
     Context,
@@ -51,22 +60,23 @@ import ix
 from ix.adapters._in.cli import main
 from ix.adapters._in.matrix_components import COMPOSITION, NEED
 from ix.adapters._out import matrix_runs
-from ix.adapters._out.agent_sensors import FunctionTestSensor, OutcomeSensor
 from ix.adapters._out.environments import NoEnvironment
-from ix.adapters._out.matrix_process import MatrixLauncher
 from ix.application import running
 from ix.composition import Root
+from ix.composition.entry_point import register
 from ix.composition.settings import IxSettings
 from ix.domain import schema
+from ix.domain.facets import Load
 from ix.domain.report import report as build_report
 from ix.domain.run import HarnessError, Interaction, Reading, Target
+from ix.extension import POINTS, Metric, Response, SensorSpec
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator, Mapping, Sequence
 
     from gnx.problems import Problem
+    from gnx.registry import Registry
 
-    from ix.domain.kind import Kinds
     from ix.domain.ports import Environment, Probe
     from ix.domain.run import Trial
 
@@ -90,27 +100,33 @@ class _Answering:
     matrix as a runtime records one and labelled by the trial's seed, with seeded waits
     between them: the sessions of trials in flight interleave."""
 
-    def budget_s(self, options: Mapping[str, Any]) -> float | None:
+    def budget_s(self) -> float | None:
         return 30.0
 
-    async def apply(
-        self, options: Mapping[str, Any], target: Target, *, seed: int
-    ) -> Mapping[str, Mapping[str, Any]]:
+    async def apply(self, target: Target, *, seed: int) -> Mapping[str, Load]:
         wait = random.Random(seed)
         for turn in range(2):
             await asyncio.sleep(wait.uniform(0, 0.01))
             record_session(Session(port="agent-runtime", agent=f"{seed}/{turn}", sent=digest(seed)))
-        return {"load": {}}
+        return {"load": load()}
 
 
-def _kit(probe: Probe) -> running.Kit:
-    return running.Kit(
-        subjects={schema.url("subject", "process"): FakeSubject()},
-        probes={schema.url("probe", "http-load"): probe},
-        sensors={schema.url("sensor", "timing"): FakeTiming()},
-        environments={},
-        clock_ns=lambda: 0,
-    )
+def _kit(probe: Probe, subject: Any = None, **changes: Any) -> running.Kit:
+    """A kit whose every trial is given ``probe``, and ``subject`` or a fake of its own."""
+
+    def build(name: str, config: Any) -> Any:
+        if name == schema.url("probe", "http-load"):
+            return probe
+        return FakeSubject(config) if subject is None else subject
+
+    given: dict[str, Any] = {
+        "types": shipped_types().types,
+        "build": build,
+        "clock_ns": lambda: 0,
+        "sensors": {schema.url("sensor", "timing"): FakeTiming()},
+        **changes,
+    }
+    return running.Kit(**given)
 
 
 class TestEachTrialNamesItsOwnSessions:
@@ -181,7 +197,7 @@ class TestEachTrialNamesItsOwnSessions:
 
 def _canned(tmp_path: Path, **changes: Any) -> Path:
     """An ``evaluate`` of an agent on matrix's mock runtime, every reply canned: it calls no
-    model, and every kind it uses allows overlap."""
+    model, and every type it uses allows overlap."""
     data: dict[str, Any] = {
         "name": "canned",
         "question": "Does the reply start with BANANA?",
@@ -204,8 +220,9 @@ def _canned(tmp_path: Path, **changes: Any) -> Path:
     return folder
 
 
-def _root() -> Root:
-    return Root(settings=matrix.Config[IxSettings](client=IxSettings()))
+def _root(registry: Registry | None = None) -> Root:
+    settings = matrix.Config[IxSettings](client=IxSettings())
+    return Root(registry=registry or shipped(), settings=settings)
 
 
 class TestTheWidthIsAConditionOfTheRun:
@@ -352,21 +369,34 @@ def _refusal_at(found: ix.Validation, width: int) -> Problem:
     return refused
 
 
+def _waiting(*, contended: bool) -> Registry:
+    """What ix ships, and a lab's sensor of a time that its registration says is ``contended``,
+    or not."""
+    registry = matrix.default_registry(discover=False)
+    register(registry)
+    wait = Metric(name="wait", unit="ms", direction="lower", shape="scalar", contended=contended)
+    registry.register(
+        POINTS["sensor"], "lab.v1.sensor.waiting", FakeTiming,
+        declares=SensorSpec(overlap="allowed", needs=("response",), metrics=(wait,)),
+    )  # fmt: skip
+    return registry
+
+
 class TestOverlapIsRefusedWhereItWouldConfound:
-    """X5: a width above one is a validation problem, never a clamp, when a kind in use is
+    """X5: a width above one is a validation problem, never a clamp, when a type in use is
     ``overlap: forbidden``, a deciding metric is ``contended`` or the genre forbids it; its fix
     names each and says ``trials_in_flight: 1``."""
 
-    def test_shared_kinds_and_uncontended_decisions_may_overlap(self, tmp_path: Path) -> None:
+    def test_shared_types_and_uncontended_decisions_may_overlap(self, tmp_path: Path) -> None:
         found = ix.validate(_canned(tmp_path, trials_in_flight=4))
         assert found.valid and found.warnings == ()
 
-    def test_each_kind_that_forbids_overlap_and_contended_decision_is_named(
+    def test_each_type_that_forbids_overlap_and_contended_decision_is_named(
         self, write_experiment: Write
     ) -> None:
         file = write_experiment(experiment(trials_in_flight=2))
         refused = _refusal(ix.validate(file))
-        for named in ("subject kind process", "probe kind http-load", "sensor timing",
+        for named in ("subject process", "probe http-load", "sensor timing",
                       "latency (primary)"):  # fmt: skip
             assert named in refused.message, named
             assert named.split(" (")[0].rsplit(" ", 1)[-1] in refused.fix
@@ -406,54 +436,40 @@ class TestOverlapIsRefusedWhereItWouldConfound:
         closed (review, ixian): an experiment registered at width 2 on a metric its sensor
         then declares contended is refused when it is run, gated or not, though its
         registration holds nothing that changed."""
-        sensor = {
-            "name": "lab.v1.sensor.waiting", "summary": "How long the reply took.",
-            "needs": ["response"], "overlap": "allowed",
-            "metrics": [{"name": "wait", "unit": "ms", "direction": "lower", "shape": "scalar"}],
-        }  # fmt: skip
         folder = _canned(
             tmp_path, primary={"metric": "wait"}, threshold={"op": "<=", "value": 1000},
             metrics=["text_matched"], trials_in_flight=2,
         )  # fmt: skip
-        (folder / "kinds").mkdir()
-        (folder / "kinds" / "waiting.yaml").write_text(yaml.safe_dump(sensor))
-        assert ix.validate(folder).valid
-        ix.register(folder)
-        sensor["metrics"][0]["contended"] = True  # type: ignore[index]
-        (folder / "kinds" / "waiting.yaml").write_text(yaml.safe_dump(sensor))
+        before = _root(_waiting(contended=False))
+        assert before.validate(folder).valid
+        before.register(folder)
         assert "contended" not in (folder / "experiment.registration.json").read_text()
         for exploratory in (False, True):
             with pytest.raises(ix.InvalidExperimentError) as refused:
-                _root().run(folder, exploratory=exploratory)
-            (problem,) = [p for p in refused.value.problems if p.kind != "kind_unimplemented"]
+                _root(_waiting(contended=True)).run(folder, exploratory=exploratory)
+            (problem,) = refused.value.problems
             assert problem.kind == "trials_in_flight_refused"
             assert "wait (primary) is contended" in problem.message
 
-    def test_a_third_partys_kind_declares_both_as_a_built_in_does(self, tmp_path: Path) -> None:
-        """ACES, extensible: a kind file of a lab (read as a package's ``ix.kind`` files
-        are) declares ``overlap`` and ``contended`` and is held to them; one that says
-        nothing of its overlap forbids it."""
-        sensor = {
-            "name": "lab.v1.sensor.waiting", "summary": "How long the reply took.",
-            "needs": ["response"], "overlap": "allowed",
-            "metrics": [{"name": "wait", "unit": "ms", "direction": "lower",
-                         "shape": "scalar", "contended": True}],
-        }  # fmt: skip
-        silent = {**sensor, "name": "lab.v1.sensor.silent", "overlap": None}
-        silent = {key: value for key, value in silent.items() if value is not None}
-        silent["metrics"] = [{"name": "quiet", "direction": "lower", "shape": "scalar"}]
+    def test_a_third_partys_sensor_declares_both_as_a_built_in_does(self, tmp_path: Path) -> None:
+        """ACES, extensible: a package's sensor declares ``overlap`` and ``contended`` and is
+        held to them; one that says nothing of its overlap forbids it."""
+        registry = _waiting(contended=True)
+        registry.register(
+            POINTS["sensor"], "lab.v1.sensor.silent", FakeTiming,
+            declares=SensorSpec(
+                needs=("response",),
+                metrics=(Metric(name="quiet", direction="lower", shape="scalar"),),
+            ),
+        )  # fmt: skip
+        root = _root(registry)
         folder = _canned(tmp_path, metrics=["wait"], trials_in_flight=2)
-        (folder / "kinds").mkdir()
-        (folder / "kinds" / "waiting.yaml").write_text(yaml.safe_dump(sensor))
-        (folder / "kinds" / "silent.yaml").write_text(yaml.safe_dump(silent))
-        found = ix.validate(folder)
+        found = root.validate(folder)
         assert found.valid
-        warned = [w for w in found.warnings if w.kind.startswith("trials_in_flight")]
-        assert [(w.kind, "wait" in w.message) for w in warned] == [
-            ("trials_in_flight_contended", True)
-        ]  # and kind_unimplemented: a declaration with no adapter here
+        (warned,) = found.warnings
+        assert warned.kind == "trials_in_flight_contended" and "wait" in warned.message
         _canned(tmp_path, metrics=["wait", "quiet"], trials_in_flight=2)
-        assert "sensor lab.v1.sensor.silent" in _refusal(ix.validate(folder)).message
+        assert "sensor lab.v1.sensor.silent" in _refusal(root.validate(folder)).message
 
     def test_the_command_lines_width_is_held_to_the_same_rule(
         self, write_experiment: Write
@@ -511,7 +527,7 @@ class _Subject:
         self.fails = fails
 
     @asynccontextmanager
-    async def reach(self, name: str, subject: Any, *, base: str) -> AsyncIterator[Target]:
+    async def reach(self, name: str, *, base: str) -> AsyncIterator[Target]:
         self.holding += 1
         self.most = max(self.most, self.holding)
         target = Target(subject=name)
@@ -531,7 +547,7 @@ class _Stuck:
     """A sensor whose watch never begins and never looks at the stop flag: a stop is not
     honoured, so matrix cuts the trials off after its grace."""
 
-    def watch(self, target: Target, options: Any) -> Any:
+    def watch(self, target: Target) -> Any:
         @asynccontextmanager
         async def watching() -> AsyncIterator[dict[str, Any]]:
             await asyncio.Event().wait()
@@ -539,7 +555,7 @@ class _Stuck:
 
         return watching()
 
-    async def sense(self, interaction: Any, *, truth: Any, options: Any) -> Any:
+    async def sense(self, interaction: Any, *, truth: Any) -> Any:
         return {}
 
 
@@ -553,19 +569,17 @@ class _Probe:
         self.held = held
         self.hold = asyncio.Event()
 
-    def budget_s(self, options: Mapping[str, Any]) -> float | None:
+    def budget_s(self) -> float | None:
         return 30.0
 
-    async def apply(
-        self, options: Mapping[str, Any], target: Target, *, seed: int
-    ) -> Mapping[str, Mapping[str, Any]]:
+    async def apply(self, target: Target, *, seed: int) -> Mapping[str, Load]:
         seq = self.seqs[seed]
         target.facets["seq"] = seq
         self.log.append(("applying", seq))
         await asyncio.sleep(random.Random(seed).uniform(0, 0.01))
         if seq in self.held:
             await self.hold.wait()
-        return {"load": {"seq": seq}}
+        return {"load": load()}
 
 
 class _Live:
@@ -578,7 +592,7 @@ class _Live:
         self.hang = hang
         self.checks = 0
 
-    async def up(self, environment: Any, *, base: str, scope: Any) -> Any:
+    async def up(self, *, base: str, scope: Any) -> Any:
         return {}
 
     async def lost(self, bindings: Any) -> str | None:
@@ -612,11 +626,10 @@ class _Dispatch:
         return dataclasses.replace(setup, design=widened), prepared.trials
 
     def kit(self, probe: _Probe, environment: Environment, timeout_s: float = 30.0) -> running.Kit:
-        return running.Kit(
-            subjects={schema.url("subject", "process"): self.subject},
-            probes={schema.url("probe", "http-load"): probe},
-            sensors={schema.url("sensor", "timing"): FakeTiming()},
-            environments={schema.url("environment", "none"): environment},
+        return _kit(
+            probe,
+            self.subject,
+            environment=environment,
             clock_ns=time.monotonic_ns,
             liveness_timeout_s=timeout_s,
         )
@@ -955,11 +968,11 @@ class _Judging:
         self.reading = 0
         self.most = 0
 
-    def watch(self, target: Target, options: Mapping[str, Any]) -> None:
+    def watch(self, target: Target) -> None:
         return None
 
     async def sense(
-        self, interaction: Interaction, *, truth: Mapping[str, Any], options: Mapping[str, Any]
+        self, interaction: Interaction, *, truth: Mapping[str, Any]
     ) -> Mapping[str, Any]:
         self.reading += 1
         self.most = max(self.most, self.reading)
@@ -974,10 +987,10 @@ class _Judging:
 
 
 def _sensed(
-    write: Write, width: int, overlap: str, builtin: Kinds
+    write: Write, width: int, overlap: Literal["allowed", "forbidden"]
 ) -> tuple[list[Reading], tuple[Session, ...], _Judging]:
     """Sense eight interactions, given in reverse, at ``width``, inside a matrix run (so its
-    scope is Recorded), with the timing sensor's kind declaring ``overlap``."""
+    scope is Recorded), with the timing sensor declaring ``overlap``."""
     prepared = _prepared(write(experiment()))
     setup = running.setup_of(prepared.manifest)
     setup = dataclasses.replace(
@@ -989,13 +1002,10 @@ def _sensed(
                     duration_ns=0)
         for t in reversed(trials)
     ]  # fmt: skip
-    timing = builtin.kinds[schema.url("sensor", "timing")]
+    timing = shipped_types().types[schema.url("sensor", "timing")]
+    timing = dataclasses.replace(timing, spec=timing.spec.model_copy(update={"overlap": overlap}))
     sensor = _Judging()
-    kit = dataclasses.replace(
-        _kit(_Answering()),
-        sensors={timing.name: sensor},
-        kinds={timing.name: timing.model_copy(update={"overlap": overlap})},
-    )
+    kit = _kit(_Answering(), sensors={timing.name: sensor}, types={timing.name: timing})
     found: list[Reading] = []
 
     class _Sense:
@@ -1013,12 +1023,12 @@ def _sensed(
 
 class TestSensing:
     def test_readings_are_taken_side_by_side_each_naming_its_own_sessions(
-        self, write_experiment: Write, builtin_kinds: Kinds
+        self, write_experiment: Write
     ) -> None:
         """X8: sensing runs at the same width as the trials, each reading in a task of its
         own, so each names only its own model call; the readings come in seq order whatever
         order the interactions were given in."""
-        readings, sessions, sensor = _sensed(write_experiment, 4, "allowed", builtin_kinds)
+        readings, sessions, sensor = _sensed(write_experiment, 4, "allowed")
         assert sensor.most == 4
         assert [r.seq for r in readings] == sorted(r.seq for r in readings)
         assert {r.seq for r in readings} == set(range(8))
@@ -1030,9 +1040,9 @@ class TestSensing:
         once the trials component has ended; no reading overlaps a trial."""
 
         class _Logging(FakeTiming):
-            async def sense(self, interaction: Any, *, truth: Any, options: Any) -> Any:
+            async def sense(self, interaction: Any, *, truth: Any) -> Any:
                 LOG.append("sense")
-                return await super().sense(interaction, truth=truth, options=options)
+                return await super().sense(interaction, truth=truth)
 
         LOG.clear()
         Root(registry=fake_registry(sensor=_Logging)).run(
@@ -1085,19 +1095,11 @@ class TestSensing:
         interactions = [
             Interaction(seq=t.seq, subject=t.subject, role=t.role, probe=t.probe,
                         started_ns=0, duration_ns=0,
-                        observations={"response": {"text": code[t.probe]}})
+                        observations={"response": Response(text=code[t.probe]).document()})
             for t in prepared.trials[:4]  # two repeats of each probe
         ]  # fmt: skip
-        kit = running.Kit(
-            subjects={},
-            probes={},
-            sensors={
-                schema.url("sensor", "function-test"): FunctionTestSensor(MatrixLauncher()),
-                schema.url("sensor", "outcome"): OutcomeSensor(MatrixLauncher()),
-            },
-            environments={},
-            clock_ns=time.monotonic_ns,
-            kinds=vocabulary.kinds.kinds,
+        kit = running.equip(
+            setup, root.types(), root._adapter, clock_ns=time.monotonic_ns, reads_only=True
         )
         readings = asyncio.run(
             running.sense(setup, kit, trials=prepared.trials, interactions=interactions)
@@ -1117,9 +1119,9 @@ class TestSensing:
                 assert "overran" in reading.failure.message
 
     def test_a_sensor_that_forbids_overlap_reads_one_trial_at_a_time(
-        self, write_experiment: Write, builtin_kinds: Kinds
+        self, write_experiment: Write
     ) -> None:
-        readings, _, sensor = _sensed(write_experiment, 4, "forbidden", builtin_kinds)
+        readings, _, sensor = _sensed(write_experiment, 4, "forbidden")
         assert sensor.most == 1 and {r.seq for r in readings} == set(range(8))
 
     def test_a_shuffled_record_gives_the_same_report_byte_for_byte(
@@ -1249,26 +1251,24 @@ class TestTheValidationSlice:
 
 
 class _Crowded(_Probe):
-    """Leaves behind how many trials held a subject when it began (``beside``), or 1."""
+    """Leaves behind how many trials held a subject when it began, as its ``requests``, or 1."""
 
     def __init__(self, run: _Dispatch, seqs: Mapping[int, int], crowded: bool) -> None:
         super().__init__(run.log, seqs)
         self.run = run
         self.crowded = crowded
 
-    async def apply(
-        self, options: Mapping[str, Any], target: Target, *, seed: int
-    ) -> Mapping[str, Mapping[str, Any]]:
+    async def apply(self, target: Target, *, seed: int) -> Mapping[str, Load]:
         beside = self.run.subject.holding
-        await super().apply(options, target, seed=seed)
-        return {"load": {"beside": beside if self.crowded else 1}}
+        await super().apply(target, seed=seed)
+        return {"load": load(requests=beside if self.crowded else 1)}
 
 
 class _ReadsTheCrowd(FakeTiming):
     """A contended reading: what the probe found beside it."""
 
-    async def sense(self, interaction: Any, *, truth: Any, options: Any) -> Mapping[str, Any]:
-        return {"latency": {"p50": float(interaction.observations["load"]["beside"])}}
+    async def sense(self, interaction: Any, *, truth: Any) -> Mapping[str, Any]:
+        return {"latency": {"p50": float(Load.of(interaction).requests)}}
 
 
 def _crowding(write: Write, width: int, crowded: bool) -> dict[tuple[int, str, str], Any]:
@@ -1376,7 +1376,7 @@ def test_the_delay_server_accepts_every_connection_and_queues_past_its_capacity(
 
 def test_the_live_slice_is_what_its_protocol_says(tmp_path: Path) -> None:
     """X10's live slice is never run here; what is checked is that it can be run as its
-    README says: the agent experiment writes no width and takes 4 (every kind allows overlap, its
+    README says: the agent experiment writes no width and takes 4 (every type allows overlap, its
     decision uncontended), and the control is refused one, so its load must come from
     separate runs."""
     agent = yaml.safe_load((SLICE / "experiment.yaml").read_text())

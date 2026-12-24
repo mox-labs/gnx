@@ -1,4 +1,4 @@
-"""The subject kinds ix can reach: a program it starts, and an endpoint that is already up.
+"""The subjects ix can reach by an address: a program it starts, and an endpoint that is already up.
 
 ``process`` starts the subject's command for one trial, waits until it is up, and ends its
 whole process group when the trial is over. ``http`` starts nothing: the subject is a URL.
@@ -11,24 +11,76 @@ import os
 import tempfile
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Annotated, Any
 from urllib.parse import urlsplit
 
+from gnx.config import Config
+from pydantic import AfterValidator, Field
+
 from ix.adapters._out.processes import is_up, startable, wait_ready
-from ix.domain.kind import duration_of
-from ix.domain.placeholders import placeholders
-from ix.domain.ports import Requirement
-from ix.domain.problem import problem
-from ix.domain.run import HarnessError, SubjectError, Target
+from ix.extension import (
+    Command,
+    Duration,
+    HarnessError,
+    Requirement,
+    SubjectError,
+    Target,
+    Text,
+    Within,
+    placeholders,
+)
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncIterator, Mapping
+    from collections.abc import AsyncIterator
 
-    from gnx.problems import Problem
-
-    from ix.domain.experiment import SubjectConfig
-    from ix.domain.ports import Surroundings
     from ix.extension import Launcher
+
+
+def _usable_port(url: str) -> str:
+    """``url``, once its port is one: the readiness check could not ask it otherwise, so no
+    trial could start."""
+    try:
+        _ = urlsplit(url).port  # raises for a port that is not one
+    except ValueError as error:
+        raise ValueError(
+            f"{url!r} has no usable port ({error}): give one from 1 to 65535, or none for the "
+            "scheme's"
+        ) from error
+    return url
+
+
+Address = Annotated[str, AfterValidator(_usable_port)]
+
+
+class ProcessConfig(Config):
+    """The ``process`` subject's options."""
+
+    command: Annotated[Command, Within("cwd")] = Field(
+        description="the program and its arguments; the program, and each file an argument "
+        "names, relative to cwd, are digested as what was tested"
+    )
+    url: Address | None = Field(default=None, description="where the program listens once it is up")
+    ready: Address | None = Field(
+        default=None,
+        description="a URL that answers when the program is ready; without one, url accepting a "
+        "connection",
+    )
+    cwd: str = Field(
+        default=".", description="the directory to start it in, relative to the experiment"
+    )
+    env: dict[str, Text] = Field(default={}, description="environment variables to add")
+    startup_timeout: Duration = Field(default=30.0, description="how long to wait for ready")
+
+
+class HttpConfig(Config):
+    """The ``http`` subject's options."""
+
+    url: str = Field(description="the endpoint's base URL")
+    headers: dict[str, Text] = Field(default={}, description="headers sent with every request")
+    auth: str | None = Field(
+        default=None,
+        description="the variable that holds a bearer token, as env:TOKEN; never the token itself",
+    )
 
 
 def _said(path: str, limit: int = 400) -> str:
@@ -41,17 +93,9 @@ def _said(path: str, limit: int = 400) -> str:
 
 
 class ProcessSubject:
-    """A program started for each trial and stopped after it.
-
-    Options: ``command`` (the program and its arguments), ``url`` (where it listens),
-    ``ready`` (a URL that answers once it is up; without one, ``url`` accepting a connection
-    is taken as up), ``cwd`` (relative to the experiment), ``env`` (added to the
-    environment) and ``startup_timeout`` (how long it has to come up).
-
-    Offers ``pid`` (the process, which leads its own group) and ``url``.
-
-    A :class:`~ix.domain.ports.Review`: an address whose port is not one is refused at
-    ``validate``.
+    """A program started for each trial and stopped after it: up once ``ready`` answers, or,
+    without one, once ``url`` accepts a connection. Offers ``pid`` (the process, which leads its
+    own group) and ``url``. A :class:`~ix.extension.Preflight`: its program can be started here.
 
     Whose failure: a program that is not there is refused before the run starts. A command
     that cannot be started all the same, a program that exits before it is up, one that is
@@ -60,51 +104,19 @@ class ProcessSubject:
     it, and measuring that would measure the wrong thing.
     """
 
-    def __init__(self, launcher: Launcher) -> None:
+    def __init__(self, config: ProcessConfig, launcher: Launcher) -> None:
+        self._config = config
         self._launcher = launcher
 
-    def review(self, options: Mapping[str, Any], around: Surroundings) -> list[Problem]:
-        """An address (``url``, ``ready``) whose port is not one: the readiness check could
-        not ask it, so no trial could start."""
-        found: list[Problem] = []
-        for key in ("url", "ready"):
-            value = options.get(key)
-            if not isinstance(value, str) or placeholders(value):
-                continue  # one a trial fills (a binding) is checked once it is filled
-            try:
-                _ = urlsplit(value).port  # raises for a port that is not one
-            except ValueError as error:
-                found.append(
-                    problem(
-                        f"{around.path}.{key}",
-                        kind="option_invalid",
-                        message=f"{key} {value!r} has no usable port: {error}",
-                        fix=f"give {key!r} a port from 1 to 65535, or none for the scheme's",
-                        got=value,
-                    )
-                )
-        return found
-
-    def requirements(self, options: Mapping[str, Any], *, base: str) -> list[Requirement]:
-        """That its program can be started here."""
-        command = options.get("command")
-        if not isinstance(command, list | tuple) or not command:
-            return []  # the kind's declaration reports it
-        found = startable(str(command[0]), base=base, cwd=str(options["cwd"]))
+    def requirements(self, *, base: str) -> list[Requirement]:
+        found = startable(self._config.command[0], base=base, cwd=self._config.cwd)
         return [] if found is None else [found]
 
     @asynccontextmanager
-    async def reach(self, name: str, subject: SubjectConfig, *, base: str) -> AsyncIterator[Target]:
-        options = subject.options
-        command = [str(part) for part in options["command"]]
-        url = options.get("url")
-        ready = options.get("ready")
-        try:
-            timeout_s = duration_of(options, "startup_timeout")
-        except ValueError as error:
-            raise HarnessError("option", f"{name}: {error}") from error
-        cwd = str(Path(base, options["cwd"]))
-        environment = {**os.environ, **{k: str(v) for k, v in (options.get("env") or {}).items()}}
+    async def reach(self, name: str, *, base: str) -> AsyncIterator[Target]:
+        config = self._config
+        command, url, ready = config.command, config.url, config.ready
+        timeout_s = config.startup_timeout
 
         if (ready or url) and await is_up(ready=ready, url=url):
             raise HarnessError(
@@ -119,8 +131,8 @@ class ProcessSubject:
                 try:
                     process = await self._launcher.start(
                         command,
-                        cwd=cwd,
-                        env=environment,
+                        cwd=str(Path(base, config.cwd)),
+                        env={**os.environ, **config.env},
                         stdin=asyncio.subprocess.DEVNULL,
                         stdout=asyncio.subprocess.DEVNULL,
                         stderr=sink,
@@ -170,23 +182,21 @@ def _token(auth: str) -> str:
 
 
 class HttpSubject:
-    """An endpoint that is already running.
+    """An endpoint that is already running. ``auth`` names the variable that holds a bearer
+    token: the token itself is never written into the experiment or the record. Offers ``url``
+    and ``headers``. A :class:`~ix.extension.Preflight`: an ``auth`` that names no token is
+    refused before the run starts."""
 
-    Options: ``url`` (its base URL), ``headers`` (sent with every request) and ``auth``
-    (``env:NAME``: the variable that holds a bearer token; the token itself is never
-    written into the experiment or the record).
+    def __init__(self, config: HttpConfig) -> None:
+        self._config = config
 
-    Offers ``url`` and ``headers``. An ``auth`` that names no token is refused before the
-    run starts.
-    """
-
-    def requirements(self, options: Mapping[str, Any], *, base: str) -> list[Requirement]:
+    def requirements(self, *, base: str) -> list[Requirement]:
         """That the variable ``auth`` names is set. Neither the token nor what ``auth``
         holds when it is not of the form ``env:NAME`` is repeated: it may be a token."""
-        auth = options.get("auth")
+        auth = self._config.auth
         if not auth or placeholders(auth):
             return []
-        scheme, _, variable = str(auth).partition(":")
+        scheme, _, variable = auth.partition(":")
         if scheme != "env" or not variable:
             return [
                 Requirement(
@@ -208,12 +218,8 @@ class HttpSubject:
         ]
 
     @asynccontextmanager
-    async def reach(self, name: str, subject: SubjectConfig, *, base: str) -> AsyncIterator[Target]:
-        options = subject.options
-        headers = {str(k): str(v) for k, v in (options.get("headers") or {}).items()}
-        auth = options.get("auth")
-        if auth:
-            headers["Authorization"] = f"Bearer {_token(str(auth))}"
-        yield Target(
-            subject=name, facets={"url": str(options["url"]).rstrip("/"), "headers": headers}
-        )
+    async def reach(self, name: str, *, base: str) -> AsyncIterator[Target]:
+        headers = dict(self._config.headers)
+        if self._config.auth:
+            headers["Authorization"] = f"Bearer {_token(self._config.auth)}"
+        yield Target(subject=name, facets={"url": self._config.url.rstrip("/"), "headers": headers})

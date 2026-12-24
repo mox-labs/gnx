@@ -37,10 +37,18 @@ from pydantic import ValidationError
 from ix.application.experiments import standing, valid
 from ix.domain import schema
 from ix.domain.analysis import ANALYSES, analysis_unsupported
-from ix.domain.design import Design, carried_out, kinds_in_use, missing_adapters
+from ix.domain.config import fill_options, placed, read
+from ix.domain.design import (
+    ENVIRONMENT,
+    Design,
+    carried_out,
+    in_use,
+    probe_entry,
+    sensor_entry,
+    subject_entry,
+)
 from ix.domain.errors import ConfigError, UnregisteredError, UsageError
-from ix.domain.experiment import Experiment, ProbeConfig, SubjectConfig
-from ix.domain.kind import EnvironmentKind, fill_options, placed
+from ix.domain.experiment import Experiment, ProbeConfig
 from ix.domain.placeholders import placeholders
 from ix.domain.ports import Liveness, Recorded, Sensed, StandIn, Traced
 from ix.domain.registration import deviations
@@ -60,10 +68,9 @@ from ix.domain.run import (
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator, Callable, Iterator, Sequence
 
-    from ix.application.experiments import Examined, Vocabulary
+    from ix.application.experiments import Build, Examined, Vocabulary
     from ix.domain.design import SelectedSensor
-    from ix.domain.experiment import ProbeSet
-    from ix.domain.kind import Kind, Metric
+    from ix.domain.experiment import EnvironmentConfig, SensorConfig, SubjectConfig
     from ix.domain.plan import Required
     from ix.domain.ports import (
         Attribution,
@@ -78,7 +85,7 @@ if TYPE_CHECKING:
     )
     from ix.domain.registration import Registration
     from ix.domain.run import Bindings, Target
-    from ix.domain.schema import Record
+    from ix.domain.types import AdapterType, Metric, ProbeSpec, Types
 
 #: Events a run emits through its scope. Telemetry: progress is read from these, results
 #: never are.
@@ -93,24 +100,74 @@ LIVENESS_TIMEOUT_S = 30.0
 
 @dataclass(frozen=True)
 class Kit:
-    """The adapters a run may use, each by the type URL of the kind it carries out, the
-    clock trials are timed with (nanoseconds since the epoch), and the declarations of the
-    kinds in use (to place a sensor's ``path`` options)."""
+    """What a run is carried out with. An environment and a sensor are built once for it; a
+    subject and a probe for each trial, from their options as that trial fills them."""
 
-    subjects: Mapping[str, Subject]
-    probes: Mapping[str, Probe]
-    sensors: Mapping[str, Sensor]
-    environments: Mapping[str, Environment]
+    #: The types in use, by type URL.
+    types: Mapping[str, AdapterType[Any]]
+    #: Builds the adapter registered under a type URL with a config.
+    build: Callable[[str, Any], Any]
+    #: The clock trials are timed with: nanoseconds since the epoch.
     clock_ns: Callable[[], int]
-    kinds: Mapping[str, Kind] = field(default_factory=dict)
-    #: The record of each facet whose shape is published, by its name: what a probe returns
-    #: under that name is held to it.
-    facets: Mapping[str, type[Record]] = field(default_factory=dict)
+    #: None where only stored interactions are read.
+    environment: Environment | None = None
+    #: Each sensor the design uses, by its type URL.
+    sensors: Mapping[str, Sensor] = field(default_factory=dict)
     #: Spans of ix's own work; None traces nothing.
     tracer: Traced | None = None
     #: How long one check that the environment is still up may take; one that takes longer
     #: confirms nothing, and the run ends as for an environment lost.
     liveness_timeout_s: float = LIVENESS_TIMEOUT_S
+
+
+def equip(
+    setup: Setup,
+    types: Types,
+    build: Callable[[str, Any], Any],
+    *,
+    clock_ns: Callable[[], int],
+    tracer: Traced | None = None,
+    reads_only: bool = False,
+) -> Kit:
+    """The kit of a run of ``setup``: its environment and its sensors built, each path of a
+    sensor's resolved against the experiment's directory. ``reads_only`` brings no environment:
+    the kit reads interactions already carried out."""
+    environment = setup.experiment.environment
+    named = [
+        schema.url("environment", environment.type),
+        *(schema.url("subject", one.type) for one in setup.experiment.subjects.values()),
+        *(schema.url("probe", one.type) for one in setup.probes.values()),
+        *(sensor.type for sensor in setup.design.sensors),
+    ]
+    used = {name: types.types[name] for name in named if name in types.types}
+
+    def built(name: str, options: Mapping[str, Any]) -> Any:
+        return build(name, _config(used[name], options, name))
+
+    return Kit(
+        types=used,
+        build=build,
+        clock_ns=clock_ns,
+        environment=None if reads_only else built(named[0], environment.options),
+        sensors={
+            sensor.type: built(
+                sensor.type, placed(used[sensor.type].config, sensor.options, setup.base)
+            )
+            for sensor in setup.design.sensors
+        },
+        tracer=tracer,
+    )
+
+
+def _config(of: AdapterType[Any], options: Mapping[str, Any], path: str) -> Any:
+    """``options``, with nothing more to fill in, as the config of ``of``. Raises
+    :class:`HarnessError` (``option``) when they are not one: what a cell, the subject or the
+    environment filled in does not fit."""
+    found = read(of.config, options, path, f"{of.port} {of.label}")
+    if found.problems:
+        said = "; ".join(f"{one.path}: {one.message}" for one in found.problems)
+        raise HarnessError("option", said)
+    return found.config
 
 
 class _Quiet:
@@ -176,15 +233,11 @@ class Override:
 
 @dataclass(frozen=True)
 class Prepared:
-    """A run that may start: its experiment, design and probes, its manifest, the trials it
-    will carry out and the kinds (type URLs) it uses."""
+    """A run that may start: its manifest, the trials it will carry out and its design."""
 
-    experiment: Experiment
     manifest: RunManifest
     trials: tuple[Trial, ...]
-    kinds: tuple[str, ...]
     design: Design
-    probes: ProbeSet
 
 
 def prepare(
@@ -207,8 +260,8 @@ def prepare(
     the caller changed from the experiment as written (a pilot's repeats, a width to try),
     which only an exploratory run or a dry one may carry.
 
-    Refuses, before anything starts: an invalid experiment; a kind in use that has no
-    adapter, or an analysis this ix does not have (:class:`ConfigError`); an override on a
+    Refuses, before anything starts: an invalid experiment; a type in use whose adapter cannot
+    be built, or an analysis this ix does not have (:class:`ConfigError`); an override on a
     run that gives a verdict (:class:`UsageError`, its ``details.path`` the first override's
     flag, as the command's other refusals of a flag are); and an experiment with no
     registration, unless the run is ``exploratory`` (:class:`UnregisteredError`).
@@ -222,18 +275,17 @@ def prepare(
         raise _held_to_design(overridden)
     checked = valid(examined, "run" + given(overridden))
     experiment, design, probes = checked.experiment, checked.design, checked.probes
-    missing = missing_adapters(experiment, design, probes, vocabulary.adapters or frozenset())
-    if missing:
-        broken = vocabulary.kinds.unbuildable
-        named = ", ".join(
-            f"{kind} ({where})"
-            + (f", only one that cannot be built: {broken[kind]}" if kind in broken else "")
-            for where, kind in missing
-        )
+    unusable = vocabulary.types.unusable
+    lost = [
+        f"{name} ({where}): {unusable[name]}"
+        for name, where in in_use(examined.entries).items()
+        if name in unusable
+    ]
+    if lost:
         raise ConfigError(
-            f"{examined.source} cannot be run here: this ix has no adapter for {named}",
-            fix="`ix kinds` marks the kinds that can be run, and says why an adapter cannot "
-            "be built; the experiment is still valid to plan and register",
+            f"{examined.source} cannot be run here: this ix cannot build {'; '.join(lost)}",
+            fix="`ix types` says why an adapter cannot be built; the experiment is still valid to "
+            "plan and register",
         )
     unsupported = analysis_unsupported(design.analysis)
     if unsupported is not None:
@@ -254,7 +306,6 @@ def prepare(
     trials = schedule(experiment, design, probes)
     changed = () if stored is None else deviations(stored, frozen)
     return Prepared(
-        experiment=experiment,
         manifest=RunManifest(
             run=run,
             experiment=experiment.name,
@@ -278,9 +329,7 @@ def prepare(
             ix_version=version,
         ),
         trials=trials,
-        kinds=tuple(kind for _, kind in kinds_in_use(experiment, design, probes)),
         design=design,
-        probes=probes,
     )
 
 
@@ -306,33 +355,31 @@ def _held_to_design(overridden: Sequence[Override]) -> UsageError:
     )
 
 
-def stand_in(
-    experiment: Experiment, probes: ProbeSet, adapter: Callable[[str], object]
-) -> tuple[Experiment, tuple[str, ...]]:
+def stand_in(examined: Examined, build: Build) -> tuple[Experiment, tuple[str, ...]]:
     """The experiment for a dry run: every subject on its adapter's stand-in (a
-    :class:`~ix.domain.ports.StandIn`), and every probe and named sensor that has one, with
-    a note for each thing set aside. ``adapter(kind)`` gives the adapter of a kind (its type
-    URL) or None. Raises :class:`ConfigError` naming each subject that has no stand-in: a
-    dry run never runs a subject for real."""
+    :class:`~ix.domain.ports.StandIn`), and every other entry that has one, with a note for
+    each thing set aside. Raises :class:`ConfigError` naming each subject that has none: a dry
+    run never runs a subject for real."""
+    checked = valid(examined, "dry run")
+    experiment = checked.experiment
     notes: list[str] = []
-
-    def stood(path: str, built: object, options: Mapping[str, Any]) -> dict[str, Any] | None:
-        if not isinstance(built, StandIn):
-            return None
-        done = built.stand_in(options)
-        notes.extend(f"{path}: {note}" for note in done.notes)
-        return dict(done.options)
-
-    subjects: dict[str, Any] = {}
+    stood: dict[str, dict[str, Any]] = {}
     missing: list[str] = []
-    for name, subject in experiment.subjects.items():
-        options = stood(
-            f"subjects.{name}", adapter(schema.url("subject", subject.type)), subject.options
-        )
-        if options is None:
-            missing.append(f"subjects.{name} (kind {subject.type})")
-            continue
-        subjects[name] = subject.model_copy(update={"options": options})
+    # The environment last: what is brought up for real is the last thing to say.
+    for entry in sorted(examined.entries, key=lambda one: one.of.port == "environment"):
+        built = build(entry.of.name, entry.configs[0])
+        if isinstance(built, StandIn):
+            done = built.stand_in()
+            kept = {k: v for k, v in entry.options.items() if k not in done.without}
+            stood[entry.key] = {**kept, **done.options}
+            notes += [f"{entry.where}: {note}" for note in done.notes]
+        elif entry.of.port == "subject":
+            missing.append(f"{entry.where} (type {entry.of.label})")
+        elif entry.of.port == "environment":
+            # Brought up for real by a dry run, which says so.
+            notes.append(
+                f"environment: {entry.of.label} is brought up for real; it has no stand-in"
+            )
     if missing:
         raise ConfigError(
             f"a dry run puts every subject on a stand-in, and {', '.join(missing)} "
@@ -340,35 +387,31 @@ def stand_in(
             fix="dry-run an experiment of agent sessions; run this one with --exploratory to "
             "try it for real",
         )
-    inline = bool(experiment.probes)
-    rewritten = []
-    for index, probe in enumerate(probes.probes):
-        at = f"probes.{index if inline else probe.id}"
-        options = stood(at, adapter(schema.url("probe", probe.type)), probe.options)
-        rewritten.append(
-            probe if options is None else probe.model_copy(update={"options": options})
+
+    def on[E: (SubjectConfig, ProbeConfig, SensorConfig, EnvironmentConfig)](
+        written: E, key: str
+    ) -> E:
+        options = stood.get(key, written.options)
+        return (
+            written
+            if options == written.options
+            else written.model_copy(update={"options": options})
         )
-    sensors = []
-    for index, sensor in enumerate(experiment.sensors):
-        options = stood(
-            f"sensors.{index}", adapter(schema.url("sensor", sensor.type)), sensor.options
-        )
-        sensors.append(
-            sensor if options is None else sensor.model_copy(update={"options": options})
-        )
-    environment = experiment.environment
-    kept = stood(
-        "environment", adapter(schema.url("environment", environment.type)), environment.options
-    )
-    if kept is None:
-        # An environment with no stand-in is brought up for real by a dry run, which says so.
-        notes.append(f"environment: {environment.type} is brought up for real; it has no stand-in")
-    changes: dict[str, Any] = {"subjects": subjects, "sensors": tuple(sensors)}
-    if kept is not None:
-        changes["environment"] = environment.model_copy(update={"options": kept})
-    if tuple(rewritten) != probes.probes:
+
+    probes = tuple(on(probe, probe_entry(probe.id)) for probe in checked.probes.probes)
+    changes: dict[str, Any] = {
+        "subjects": {
+            name: on(subject, subject_entry(name)) for name, subject in experiment.subjects.items()
+        },
+        "sensors": tuple(
+            on(sensor, sensor_entry(schema.url("sensor", sensor.type)))
+            for sensor in experiment.sensors
+        ),
+        "environment": on(experiment.environment, ENVIRONMENT),
+    }
+    if probes != checked.probes.probes:
         # Probes read from files are carried inline once a stand-in changes one.
-        changes["probes"] = tuple(rewritten)
+        changes["probes"] = probes
     return experiment.model_copy(update=changes), tuple(notes)
 
 
@@ -387,7 +430,7 @@ def check_startable(requirements: Sequence[Required]) -> None:
 @dataclass(frozen=True)
 class Setup:
     """A manifest read back into the records the run path works with: every entry's options
-    as the run carries them out, each default its kind declared, as the design froze it,
+    as the run carries them out, each default its type declared, as the design froze it,
     beside what was written (:func:`~ix.domain.design.carried_out`)."""
 
     manifest: RunManifest
@@ -445,34 +488,31 @@ async def bring_up(setup: Setup, kit: Kit, scope: Scope) -> Bindings:
     """Bring the experiment's environment up, once for the run, inside a span
     ``ix.environment`` when the scope traces. It comes down when the run ends, through what
     the provider deferred."""
-    environment = setup.experiment.environment
-    provider = kit.environments[schema.url("environment", environment.type)]
-    attributes = {"ix.run.id": setup.manifest.run, "ix.environment.type": environment.type}
+    named = setup.experiment.environment.type
+    attributes = {"ix.run.id": setup.manifest.run, "ix.environment.type": named}
     with _span(scope, "ix.environment", **attributes) as span:
         try:
-            bindings = await provider.up(environment, base=setup.base, scope=scope)
+            bindings = await _environment(kit).up(base=setup.base, scope=scope)
         except TrialError as error:
             span.failed(error.reason)
             raise
         span.set(**{"ix.environment.services": sorted(bindings)})
-    scope.emit(ENVIRONMENT_UP, type=environment.type, services=sorted(bindings))
+    scope.emit(ENVIRONMENT_UP, type=named, services=sorted(bindings))
     return bindings
 
 
-async def _apply(
-    kind: Probe, options: Mapping[str, Any], target: Target, seed: int, stopping: Flag
-) -> dict[str, dict[str, Any]]:
+async def _apply(probe: Probe, target: Target, seed: int, stopping: Flag) -> Mapping[str, Any]:
     """Apply a probe under its budget, raced against the stop flag. Raises
     :class:`HarnessError` (``timeout``, ``cancelled``) when the probe does not finish."""
-    budget_s = kind.budget_s(options)
-    applying = asyncio.ensure_future(kind.apply(options, target, seed=seed))
+    budget_s = probe.budget_s()
+    applying = asyncio.ensure_future(probe.apply(target, seed=seed))
     stopped = asyncio.ensure_future(stopping.wait())
     try:
         await asyncio.wait(
             {applying, stopped}, timeout=budget_s, return_when=asyncio.FIRST_COMPLETED
         )
         if applying.done():
-            return {facet: dict(seen) for facet, seen in applying.result().items()}
+            return applying.result()
         if stopped.done():
             raise HarnessError("cancelled", "the run was asked to stop mid-trial")
         raise HarnessError("timeout", f"the probe overran its budget of {budget_s}s")
@@ -483,64 +523,37 @@ async def _apply(
                 await task
 
 
-def _held(
-    observations: dict[str, dict[str, Any]], facets: Mapping[str, type[Record]], probe: str
-) -> dict[str, dict[str, Any]]:
-    """What a probe of kind ``probe`` returned, each facet whose shape is published read as
-    its record and kept as that writes itself. One that does not fit is the probe's defect, so
-    the harness's failure (``facet``), and no sensor reads it."""
-    held = dict(observations)
-    for name in observations.keys() & facets.keys():
+def _held(left: Mapping[str, Any], of: AdapterType[ProbeSpec]) -> dict[str, dict[str, Any]]:
+    """What a probe returned, each facet its registration offers read as its record and kept as
+    that writes itself. One that is not there, is not one or was never offered is the probe's
+    defect, so the harness's failure (``facet``), and no sensor reads it."""
+    offered = {facet.facet: facet for facet in of.spec.offers}
+    if offered.keys() != left.keys():
+        said = " and ".join(left) or "nothing"
+        raise HarnessError(
+            "facet", f"probe {of.label} offers {' and '.join(offered)}, and returned {said}"
+        )
+    held: dict[str, dict[str, Any]] = {}
+    for name, facet in offered.items():
         try:
-            held[name] = facets[name].model_validate(observations[name]).document()
+            held[name] = facet.model_validate(left[name]).document()
         except ValidationError as error:
             wrong = "; ".join(
                 f"{'.'.join(map(str, one['loc'])) or name}: {one['msg']}" for one in error.errors()
             )
             raise HarnessError(
-                "facet", f"probe kind {probe} returned a {name} that is not one: {wrong}"
+                "facet", f"probe {of.label} returned a {name} that is not one: {wrong}"
             ) from error
     return held
 
 
-@dataclass(frozen=True)
-class _Adapters:
-    """The adapters one trial uses, looked up before it starts: a lookup that fails is a
-    defect in ix, and fails the run rather than the trial."""
-
-    subject: Subject
-    probe: Probe
-    sensors: tuple[tuple[str, Sensor, Mapping[str, Any]], ...]
-
-
-def _filled(subject: SubjectConfig, values: Mapping[str, Any], kit: Kit) -> dict[str, Any]:
-    """A subject's options filled with ``values``, each escape as its kind's options say
-    (:func:`~ix.domain.kind.fill_options`)."""
-    return fill_options(subject.options, values, kit.kinds.get(schema.url("subject", subject.type)))
-
-
-def _adapters(trial: Trial, setup: Setup, kit: Kit) -> _Adapters:
-    subject = setup.experiment.subjects[trial.subject]
-    probe = setup.probes[trial.probe]
-    return _Adapters(
-        subject=kit.subjects[schema.url("subject", subject.type)],
-        probe=kit.probes[schema.url("probe", probe.type)],
-        sensors=tuple(
-            (selected.type, kit.sensors[selected.type], selected.options)
-            for selected in setup.design.sensors
-        ),
-    )
-
-
-async def _watch(
-    stack: AsyncExitStack, adapters: _Adapters, target: Target
-) -> dict[str, dict[str, Any]]:
-    """Begin every sensor that must watch, on ``stack``; what each yields, by its kind."""
+async def _watch(stack: AsyncExitStack, kit: Kit, target: Target) -> dict[str, dict[str, Any]]:
+    """Begin every sensor that must watch, on ``stack``; what each yields, by its type."""
     watching: dict[str, dict[str, Any]] = {}
-    for kind, sensor, options in adapters.sensors:
-        watch = sensor.watch(target, options)
+    for name, sensor in kit.sensors.items():
+        watch = sensor.watch(target)
         if watch is not None:
-            watching[kind] = await stack.enter_async_context(watch)
+            watching[name] = await stack.enter_async_context(watch)
     return watching
 
 
@@ -561,7 +574,8 @@ async def invoke(
 
     The subject's options are filled from the trial's cell and the environment's
     ``bindings`` (``{db.url}``); the probe's from those, the subject's options and what the
-    subject offers.
+    subject offers. Each is then read as its adapter's config and the adapter built with it:
+    options that do not fit once filled are the harness's failure (``option``).
 
     Order: the subject is reached, then each sensor that must watch begins, then the probe
     is applied; the watchers stop, then the subject is released. The interaction names the
@@ -589,14 +603,12 @@ async def _carried(
 ) -> Interaction:
     """One trial carried out as :func:`invoke` says, before its sessions are named."""
     started = kit.clock_ns()
-    adapters = _adapters(trial, setup, kit)
-    subject = setup.experiment.subjects[trial.subject]
+    # Looked up before the trial starts: a lookup that fails is a defect in ix, and fails the
+    # run rather than the trial.
+    subject, probe = setup.experiment.subjects[trial.subject], setup.probes[trial.probe]
+    reached = kit.types[schema.url("subject", subject.type)]
+    applied = kit.types[schema.url("probe", probe.type)]
     services = bound(bindings or {})
-    filled = subject.model_copy(
-        update={"options": _filled(subject, {**services, **trial.cell}, kit)}
-    )
-    probe = setup.probes[trial.probe]
-    probe_kind = kit.kinds.get(schema.url("probe", probe.type))
     observations: dict[str, dict[str, Any]] = {}
     watching: dict[str, dict[str, Any]] = {}
     failure: Failure | None = None
@@ -606,21 +618,24 @@ async def _carried(
     if hold is not None:
         hold.append(stack)
     try:
-        target = await stack.enter_async_context(
-            adapters.subject.reach(trial.subject, filled, base=setup.base)
-        )
+        options = fill_options(reached.config, subject.options, {**services, **trial.cell})
+        config = _config(reached, options, f"subjects.{trial.subject}")
+        adapter: Subject = kit.build(reached.name, config)
+        target = await stack.enter_async_context(adapter.reach(trial.subject, base=setup.base))
         simulated = target.simulated
-        watching = await _watch(stack, adapters, target)
+        watching = await _watch(stack, kit, target)
     except Exception as error:
         failure = _failure(error)
     if failure is None:
-        known = {**services, **filled.options, **target.facets, **trial.cell}
+        known = {**services, **options, **target.facets, **trial.cell}
         try:
-            filled_probe = fill_options(probe.options, known, probe_kind)
-            if probe_kind is not None:
-                filled_probe = placed(probe_kind, filled_probe, setup.base)
-            seen = await _apply(adapters.probe, filled_probe, target, trial.seed, stopping)
-            observations = _held(seen, kit.facets, probe.type)
+            filled = fill_options(applied.config, probe.options, known)
+            config = _config(
+                applied, placed(applied.config, filled, setup.base), f"probes.{trial.probe}"
+            )
+            applying: Probe = kit.build(applied.name, config)
+            left = await _apply(applying, target, trial.seed, stopping)
+            observations = _held(left, applied)
         except Exception as error:
             failure = _failure(error)
     # Watchers exit before the subject is released: the stack unwinds in reverse.
@@ -641,14 +656,16 @@ async def _carried(
         started_ns=started,
         duration_ns=kit.clock_ns() - started,
         observations=observations if failure is None else {},
-        watched={kind: dict(seen) for kind, seen in watching.items()},
+        watched={name: dict(seen) for name, seen in watching.items()},
         failure=failure,
         simulated=simulated,
     )
 
 
-def _environment(setup: Setup, kit: Kit) -> Environment:
-    return kit.environments[schema.url("environment", setup.experiment.environment.type)]
+def _environment(kit: Kit) -> Environment:
+    if kit.environment is None:
+        raise RuntimeError("a kit that only reads interactions brings no environment up")
+    return kit.environment
 
 
 def _trial_attributes(trial: Trial, setup: Setup) -> dict[str, Any]:
@@ -690,7 +707,7 @@ async def carry_out(
     ends or as a harness failure (``cancelled``), and is landed like any other. One trial in
     flight is exactly the serial run: start, finish, check, land, start the next.
     """
-    environment = _environment(setup, kit)
+    environment = _environment(kit)
     unbound = _unbound(setup, kit, bindings)
     if unbound:
         raise HarnessError(
@@ -881,12 +898,11 @@ class _Checker:
 
 
 def _unbound(setup: Setup, kit: Kit, bindings: Bindings) -> tuple[str, ...]:
-    """Each ``{<service>.<key>}`` (a key of the environment kind's ``service_keys``) the
-    subjects or probes name that the environment, now up, did not bind: validation can hold
-    them only to the services an environment's options list."""
+    """Each ``{<service>.<key>}`` (a key of the environment's ``service_keys``) the subjects or
+    probes name that the environment, now up, did not bind: validation can hold them only to
+    the services an environment's options list."""
     environment = schema.url("environment", setup.experiment.environment.type)
-    declared = kit.kinds.get(environment)
-    keys = set(declared.service_keys) if isinstance(declared, EnvironmentKind) else set()
+    keys = set(kit.types[environment].spec.service_keys)
     services = bound(bindings)
     factors = set(setup.experiment.factors)
     written = [subject.options for subject in setup.experiment.subjects.values()]
@@ -1015,13 +1031,13 @@ def as_reading(
 
 
 async def measure(
-    sensor: Sensor, interaction: Interaction, truth: Mapping[str, Any], options: Mapping[str, Any]
+    sensor: Sensor, interaction: Interaction, truth: Mapping[str, Any]
 ) -> Sensed | Failure:
     """What a sensor gives for one interaction, or the failure it raised. Anything but a
     mapping of metric names to values (and, in :class:`Sensed`, a mapping of detail) fails
     each of its readings."""
     try:
-        given = await sensor.sense(interaction, truth=truth, options=options)
+        given = await sensor.sense(interaction, truth=truth)
     except Exception as error:
         return Failure(owner="sensor", reason="error", message=f"{type(error).__name__}: {error}")
     sensed = given if isinstance(given, Sensed) else Sensed(values=given)
@@ -1065,9 +1081,9 @@ async def sense(
     before it got this far.
 
     It reads as many interactions at once as the design's ``trials_in_flight``, each reading
-    in a task of its own; a sensor whose kind does not allow overlap (or is not declared here)
-    reads one interaction at a time. The readings come in ``seq`` order, then the design's
-    order of sensors and metrics, whatever order the interactions were given in.
+    in a task of its own; a sensor that does not allow overlap reads one interaction at a time. The
+    readings come in ``seq`` order, then the design's order of sensors and metrics, whatever order
+    the interactions were given in.
     """
     planned = {trial.seq: trial for trial in trials}
     carried = sorted(
@@ -1077,7 +1093,7 @@ async def sense(
     alone = {
         selected.type: asyncio.Lock()
         for selected in setup.design.sensors
-        if (declared := kit.kinds.get(selected.type)) is None or declared.overlap != "allowed"
+        if kit.types[selected.type].spec.overlap != "allowed"
     }
     found: dict[tuple[int, int], list[Reading]] = {}
 
@@ -1115,10 +1131,6 @@ async def _read(
 ) -> list[Reading]:
     """What one sensor reads of one interaction: a reading per metric the design has it
     read, each naming the sessions the sensor made in this task."""
-    declared = kit.kinds.get(selected.type)
-    options = selected.options
-    if declared is not None:
-        options = placed(declared, options, setup.base)
     readings: list[Reading] = []
     with _span(
         scope,
@@ -1127,7 +1139,7 @@ async def _read(
         **{"ix.trial.seq": interaction.seq, "ix.subject": interaction.subject},
     ) as span:
         async with _attributed(scope) as attribution:
-            measured = await measure(kit.sensors[selected.type], interaction, truth, options)
+            measured = await measure(kit.sensors[selected.type], interaction, truth)
         sessions = attribution.sessions()
         for name in selected.metrics:
             metric = setup.design.metric(name)

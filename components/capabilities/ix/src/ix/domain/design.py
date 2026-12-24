@@ -1,15 +1,15 @@
-"""Resolution: an experiment, its genre and the kinds it names become one design.
+"""Resolution: an experiment, its genre and the types it names become one design.
 
-The experiment says what its author chose; the genre supplies the rest; the kinds say which
+The experiment says what its author chose; the genre supplies the rest; the types say which
 sensor provides each metric, and what each option an entry leaves out is carried out with.
 The design holds every value a run would use and, in ``provenance``, where each came from:
 the ``experiment``, the ``genre``, ``ix`` (a rule of the core, the same under every genre),
-the ``kind`` (an option's declared default), or the ``runtime`` (an option whose value, left
+the ``type`` (an option's default), or the ``runtime`` (an option whose value, left
 out, is the runtime's own, which ix cannot know). It is what a registration freezes.
 
 **An entry is addressed one way.** The design's ``defaults`` and the plan's provenance name
 an entry by its key (:func:`subject_entry`, :func:`probe_entry`, :func:`sensor_entry`,
-:data:`ENVIRONMENT`): ``subjects.<name>``, ``probes.<id>``, ``sensors.<kind>``, unique where
+:data:`ENVIRONMENT`): ``subjects.<name>``, ``probes.<id>``, ``sensors.<type>``, unique where
 the place validation names it is not (``sensors`` for every sensor ix chose).
 
 **Metrics are provided, not asserted.** For each metric the experiment names, exactly one
@@ -20,12 +20,24 @@ probes meet. None is ``metric_unprovided``; two are ``metric_ambiguous``.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Literal, Protocol
 
 from pydantic import Field
 
 from ix.domain import schema
+from ix.domain.config import (
+    Filled,
+    Read,
+    defaults,
+    fill_options,
+    left_out,
+    left_to_runtime,
+    merged,
+    read,
+    required,
+    unfollowed,
+)
 from ix.domain.experiment import (
     STATISTICS,
     Guardrail,
@@ -33,12 +45,15 @@ from ix.domain.experiment import (
     Margin,
     MetricRef,
     Threshold,
+    cells,
     default_estimator,
 )
 from ix.domain.genre import CONTROL, AnalysisRef, Calibration, Order, VerdictForm
-from ix.domain.kind import Confusion, Filled, Metric, check_options, merged
+from ix.domain.placeholders import placeholders
 from ix.domain.problem import InvalidExperimentError, problem
+from ix.domain.run import cell_key
 from ix.domain.schema import Record
+from ix.domain.types import Confusion, Metric
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
@@ -46,16 +61,13 @@ if TYPE_CHECKING:
     from gnx.problems import Problem
 
     from ix.domain.experiment import (
-        EnvironmentConfig,
         Experiment,
         ProbeConfig,
         ProbeSet,
-        SensorConfig,
-        SubjectConfig,
     )
     from ix.domain.genre import Genre
-    from ix.domain.kind import Kind, Kinds, SensorKind
     from ix.domain.run import Trial
+    from ix.domain.types import AdapterType, Port, SensorSpec, Types
 
 #: Where a resolved value came from.
 Origin = Literal["experiment", "genre", "ix", "type", "runtime"]
@@ -74,9 +86,9 @@ def probe_entry(probe: str) -> str:
     return f"probes.{probe}"
 
 
-def sensor_entry(kind: str) -> str:
-    """The key of the sensor of ``kind`` (a type URL): a run uses one entry of each."""
-    return f"sensors.{schema.short(kind)}"
+def sensor_entry(type_url: str) -> str:
+    """The key of the sensor of ``type_url``: a run uses one entry of each."""
+    return f"sensors.{schema.short(type_url)}"
 
 
 class SourcedValue(Record):
@@ -98,7 +110,7 @@ class RoleAssignment(Record):
 
 class SelectedSensor(Record):
     """A sensor a run would use, the metrics it is there for, and who chose it (``origin``);
-    and the confusion its kind declares, which a report tabulates."""
+    and the confusion its type declares, which a report tabulates."""
 
     #: The sensor's type URL.
     type: str
@@ -141,9 +153,9 @@ class Design(Record):
     analysis: AnalysisRef
     verdict_form: VerdictForm
     report: tuple[str, ...]
-    #: The default of each option an entry leaves out, as its kind declares it, by the
+    #: The default of each option an entry leaves out, as its type declares it, by the
     #: entry's key (``probes.ask``: ``{timeout: 600s}``), and inside a mapping it writes that
-    #: its kind declares further (``environment``: ``{services: {api: {startup_timeout:
+    #: its type declares further (``environment``: ``{services: {api: {startup_timeout:
     #: 30s}}}``): what a run carries the entry out with besides what is written, and what a
     #: registration freezes.
     defaults: dict[str, Filled] = {}
@@ -157,7 +169,7 @@ class Design(Record):
 
     def options(self, entry: str, written: Mapping[str, Any]) -> dict[str, Any]:
         """The options of the entry keyed ``entry`` as a run carries it out: ``written``,
-        with each default its kind declares for what ``written`` leaves out, mapping by
+        with each default its type declares for what ``written`` leaves out, mapping by
         mapping."""
         return merged(self.defaults.get(entry, {}), written)
 
@@ -264,51 +276,52 @@ def named_metrics(experiment: Experiment) -> list[tuple[str, str]]:
     return named
 
 
-type _Choice = tuple[SensorKind, Origin, dict[str, Any]]
+type _Sensor = AdapterType[SensorSpec]
+type _Choice = tuple[_Sensor, Origin, dict[str, Any]]
 
 
-def _offered(experiment: Experiment, kinds: Kinds, probes: ProbeSet | None) -> set[str] | None:
+def _offered(experiment: Experiment, types: Types, probes: ProbeSet | None) -> set[str] | None:
     """The facets a sensor may need here: those every subject offers, and what any probe
-    leaves behind. None while any kind in play is unknown (that is reported where it is
+    leaves behind. None while any type in play is unknown (that is reported where it is
     named)."""
-    subject_kinds = [kinds.get("subject", subject.type) for subject in experiment.subjects.values()]
     if probes is None:
         return None
-    probe_kinds = [kinds.get("probe", probe.type) for probe in probes.probes]
-    if not all(subject_kinds) or not all(probe_kinds):
+    reached = [types.get("subject", subject.type) for subject in experiment.subjects.values()]
+    applied = [types.get("probe", probe.type) for probe in probes.probes]
+    if not all(reached) or not all(applied):
         return None
-    offered = set.intersection(*(set(kind.offers) for kind in subject_kinds if kind))
-    return offered | {facet for kind in probe_kinds if kind for facet in kind.offers}
+    offered = set.intersection(*(set(one.spec.offered) for one in reached if one))
+    return offered | {facet for one in applied if one for facet in one.spec.offered}
 
 
-def _fits(sensor: SensorKind, offered: set[str] | None) -> bool:
-    return offered is None or set(sensor.needs) <= offered
+def _fits(sensor: _Sensor, offered: set[str] | None) -> bool:
+    return offered is None or set(sensor.spec.needs) <= offered
 
 
-def _provides(sensor: SensorKind, metric: str) -> bool:
-    return any(declared.name == metric for declared in sensor.metrics)
+def _provides(sensor: _Sensor, metric: str) -> bool:
+    return any(declared.name == metric for declared in sensor.spec.metrics)
 
 
 def _listed(
-    experiment: Experiment, kinds: Kinds, offered: set[str] | None
-) -> tuple[list[tuple[int, SensorKind]], list[Problem]]:
+    experiment: Experiment, types: Types, offered: set[str] | None
+) -> tuple[list[tuple[int, _Sensor]], list[Problem]]:
     """The sensors the experiment lists under ``sensors:``, by position, and each that the
     subjects and probes cannot feed."""
-    listed: list[tuple[int, SensorKind]] = []
+    listed: list[tuple[int, _Sensor]] = []
     problems: list[Problem] = []
     for index, selection in enumerate(experiment.sensors):
-        sensor = kinds.get("sensor", selection.type)
+        sensor = types.get("sensor", selection.type)
         if sensor is None:
-            continue  # an unknown kind is reported where the kind is named
-        first = next((at for at, kind in listed if kind.name == sensor.name), None)
+            continue  # an unknown type is reported where it is named
+        first = next((at for at, other in listed if other.name == sensor.name), None)
         if first is not None:
-            # A run keeps one entry per sensor kind: a second would replace the first's options.
+            # A run keeps one entry of each: a second would replace the first's options.
             problems.append(
                 problem(
                     f"sensors.{index}.type",
                     kind="name_taken",
                     message=f"sensor {schema.short(sensor.name)} is listed at sensors.{first} "
-                    "already; a run uses one entry of each sensor kind",
+                    "already; a run uses one entry of each sensor",
                     fix=f"keep one {schema.short(sensor.name)} entry: merge this one's options "
                     "into it, or remove it",
                     got=selection.type,
@@ -317,16 +330,16 @@ def _listed(
             continue
         listed.append((index, sensor))
         if not _fits(sensor, offered):
-            lacking = sorted(set(sensor.needs) - (offered or set()))
+            lacking = sorted(set(sensor.spec.needs) - (offered or set()))
             problems.append(
                 problem(
                     f"sensors.{index}.type",
-                    kind="kind_unfit",
+                    kind="type_unfit",
                     message=f"sensor {schema.short(sensor.name)} needs {', '.join(lacking)}, which "
                     "the subjects and probes of this experiment do not offer "
                     f"(they offer: {', '.join(sorted(offered or ())) or 'nothing'})",
-                    fix="remove this sensor, or use subject and probe kinds that offer "
-                    f"{', '.join(lacking)} (`ix kinds` lists what each offers)",
+                    fix="remove this sensor, or use subjects and probes that offer "
+                    f"{', '.join(lacking)} (`ix types` lists what each offers)",
                     got=selection.type,
                 )
             )
@@ -334,10 +347,10 @@ def _listed(
 
 
 def _chosen_by_ix(
-    path: str, metric: str, kinds: Kinds, offered: set[str] | None
+    path: str, metric: str, types: Types, offered: set[str] | None
 ) -> tuple[_Choice | None, list[Problem]]:
     """The one installed sensor that provides ``metric`` and can be fed here."""
-    installed = [sensor for sensor in kinds.of("sensor") if _provides(sensor, metric)]
+    installed = [sensor for sensor in types.of("sensor") if _provides(sensor, metric)]
     fitting = [sensor for sensor in installed if _fits(sensor, offered)]
     if len(fitting) == 1:
         (sensor,) = fitting
@@ -347,10 +360,10 @@ def _chosen_by_ix(
                 "sensors",
                 kind="option_missing",
                 message=f"metric {metric!r} comes from sensor {label}, which requires option "
-                f"{required!r}",
-                fix=f"sensors: [{{type: {label}, {required}: <value>}}]",
+                f"{name!r}",
+                fix=f"sensors: [{{type: {label}, {name}: <value>}}]",
             )
-            for required in sensor.required({})
+            for name in required(sensor.config)
         ]
     if len(fitting) > 1:
         labels = [schema.short(sensor.name) for sensor in fitting]
@@ -365,19 +378,19 @@ def _chosen_by_ix(
                 got=metric,
             )
         ]
-    return None, [_unprovided(path, metric, kinds, installed, offered)]
+    return None, [_unprovided(path, metric, types, installed, offered)]
 
 
 def _unprovided(
-    path: str, metric: str, kinds: Kinds, installed: list[SensorKind], offered: set[str] | None
+    path: str, metric: str, types: Types, installed: list[_Sensor], offered: set[str] | None
 ) -> Problem:
     available = sorted(
-        {declared.name for sensor in kinds.of("sensor") if _fits(sensor, offered)
-         for declared in sensor.metrics}
+        {declared.name for sensor in types.of("sensor") if _fits(sensor, offered)
+         for declared in sensor.spec.metrics}
     )  # fmt: skip
     if installed:
         sensor = installed[0]
-        lacking = sorted(set(sensor.needs) - (offered or set()))
+        lacking = sorted(set(sensor.spec.needs) - (offered or set()))
         message = (
             f"metric {metric!r} comes from sensor {schema.short(sensor.name)}, which needs "
             f"{', '.join(lacking)}; the subjects and probes here do not offer that"
@@ -389,7 +402,7 @@ def _unprovided(
         kind="metric_unprovided",
         message=message,
         fix="name a metric a sensor provides here: "
-        f"{', '.join(available) or '(none)'} (`ix kinds` lists them)",
+        f"{', '.join(available) or '(none)'} (`ix types` lists them)",
         allowed=available,
         got=metric,
     )
@@ -399,8 +412,8 @@ def _choose(
     path: str,
     metric: str,
     experiment: Experiment,
-    kinds: Kinds,
-    listed: list[tuple[int, SensorKind]],
+    types: Types,
+    listed: list[tuple[int, _Sensor]],
     offered: set[str] | None,
 ) -> tuple[_Choice | None, list[Problem]]:
     """The sensor that provides ``metric``: the one listed under ``sensors:`` that does,
@@ -421,11 +434,11 @@ def _choose(
                 got=metric,
             )
         ]
-    return _chosen_by_ix(path, metric, kinds, offered)
+    return _chosen_by_ix(path, metric, types, offered)
 
 
-def _declared(sensor: SensorKind, metric: str) -> Metric:
-    return next(declared for declared in sensor.metrics if declared.name == metric)
+def _declared(sensor: _Sensor, metric: str) -> Metric:
+    return next(declared for declared in sensor.spec.metrics if declared.name == metric)
 
 
 def _mismatches(experiment: Experiment, chosen: dict[str, _Choice]) -> list[Problem]:
@@ -456,19 +469,19 @@ def _mismatches(experiment: Experiment, chosen: dict[str, _Choice]) -> list[Prob
 
 
 def _selected(
-    experiment: Experiment, listed: list[tuple[int, SensorKind]], chosen: dict[str, _Choice]
+    experiment: Experiment, listed: list[tuple[int, _Sensor]], chosen: dict[str, _Choice]
 ) -> tuple[SelectedSensor, ...]:
     """Each sensor a run would use: every listed one, even when no decision reads it, and
     every one chosen for a metric; each reading every metric it declares a flag for."""
-    kinds = {sensor.name: sensor for _, sensor in listed}
-    kinds |= {sensor.name: sensor for sensor, _, _ in chosen.values()}
+    used = {sensor.name: sensor for _, sensor in listed}
+    used |= {sensor.name: sensor for sensor, _, _ in chosen.values()}
     by_sensor = {
         sensor.name: SelectedSensor(
             type=sensor.name,
             metrics=(),
             options=dict(experiment.sensors[index].options),
             origin="experiment",
-            confusion=sensor.confusion,
+            confusion=sensor.spec.confusion,
         )
         for index, sensor in listed
     }
@@ -479,24 +492,25 @@ def _selected(
             metrics=(*(current.metrics if current else ()), metric),
             options=current.options if current else options,
             origin=current.origin if current else origin,
-            confusion=sensor.confusion,
+            confusion=sensor.spec.confusion,
         )
     for name, selected in list(by_sensor.items()):
-        flagged = [m.name for m in kinds[name].metrics if m.flag and m.name not in selected.metrics]
+        declared = used[name].spec.metrics
+        flagged = [m.name for m in declared if m.flag and m.name not in selected.metrics]
         if flagged:
             by_sensor[name] = selected.model_copy(update={"metrics": (*selected.metrics, *flagged)})
     return tuple(by_sensor.values())
 
 
-def select_sensors(experiment: Experiment, kinds: Kinds, probes: ProbeSet | None) -> Instruments:
+def select_sensors(experiment: Experiment, types: Types, probes: ProbeSet | None) -> Instruments:
     """Resolve every named metric to the one sensor that provides it."""
-    offered = _offered(experiment, kinds, probes)
-    listed, problems = _listed(experiment, kinds, offered)
+    offered = _offered(experiment, types, probes)
+    listed, problems = _listed(experiment, types, offered)
     chosen: dict[str, _Choice] = {}
     for path, metric in named_metrics(experiment):
         if metric in chosen:
             continue
-        choice, found = _choose(path, metric, experiment, kinds, listed, offered)
+        choice, found = _choose(path, metric, experiment, types, listed, offered)
         problems += found
         if choice is not None:
             chosen[metric] = choice
@@ -504,150 +518,176 @@ def select_sensors(experiment: Experiment, kinds: Kinds, probes: ProbeSet | None
     sensors = _selected(experiment, listed, chosen)
     declared = {metric: _declared(sensor, metric) for metric, (sensor, _, _) in chosen.items()}
     for _, sensor in listed:
-        declared |= {m.name: m for m in sensor.metrics if m.flag and m.name not in declared}
+        declared |= {m.name: m for m in sensor.spec.metrics if m.flag and m.name not in declared}
     for sensor, _, _ in chosen.values():
-        declared |= {m.name: m for m in sensor.metrics if m.flag and m.name not in declared}
+        declared |= {m.name: m for m in sensor.spec.metrics if m.flag and m.name not in declared}
     return Instruments(sensors=sensors, metrics=declared, problems=tuple(problems))
 
 
+# --- entries ------------------------------------------------------------------------------
+
+
 @dataclass(frozen=True)
-class KindUse:
-    """One place the experiment names a kind: where, which kind, and the options written
-    beside it."""
+class Configured:
+    """An entry's options as some of its trials carry them out, as far as is known before one
+    starts, read as its config."""
 
-    path: str
-    kind: Kind
-    options: dict[str, Any]
-
-
-def kind_uses(
-    experiment: Experiment, kinds: Kinds, probes: ProbeSet | None
-) -> tuple[tuple[KindUse, ...], tuple[Problem, ...]]:
-    """Every use of a kind in the experiment, and the problems with them: unknown kinds, and
-    options the kind does not take."""
-    found: list[KindUse] = []
-    problems: list[Problem] = []
-    unknown: set[tuple[str, str]] = set()
-
-    def bind(
-        path: str,
-        *,
-        family: str,
-        entry: SubjectConfig | ProbeConfig | EnvironmentConfig | SensorConfig,
-    ) -> None:
-        kind = kinds.get(family, entry.type)
-        if kind is None:
-            if (family, entry.type) not in unknown:  # once per kind, however many name it
-                unknown.add((family, entry.type))
-                problems.append(
-                    problem(
-                        f"{path}.type",
-                        kind="name_unknown",
-                        message=f"no {family} kind named {entry.type!r}",
-                        allowed=kinds.names(family),
-                        got=entry.type,
-                    )
-                )
-            return
-        found.append(KindUse(path=path, kind=kind, options=entry.options))
-        problems.extend(check_options(kind, entry.options, path))
-
-    bind("environment", family="environment", entry=experiment.environment)
-    for name, subject in experiment.subjects.items():
-        bind(f"subjects.{name}", family="subject", entry=subject)
-    if experiment.probes:
-        for index, probe in enumerate(experiment.probes):
-            bind(f"probes.{index}", family="probe", entry=probe)
-    elif probes is not None:
-        for probe in probes.probes:
-            bind(f"probes.{probe.id}", family="probe", entry=probe)
-    for index, selection in enumerate(experiment.sensors):
-        bind(f"sensors.{index}", family="sensor", entry=selection)
-    return tuple(found), tuple(problems)
-
-
-def kinds_in_use(
-    experiment: Experiment, design: Design, probes: ProbeSet
-) -> tuple[tuple[str, str], ...]:
-    """Each kind a run of the experiment uses, once, as (where it is first named, the kind's
-    type URL)."""
-    uses: list[tuple[str, str]] = [
-        ("environment", schema.url("environment", experiment.environment.type))
-    ]
-    uses += [
-        (f"subjects.{name}", schema.url("subject", subject.type))
-        for name, subject in experiment.subjects.items()
-    ]
-    uses += [(f"probes.{probe.id}", schema.url("probe", probe.type)) for probe in probes.probes]
-    uses += [("sensors", sensor.type) for sensor in design.sensors]
-    first: dict[str, str] = {}
-    for where, kind in uses:
-        first.setdefault(kind, where)
-    return tuple((where, kind) for kind, where in first.items())
+    read: Read
+    #: Those trials, each by its cell's key and its subject.
+    trials: frozenset[tuple[str, str]]
 
 
 @dataclass(frozen=True)
 class Entry:
     """One entry a run carries out: its key (see the module docstring), where it is written
     as validation names it (``probes.0`` for a probe written inline, ``sensors`` for one ix
-    chose), its kind's type URL, and its options."""
+    chose), its type and its options as written."""
 
     key: str
     where: str
-    type: str
+    of: AdapterType[Any]
     options: Mapping[str, Any]
+    #: Its options as each of its trials carries them out: each default filled in, and, for a
+    #: subject and a probe, the cell's levels and, for a probe, the subject's options.
+    configured: tuple[Configured, ...] = ()
+    #: What is wrong with its options, each problem once.
+    problems: tuple[Problem, ...] = ()
+    #: The metrics the experiment reads from it, for a sensor.
+    metrics: tuple[str, ...] = ()
+
+    @property
+    def configs(self) -> tuple[Any, ...]:
+        """Each config its trials have that can be read."""
+        return tuple(one.read.config for one in self.configured if one.read.config is not None)
+
+    @property
+    def waits(self) -> tuple[str, ...]:
+        """Its options that hold a placeholder only a trial fills."""
+        return tuple(dict.fromkeys(name for one in self.configured for name in one.read.waits))
 
 
-def entries(
+type _Written = tuple[str, str, Port, str, Mapping[str, Any]]
+
+
+def _written(
     experiment: Experiment, probes: ProbeSet | None, sensors: Sequence[SelectedSensor]
-) -> tuple[Entry, ...]:
-    """Every entry a run of the experiment carries out, with its options as written: the
-    environment, each subject, each probe (none while ``probes`` is unknown) and each of
-    ``sensors``, the ones the design uses."""
-    found = [
-        Entry(
-            ENVIRONMENT,
-            ENVIRONMENT,
-            schema.url("environment", experiment.environment.type),
-            experiment.environment.options,
-        )
-    ]
-    found += [
-        Entry(subject_entry(name), f"subjects.{name}", schema.url("subject", s.type), s.options)
-        for name, s in experiment.subjects.items()
-    ]
+) -> list[_Written]:
+    """Each entry's key, place, port, type and options as written: the environment, each
+    subject, each probe (none while ``probes`` is unknown) and each of ``sensors``."""
     inline = bool(experiment.probes)
-    found += [
-        Entry(
-            probe_entry(probe.id),
-            f"probes.{index if inline else probe.id}",
-            schema.url("probe", probe.type),
-            probe.options,
-        )
-        for index, probe in enumerate(probes.probes if probes is not None else ())
-    ]
     listed = {
         schema.url("sensor", entry.type): index for index, entry in enumerate(experiment.sensors)
     }
-    found += [
-        Entry(
-            sensor_entry(sensor.type),
-            "sensors" if sensor.type not in listed else f"sensors.{listed[sensor.type]}",
-            sensor.type,
-            sensor.options,
-        )
-        for sensor in sensors
+    environment = experiment.environment
+    return [
+        (ENVIRONMENT, ENVIRONMENT, "environment", environment.type, environment.options),
+        *(
+            (subject_entry(name), f"subjects.{name}", "subject", subject.type, subject.options)
+            for name, subject in experiment.subjects.items()
+        ),
+        *(
+            (
+                probe_entry(probe.id),
+                f"probes.{index if inline else probe.id}",
+                "probe",
+                probe.type,
+                probe.options,
+            )
+            for index, probe in enumerate(probes.probes if probes is not None else ())
+        ),
+        *(
+            (
+                sensor_entry(sensor.type),
+                f"sensors.{at}" if at is not None else "sensors",
+                "sensor",
+                sensor.type,
+                sensor.options,
+            )
+            for sensor in sensors
+            for at in [listed.get(schema.url("sensor", sensor.type))]
+        ),
     ]
+
+
+def unknown_types(experiment: Experiment, types: Types, probes: ProbeSet | None) -> list[Problem]:
+    """A problem for each type the experiment names that its port does not have, once however
+    many entries name it."""
+    listed = [SelectedSensor(type=one.type, metrics=()) for one in experiment.sensors]
+    found: dict[tuple[str, str], Problem] = {}
+    for _, where, port, name, _ in _written(experiment, probes, listed):
+        if types.get(port, name) is not None or (port, name) in found:
+            continue
+        said = types.unusable.get(schema.url(port, name))
+        lost = (
+            f"; it may be one of an extension that failed to load ({'; '.join(types.quarantined)})"
+        )
+        found[port, name] = problem(
+            f"{where}.type",
+            kind="name_unknown",
+            message=f"no {port} type named {name!r}"
+            + (f" can be used here: {said}" if said else lost if types.quarantined else ""),
+            allowed=types.names(port),
+            got=name,
+        )
+    return list(found.values())
+
+
+def entries(
+    experiment: Experiment,
+    types: Types,
+    probes: ProbeSet | None,
+    sensors: Sequence[SelectedSensor],
+) -> tuple[Entry, ...]:
+    """Every entry of a known type a run of the experiment carries out, with ``sensors`` the
+    ones the design uses, each with its options read as every trial of it has them."""
+    levels = {cell_key(cell): cell for cell in cells(experiment.factors)}
+    everywhere = [(cell, name) for cell in levels for name in experiment.subjects]
+    read_from = {sensor_entry(sensor.type): sensor.metrics for sensor in sensors}
+    known: dict[tuple[str, str], dict[str, Any]] = {}
+    found: list[Entry] = []
+    for key, where, port, name, options in _written(experiment, probes, sensors):
+        of = types.get(port, name)
+        if of is None:
+            continue  # an unknown type is reported where it is named
+        carried = merged(defaults(of.config, options), options)
+        # Each distinct filling once, with the trials that have it.
+        filled: dict[str, tuple[dict[str, Any], list[tuple[str, str]]]] = {}
+        whole = port in ("environment", "sensor")
+        mine = [(c, s) for c, s in everywhere if port != "subject" or key == subject_entry(s)]
+        for trial in mine if port == "subject" or (not whole and placeholders(carried)) else ():
+            cell, subject = trial
+            bound = {**known.get((cell, subject), {}), **levels[cell]}
+            as_filled = fill_options(of.config, carried, bound, ahead=True)
+            if port == "subject":
+                known[trial] = as_filled
+            filled.setdefault(repr(as_filled), (as_filled, []))[1].append(trial)
+        given = filled.values() or [
+            (carried if whole else fill_options(of.config, carried, {}, ahead=True), mine)
+        ]
+        configured = tuple(
+            Configured(
+                read(of.config, held, where, f"{port} {of.label}", whole=whole), frozenset(trials)
+            )
+            for held, trials in given
+        )
+        once: dict[tuple[str, str], Problem] = {}
+        for one in [
+            *unfollowed(of.config, options, where),
+            *(one for each in configured for one in each.read.problems),
+        ]:
+            once.setdefault((one.path, one.kind), one)
+        found.append(
+            Entry(key, where, of, options, configured, tuple(once.values()), read_from.get(key, ()))
+        )
     return tuple(found)
 
 
-def entries_in_use(experiment: Experiment, design: Design, probes: ProbeSet) -> tuple[Entry, ...]:
-    """Every entry a run of the experiment carries out (:func:`entries`), with its options as
-    the run carries them out (:meth:`Design.options`)."""
-    return tuple(
-        replace(entry, options=design.options(entry.key, entry.options))
-        for entry in entries(experiment, probes, design.sensors)
-    )
+def in_use(entries: Sequence[Entry]) -> dict[str, str]:
+    """Each type a run of ``entries`` uses (its URL), with where it is first named."""
+    found: dict[str, str] = {}
+    for entry in entries:
+        found.setdefault(entry.of.name, entry.where)
+    return found
 
 
 def trial_entries(trial: Trial, design: Design) -> frozenset[str]:
@@ -692,18 +732,6 @@ def carried_out(
             )
             for probe in probes
         ),
-    )
-
-
-def missing_adapters(
-    experiment: Experiment, design: Design, probes: ProbeSet, adapters: frozenset[str]
-) -> tuple[tuple[str, str], ...]:
-    """Each kind in use that ``adapters`` (kind type URLs) does not hold, as
-    :func:`kinds_in_use` gives it. A run needs every one."""
-    return tuple(
-        (where, kind)
-        for where, kind in kinds_in_use(experiment, design, probes)
-        if kind not in adapters
     )
 
 
@@ -814,26 +842,23 @@ def _leaves(filled: Filled, prefix: str) -> list[tuple[str, Level]]:
     return found
 
 
-def _kind_defaults(
-    experiment: Experiment, kinds: Kinds, probes: ProbeSet | None, sensors: Sequence[SelectedSensor]
+def _type_defaults(
+    experiment: Experiment, entries: Sequence[Entry]
 ) -> tuple[dict[str, Filled], list[SourcedValue]]:
-    """What each entry's kind supplies for what it leaves out: the defaults, by the entry's
-    key, and where each value came from, its kind's ``default`` (at its dotted path, inside
-    a mapping too) or its runtime (a subject's, for a probe or a sensor); and each option
-    whose absence its kind declares a meaning for (``left_out``), from the kind, with no
-    value and the meaning as its note."""
-    defaults: dict[str, Filled] = {}
+    """What each entry's type supplies for what it leaves out: the defaults, by the entry's
+    key, and where each value came from, its type (at its dotted path, inside a mapping too) or
+    its runtime (a subject's, for a probe or a sensor); and each option whose absence its type
+    gives a meaning, from the type, with no value and the meaning as its note."""
+    supplied: dict[str, Filled] = {}
     sourced: list[SourcedValue] = []
     subjects = [subject.options for subject in experiment.subjects.values()]
-    for entry in entries(experiment, probes, sensors):
-        kind = kinds.kinds.get(entry.type)
-        if kind is None:
-            continue  # an unknown kind is reported where it is named
-        filled = kind.defaults(entry.options)
+    for entry in entries:
+        model = entry.of.config
+        filled = defaults(model, entry.options)
         if filled:
-            defaults[entry.key] = filled
+            supplied[entry.key] = filled
         sourced += [
-            _from("type", path=path, value=value, note=kind.name)
+            _from("type", path=path, value=value, note=entry.of.name)
             for path, value in _leaves(filled, entry.key)
         ]
         sourced += [
@@ -843,13 +868,13 @@ def _kind_defaults(
                 value=None,
                 note=f"left out, so {runtime or 'its runtime'} decides; ix does not know the value",
             )
-            for name, runtime in kind.left_to_runtime(entry.options, subjects).items()
+            for name, runtime in left_to_runtime(model, entry.options, subjects).items()
         ]
         sourced += [
             _from("type", path=f"{entry.key}.{name}", value=None, note=f"{meaning} (default)")
-            for name, meaning in kind.left_out(entry.options).items()
+            for name, meaning in left_out(model, entry.options).items()
         ]
-    return defaults, sourced
+    return supplied, sourced
 
 
 @dataclass(frozen=True)
@@ -908,16 +933,16 @@ def _settings(experiment: Experiment, genre: Genre, control: str | None) -> _Set
     return _Settings(repeats=repeats, seed=seed, comparison=comparison, sourced=tuple(sourced))
 
 
-def _shared(experiment: Experiment, kinds: Kinds) -> tuple[str, ...]:
-    """What the trials of a run share (:attr:`Design.shared`), as its kinds declare
+def _shared(experiment: Experiment, types: Types) -> tuple[str, ...]:
+    """What the trials of a run share (:attr:`Design.shared`), as its types declare
     (``fresh``)."""
     found = [
         f"subject {name} ({subject.type})"
         for name, subject in experiment.subjects.items()
-        if (kind := kinds.get("subject", subject.type)) is not None and not kind.fresh
+        if (of := types.get("subject", subject.type)) is not None and not of.spec.fresh
     ]
-    environment = kinds.get("environment", experiment.environment.type)
-    if environment is not None and not environment.fresh:
+    environment = types.get("environment", experiment.environment.type)
+    if environment is not None and not environment.spec.fresh:
         found.append(f"the environment ({experiment.environment.type})")
     return tuple(found)
 
@@ -925,10 +950,9 @@ def _shared(experiment: Experiment, kinds: Kinds) -> tuple[str, ...]:
 def resolve(
     experiment: Experiment,
     genre: Genre,
-    kinds: Kinds,
-    probes: ProbeSet | None,
-    *,
-    instruments: Instruments | None = None,
+    types: Types,
+    instruments: Instruments,
+    entries: Sequence[Entry],
 ) -> Design:
     """The design of ``experiment`` under ``genre``.
 
@@ -943,10 +967,9 @@ def resolve(
             tuple(problems),
             fix="ix validate reports every problem with its fix",
         )
-    instruments = instruments or select_sensors(experiment, kinds, probes)
     settings = _settings(experiment, genre, control)
     provenance = list(settings.sourced)
-    defaults, supplied = _kind_defaults(experiment, kinds, probes, instruments.sensors)
+    supplied, sourced_types = _type_defaults(experiment, entries)
 
     if experiment.margin is not None:
         # The genres supply no margin: it is always the author's, and the plan says so.
@@ -974,7 +997,7 @@ def resolve(
         guardrails.append(
             guardrail.model_copy(update={"statistic": statistic, "estimator": estimator})
         )
-    provenance += supplied
+    provenance += sourced_types
 
     design = Design(
         experiment=experiment.name,
@@ -996,8 +1019,8 @@ def resolve(
         analysis=genre.analysis,
         verdict_form=genre.verdict_form,
         report=genre.report,
-        defaults=defaults,
-        shared=_shared(experiment, kinds),
+        defaults=supplied,
+        shared=_shared(experiment, types),
         provenance=tuple(provenance),
     )
     return design.model_copy(update={"hypotheses": _hypotheses(experiment, genre, design)})

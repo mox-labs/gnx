@@ -2,7 +2,7 @@
 
 An agent acts on this prose, so every claim in it is held to the code: the frontmatter is a
 valid skill, the version is the installed one, each command and flag it names exists, the
-exit table is the one table, every example validates, each genre and kind is taught from its
+exit table is the one table, every example validates, each genre and type is taught from its
 record, and what an agent needs to act sits within the first 5,000 tokens.
 """
 
@@ -18,6 +18,8 @@ from typing import Any, get_args
 import pytest
 import yaml
 from click.testing import CliRunner, Result
+from ix_fakes import fake_registry
+from pydantic import TypeAdapter
 
 import ix
 from ix.adapters._in.cli import main
@@ -40,9 +42,10 @@ from ix.application.skill import (
     SKILL_FILE,
     VALUE_FORMS,
 )
+from ix.composition import Root
+from ix.domain.config import Rate, Seconds, defaults
 from ix.domain.errors import ERROR_KINDS, EXIT_CODES, EXIT_MEANINGS, EXIT_NEXT
 from ix.domain.experiment import Experiment, Margin
-from ix.domain.kind import Kinds, arrivals, seconds
 from ix.domain.problem import PROBLEM_KINDS
 
 Write = Any  # the write_experiment fixture
@@ -290,7 +293,7 @@ class TestTheFirstResult:
         assert ix.validate(lab).valid
         plan = ix.plan(lab)
         assert f"`Model calls: at most {plan.work.model_calls}`" in text
-        judged = {m.name for k in ix.kinds().of("sensor") for m in k.metrics if m.judged}
+        judged = {m.name for one in ix.types().of("sensor") for m in one.spec.metrics if m.judged}
         data = yaml.safe_load(AGENT_EXAMPLES["prompts"])
         assert data["primary"]["metric"] not in judged and judged & set(data["metrics"])
         report = ix.run(lab, dry_run=True)
@@ -359,7 +362,7 @@ class TestReferences:
         assert raised.value.details == {"path": "--reference", "value": "nope"}
 
     def test_a_reference_without_skill_is_a_usage_error(self) -> None:
-        result = _run("-r", "kinds")
+        result = _run("-r", "types")
         assert result.exit_code == 2 and "--skill" in result.stderr
 
 
@@ -438,20 +441,20 @@ class TestEveryClaimHolds:
             file = _lab(tmp_path / f"example-{index}", block) / "experiment.yaml"
             result = ix.validate(file)
             assert result.valid, (block, result.problems)
-            # An agent copies the examples, so each names only kinds this ix can run.
+            # An agent copies the examples, so each names only types this ix can run.
             assert result.warnings == (), block
             plan = ix.plan(file)
-            assert plan.trials.total > 0 and plan.unimplemented == (), block
+            assert plan.trials.total > 0 and plan.unbuildable == (), block
 
     def test_the_quick_start_can_run_here_as_written(self, tmp_path: Path) -> None:
-        """It names programs that exist (``python3``) and kinds with adapters. Whether k6 is
+        """It names programs that exist (``python3``) and types with adapters. Whether k6 is
         installed is the host's business; the skill says how to check."""
         assert f"```yaml\n{QUICK_START.rstrip()}\n```" in _skill()
         directory = tmp_path / "static"
         directory.mkdir()
         (directory / "experiment.yaml").write_text(QUICK_START)
         plan = ix.plan(directory)
-        assert plan.genre == "evaluate" and plan.unimplemented == ()
+        assert plan.genre == "evaluate" and plan.unbuildable == ()
         assert {r.need for r in plan.requirements} == {"'python3' on PATH", "'k6' on PATH"}
         assert set(yaml.safe_load(QUICK_START)) == {"name", "question", "genre", "subjects",
                                                     "probes", "primary", "threshold"}  # fmt: skip
@@ -478,17 +481,19 @@ class TestEveryClaimHolds:
 
     def test_every_value_form_it_shows_parses(self) -> None:
         for example in VALUE_FORMS["duration"][1]:
-            assert seconds(float(example) if example.isdigit() else example) is not None
+            written = float(example) if example.isdigit() else example
+            assert TypeAdapter(Seconds).validate_python(written) >= 0, example
         for example in VALUE_FORMS["rate"][1]:
-            assert arrivals(example) is not None, example
+            assert TypeAdapter(Rate).validate_python(example).number >= 1, example
         for example in VALUE_FORMS["margin"][1]:
             Margin.model_validate(float(example) if "%" not in example and "pp" not in example
                                   else example)  # fmt: skip
 
-    def test_the_prerequisites_are_of_runnable_kinds_and_name_what_the_adapters_run(
+    def test_the_prerequisites_are_of_types_that_run_and_name_what_the_adapters_run(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        runnable = {name.rsplit(".", 1)[1] for name in ix.kinds().runnable}
+        found = ix.types()
+        runnable = {one.label for name, one in found.types.items() if name not in found.unusable}
         assert set(PREREQUISITES) <= runnable
         assert inspect.signature(K6Load).parameters["binary"].default == "k6"
         # The memory sensor reads `ps` from PATH: with none it reads nothing, with one it
@@ -502,20 +507,10 @@ class TestEveryClaimHolds:
         install = _skill().split("## Install and check", 1)[1]
         assert "`k6 version`" in install and "`ps`" in install
 
-    def test_what_it_says_cannot_run_is_what_has_no_adapter(self) -> None:
-        kinds = ix.kinds()
-        declared = sorted(
-            {name.rsplit(".", 1)[1] for name in set(kinds.kinds) - set(kinds.runnable)}
-        )
-        # Changed requirement: every kind ix declares has an adapter, so the skill warns of none.
-        assert declared == []
-        when = _skill().split("## When to use ix", 1)[1].split("## Quick start", 1)[0]
-        assert "no adapter" not in when
-
 
 class TestTheReferencesTeachFromTheRecords:
     def test_running_and_what_cannot_be_run(self) -> None:
-        running, kinds = _reference("running"), _reference("kinds")
+        running, types = _reference("running"), _reference("types")
         for said in (
             "An unregistered experiment is refused (exit\n  15)",
             "`--exploratory`",
@@ -526,10 +521,10 @@ class TestTheReferencesTeachFromTheRecords:
             "--amend --reason",
         ):
             assert said in running, said
-        # A kind with no adapter says so where it is taught; one with an adapter does not.
-        # Changed requirement: compose has an adapter.
-        marked = [line for line in kinds.splitlines() if "*(declared only: no adapter" in line]
-        assert marked == []
+        assert "*(cannot be built here" not in types  # every one ix ships can be
+        lost = Root(registry=fake_registry(probe=None)).skill("types")
+        (marked,) = [line for line in lost.splitlines() if "*(cannot be built here" in line]
+        assert marked.startswith("- **`http-load`**") and "what nothing supplies" in marked
 
     def test_every_genre_from_its_record(self) -> None:
         genres, skill = _reference("genres"), _skill()
@@ -558,49 +553,71 @@ class TestTheReferencesTeachFromTheRecords:
                 without = {key: value for key, value in data.items() if key != field}
                 file = tmp_path / f"{label}-{field}.yaml"
                 file.write_text(yaml.safe_dump(without, sort_keys=False))
-                kinds = {p.kind for p in ix.validate(file).problems}
-                assert kinds & {"must_set", "margin_required"}, (label, field, kinds)
+                found = {p.kind for p in ix.validate(file).problems}
+                assert found & {"must_set", "margin_required"}, (label, field, found)
         assert "- Must set: primary, margin." in _reference("genres")  # regress: no comparison
         assert "| `regress` | May this change ship against the baseline? | primary, margin |" in (
             _skill()
         )
 
-    def test_every_kind_from_its_declaration(self) -> None:
-        text = _reference("kinds")
-        found = ix.kinds()
-        for kind in found.kinds.values():
-            assert f"**`{kind.label}`**: {kind.summary}" in text
-            for name, option in kind.options.items():
-                assert f"`{name}`{'*' if option.required else ''}" in text, (kind.label, name)
+    def test_every_type_from_its_registration(self) -> None:
+        text = _reference("types")
+        found = ix.types()
+        for one in found.types.values():
+            assert f"**`{one.label}`**: {one.summary}" in text
+            for name in one.options:
+                assert f"`{name}`{'*' if name in one.required else ''}" in text, (one.label, name)
         for sensor in found.of("sensor"):
-            for metric in sensor.metrics:
+            for metric in sensor.spec.metrics:
                 assert f"metric `{metric.name}`" in text
         for environment in found.of("environment"):
-            if environment.service_keys:
-                keys = ", ".join(f"`{{<service>.{key}}}`" for key in environment.service_keys)
+            if environment.spec.service_keys:
+                keys = ", ".join(f"`{{<service>.{key}}}`" for key in environment.spec.service_keys)
                 assert f"**`{environment.label}`**" in text
                 assert f"binds each service as {keys}" in text
-        judged = [m for k in found.of("sensor") for m in k.metrics if m.judged]
+        judged = [m for one in found.of("sensor") for m in one.spec.metrics if m.judged]
         # judge 4, evaluator 2, inspect-score 2
         assert text.count("JUDGED by a model") == len(judged) == 8
 
-    def test_the_kinds_it_says_forbid_overlap_are_the_ones_declared(self) -> None:
+    def test_what_an_option_takes_is_said_as_an_author_writes_it(self) -> None:
+        """One option of each form: a closed set, an open one, prompt text, a default, a default
+        that follows another option or is a runtime's, what leaving it out means, and a mapping
+        with keys of its own."""
+        text = _reference("types")
+        for said in (
+            "`load_model`* (open|closed)",
+            "`rate` (rate)",
+            "`timeout` (duration; 60s when left out)",
+            "`concurrency` (integer; left out, as its load_model says)",
+            "`runtime`* (string: hardline, mock or another)",
+            "`model` (string; left out, its runtime's own)",
+            "`tools` (list; left out, every tool the runtime offers)",
+            "`system_prompt` (string, prompt text)",
+            "`skills` (paths)",
+            "`command`* (command)",
+            "`verify_body` (sha256)",
+            "keys strategy*, rounds=3, until=SOLUTION_VERIFIED, test_timeout=30s, prompt",
+            "each with keys command*, url, ready, cwd=., env, startup_timeout=30s",
+        ):
+            assert said in text, said
+
+    def test_the_types_it_says_forbid_overlap_are_the_ones_declared(self) -> None:
         """Review (Ace 7): the list was written by hand, and when a probe
         came to forbid overlap the list did not say so. It is made from the declarations,
-        and it names each kind that forbids overlap and no other."""
+        and it names each type that forbids overlap and no other."""
         text = " ".join(_reference("experiment").split())
-        said = text.split("where any kind in use is `overlap: forbidden` (", 1)[1]
+        said = text.split("where any type in use is `overlap: forbidden` (", 1)[1]
         said = said.split(")", 1)[0]
         named = {
-            (family, name)
+            (port, name)
             for part in said.split("; ")
-            for family, _, names in [part.partition(" ")]
+            for port, _, names in [part.partition(" ")]
             for name in re.findall(r"`([^`]+)`", names)
         }
         declared = {
-            (kind.family, kind.label)
-            for kind in ix.kinds().kinds.values()
-            if kind.overlap == "forbidden"
+            (one.port, one.label)
+            for one in ix.types().types.values()
+            if one.spec.overlap == "forbidden"
         }
         assert ("probe", "inspect-sample") in declared
         assert named == declared
@@ -618,9 +635,9 @@ class TestTheReferencesTeachFromTheRecords:
             for name in re.findall(r"`([^`]+)`", names)
         }
         declared = {
-            (kind.label, metric.name)
-            for kind in ix.kinds().of("sensor")
-            for metric in kind.metrics
+            (one.label, metric.name)
+            for one in ix.types().of("sensor")
+            for metric in one.spec.metrics
             if metric.contended
         }
         assert ("evaluator", "eval_duration_passed") in declared
@@ -663,7 +680,7 @@ class TestTheReferencesTeachFromTheRecords:
     def test_the_documents_the_problem_shape_and_the_problem_kinds(self) -> None:
         skill = _skill()
         for schema in ("ix.v1.validation", "ix.v1.plan", "ix.v1.registered", "ix.v1.deviations",
-                       "ix.v1.report", "ix.v1.runs", "ix.v1.genres", "ix.v1.kinds",
+                       "ix.v1.report", "ix.v1.runs", "ix.v1.genres", "ix.v1.types",
                        "ix.v1.error"):  # fmt: skip
             assert schema in skill
         for word in ('"complete": false', "allowed", "got", "--amend --reason"):
@@ -724,31 +741,28 @@ class TestTheReferencesTeachFromTheRecords:
 
 
 class TestTheAgentsReference:
-    """What the agents reference teaches is what the kinds declare and the adapters do."""
+    """What the agents reference teaches is what the configs declare and the adapters do."""
 
-    def test_it_names_every_option_and_metric_of_the_agent_kinds(self) -> None:
+    def test_it_names_every_option_and_metric_of_the_agent_types(self) -> None:
         text = " ".join(_reference("agents").split())
-        kinds = ix.kinds()
-        for family, name in [("subject", "agent-session"), ("subject", "model-call"),
-                             ("probe", "prompt")]:  # fmt: skip
-            kind = kinds.get(family, name)
-            assert kind is not None
-            for option in kind.options:
+        found = ix.types()
+        for name in ("subject.agent-session", "subject.model-call", "probe.prompt"):
+            for option in found.types[f"ix.v1.{name}"].options:
                 assert f"`{option}`" in text, (name, option)
         for name in (
             "activation", "tool-usage", "function-test", "outcome", "text-match", "usage", "judge",
             "evaluator",
         ):  # fmt: skip
-            sensor = kinds.get("sensor", name)
+            sensor = found.get("sensor", name)
             assert sensor is not None and f"(`{name}`" in text, name
-            for metric in sensor.metrics:
+            for metric in sensor.spec.metrics:
                 if not metric.name.startswith("judge_"):
                     assert f"`{metric.name}`" in text, (name, metric.name)
-            for key in sensor.truth:
+            for key in sensor.spec.truth:
                 assert f"`{key}`" in text, (name, key)
 
-    def test_its_numbers_and_words_are_the_codes(self, builtin_kinds: Kinds) -> None:
-        from ix.adapters._out.matrix_agents import Loop
+    def test_its_numbers_and_words_are_the_codes(self) -> None:
+        from ix.adapters._out.matrix_agents import LoopConfig, PromptConfig
         from ix.domain.summaries import NOISY
 
         text = " ".join(_reference("agents").split())
@@ -762,16 +776,12 @@ class TestTheAgentsReference:
         assert "`model_runtime` (one model call per reading" in text
         assert "`agent_runtime` (a one-turn session with no tools per reading" in text
         assert "and has no default" in text
-        prompt = builtin_kinds.get("probe", "prompt")
-        assert prompt is not None
-        timeout = prompt.options["timeout"].default
-        session = builtin_kinds.get("subject", "agent-session")
-        assert session is not None
-        until = session.options["loop"].fields["until"].default
+        timeout = defaults(PromptConfig, {})["timeout"]
+        until = LoopConfig.model_fields["until"].default
         assert (
             f"`timeout` ({timeout} when left out)" in text and f"(`{until}` when left out)" in text
         )
-        for strategy in get_args(Loop.model_fields["strategy"].annotation):
+        for strategy in get_args(LoopConfig.model_fields["strategy"].annotation):
             assert f"strategy: {strategy}" in text, strategy
         assert f"more than {NOISY:g} of the range" in text
 

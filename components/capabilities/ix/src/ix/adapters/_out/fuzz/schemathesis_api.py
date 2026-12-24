@@ -24,9 +24,10 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Annotated, Any
 from urllib.parse import urlsplit
 
+from gnx.config import Config
 from pydantic import Field
 
 from ix.adapters._out.fuzz.campaigns import (
@@ -38,9 +39,15 @@ from ix.adapters._out.fuzz.campaigns import (
     record,
     scratch,
 )
-from ix.adapters._out.options import Duration, Options
 from ix.adapters._out.processes import Ended, run_to_end, startable, without_secrets
-from ix.extension import Counterexample, HarnessError, Requirement
+from ix.extension import (
+    Campaign,
+    Counterexample,
+    Duration,
+    HarnessError,
+    Requirement,
+    Within,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Mapping
@@ -52,18 +59,39 @@ if TYPE_CHECKING:
 FAILED = 1
 
 
-class ApiFuzzConfig(Options):
+class ApiFuzzConfig(Config):
     """The ``api-fuzz`` probe's options."""
 
-    #: The API's specification: the URL it serves it at, or a file relative to ``cwd``.
-    spec: str
-    #: The checks each answer is held to, by Schemathesis's names, separated by spaces.
-    checks: str = "not_a_server_error"
-    max_examples: int = Field(default=100, ge=1)
-    #: The program: on PATH, or a path relative to ``cwd``.
-    schemathesis: str = "schemathesis"
-    cwd: str = "."
-    timeout: Duration = 600.0
+    spec: str = Field(
+        description="the API's OpenAPI or GraphQL specification: the URL it is served at "
+        "({url}/openapi.json), or a file relative to cwd. Requests go to the subject's url, "
+        "never to a server the specification names"
+    )
+    checks: str = Field(
+        default="not_a_server_error",
+        description="what each answer is held to, by Schemathesis's names, separated by spaces; "
+        "all is every one it has, some of which fail on an API that is only loosely described",
+    )
+    max_examples: int = Field(
+        default=100,
+        ge=1,
+        description="the campaign's effort: how many requests Schemathesis makes for each "
+        "operation, at most, beside the boundary values it always tries",
+    )
+    schemathesis: Annotated[str, Within("cwd")] = Field(
+        default="schemathesis",
+        description="the program: on PATH, or a path relative to cwd",
+    )
+    cwd: str = Field(
+        default=".",
+        description="the directory spec and schemathesis are relative to, itself relative to the "
+        "experiment. A schemathesis.toml there is not read: what a campaign does is in this file",
+    )
+    timeout: Duration = Field(
+        default=600.0,
+        description="how long the campaign may take, the replay of what it finds included; one "
+        "that runs past it was not carried out (timeout)",
+    )
 
     def at(self, written: str) -> str:
         """``written`` from anywhere: a campaign runs in a directory of its own."""
@@ -79,11 +107,12 @@ class ApiFuzzProbe:
     """One Schemathesis run: see the module docstring. A :class:`~ix.extension.Preflight`:
     Schemathesis can be started here."""
 
-    def __init__(self, launcher: Launcher) -> None:
+    def __init__(self, config: ApiFuzzConfig, launcher: Launcher) -> None:
+        self._config = config
         self._launcher = launcher
 
-    def requirements(self, options: Mapping[str, Any], *, base: str) -> list[Requirement]:
-        config = ApiFuzzConfig.model_validate(options)
+    def requirements(self, *, base: str) -> list[Requirement]:
+        config = self._config
         found = startable(config.schemathesis, base=base, cwd=config.cwd)
         if found is None or found.holds:
             return [] if found is None else [found]
@@ -97,19 +126,15 @@ class ApiFuzzProbe:
             )
         ]
 
-    def budget_s(self, options: Mapping[str, Any]) -> float | None:
-        return ApiFuzzConfig.model_validate(options).timeout + BACKSTOP_S
+    def budget_s(self) -> float:
+        return self._config.timeout + BACKSTOP_S
 
-    async def apply(
-        self, options: Mapping[str, Any], target: Target, *, seed: int
-    ) -> Mapping[str, Mapping[str, Any]]:
-        config = ApiFuzzConfig.model_validate(options)
-        async with limited(config.timeout):
-            return await self._campaign(config, target, campaign_seed(seed))
+    async def apply(self, target: Target, *, seed: int) -> dict[str, Campaign]:
+        async with limited(self._config.timeout):
+            return await self._campaign(target, campaign_seed(seed))
 
-    async def _campaign(
-        self, config: ApiFuzzConfig, target: Target, seed: int
-    ) -> Mapping[str, Mapping[str, Any]]:
+    async def _campaign(self, target: Target, seed: int) -> dict[str, Campaign]:
+        config = self._config
         headers = {str(k): str(v) for k, v in (target.facets.get("headers") or {}).items()}
         # A tool may repeat a token without the word before it (`Bearer`).
         hidden = [*headers.values(), *(value.rpartition(" ")[2] for value in headers.values())]

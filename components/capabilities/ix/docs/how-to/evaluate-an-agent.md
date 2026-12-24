@@ -101,7 +101,7 @@ more than one option differs.
 Leave `probes:` out of the experiment and ix reads the `probes/` folder beside it, one file
 per probe. In a markdown file the body is the prompt, and the frontmatter is the probe's
 **truth**: the reference the sensors grade against, which never reaches the agent. The keys
-`id` (default: the file's name), `kind` (default `prompt`) and `options` are not truth.
+`id` (default: the file's name), `type` (default `prompt`) and `options` are not truth.
 
 `probes/plain-units.md`:
 
@@ -569,7 +569,7 @@ What it gives becomes these metrics:
   When an evaluator gives more than one score, `result` names the one to read.
 - Labels, and every result with its reason, are kept in the reading's detail.
 
-A run uses one entry of each sensor kind, so an experiment has one evaluator; `ix validate`
+A run uses one entry of each sensor type, so an experiment has one evaluator; `ix validate`
 refuses a second (`name_taken`).
 
 **The span evaluators need the trial's spans.** `ToolCorrectness`, `TrajectoryMatch`,

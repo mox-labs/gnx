@@ -1,7 +1,7 @@
 """The plan: what a run of an experiment would do, and the decision it would inform, computed
 without running anything.
 
-A plan is a pure function of the experiment, its design, its probe set and the kinds it
+A plan is a pure function of the experiment, its design, its probe set and the types it
 names. It states the decision first (the question, the hypothesis rendered from the genre,
 the guardrails, the form of the verdict), then what a run takes: the trials with their
 arithmetic and the estimated duration. What the run needs of this host, and whether each
@@ -15,13 +15,14 @@ the trial count and the list of trials in the order a run carries them out
 (``schedule_digest``). It is stable against a comment, key order, a value the file's own
 schema defaults written out, a reworded question, note or description, a field a later ix
 adds to the plan document, and a rename inside the design's records. It changes when a
-value a run would use changes, including one the genre supplied or a kind defaults.
+value a run would use changes, including one the genre supplied or a type defaults.
 """
 
 from __future__ import annotations
 
 import math
-from typing import TYPE_CHECKING, Any, Literal
+from collections import Counter
+from typing import TYPE_CHECKING, Literal
 
 from gnx.problems import Problem
 from pydantic import Field, computed_field
@@ -33,26 +34,25 @@ from ix.domain.design import (
     RoleAssignment,
     SelectedSensor,
     SourcedValue,
+    in_use,
     metric_text,
-    missing_adapters,
     trial_entries,
 )
 from ix.domain.experiment import Level, cells
 from ix.domain.genre import Calibration, Order, VerdictForm
-from ix.domain.kind import seconds
-from ix.domain.placeholders import fill
 from ix.domain.registration import design_form
 from ix.domain.schema import Record
+from ix.domain.types import ProbeSpec
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Mapping, Sequence
 
-    from ix.domain.design import Design
+    from ix.domain.design import Design, Entry
     from ix.domain.experiment import Experiment, ProbeSet
     from ix.domain.genre import Genre
-    from ix.domain.kind import Kinds
     from ix.domain.ports import Requirement
     from ix.domain.run import Trial
+    from ix.domain.types import Types
 
 #: The share of runs in which a true effect of the detectable size is shown.
 POWER = 0.8
@@ -132,7 +132,7 @@ class Trials(Record):
 
 
 class Duration(Record):
-    """How long the probes alone would take, when every probe kind declares its duration."""
+    """How long the probes alone would take, when every probe declares its duration."""
 
     seconds: float | None
     basis: str
@@ -307,27 +307,29 @@ class Plan(Record):
     work: Work = Work()
     #: Every design value and where it came from.
     provenance: tuple[SourcedValue, ...]
-    #: Kinds the experiment uses that this ix has no adapter for, or whose adapter cannot be
-    #: built here (with why): it can be checked, planned and registered, and ``ix run`` would
-    #: refuse it.
-    unimplemented: tuple[str, ...] = ()
+    #: The types the experiment uses whose adapter cannot be built here, with why: it can be
+    #: checked, planned and registered, and ``ix run`` would refuse it.
+    unbuildable: tuple[str, ...] = ()
+    #: The entries that name what only a trial fills (a service's address), each with the
+    #: options that do: those, and what must hold between options, are checked as it starts.
+    waits: tuple[str, ...] = ()
     notes: tuple[str, ...] = ()
     #: What the caller changed from the experiment as written for this plan (``ix plan
     #: --trials-in-flight N``), worded as the run that tries it reports it
     #: (``Report.overridden``). Such a run is exploratory or dry: one that gives a verdict
     #: refuses the change.
     overridden: tuple[str, ...] = ()
-    #: What ``validate`` warns of (subjects that differ in more than one thing, a kind with
-    #: no adapter here, a refused genre or kind file): problems that do not stop the plan.
+    #: What ``validate`` warns of (subjects that differ in more than one thing, an adapter that
+    #: cannot be built here, a refused genre file): problems that do not stop the plan.
     warnings: tuple[Problem, ...] = ()
 
     @computed_field  # type: ignore[prop-decorator]
     @property
     def runnable(self) -> bool:
-        """Whether ``ix run`` on this host would start: no kind without an adapter that
-        builds, and every requirement holds. False is not an error; ``ix plan`` still exits
+        """Whether ``ix run`` on this host would start: every adapter builds, and every
+        requirement holds. False is not an error; ``ix plan`` still exits
         0."""
-        return not self.unimplemented and not self.unmet
+        return not self.unbuildable and not self.unmet
 
     @property
     def unmet(self) -> tuple[Required, ...]:
@@ -379,30 +381,23 @@ def count_trials(experiment: Experiment, design: Design, probes: int) -> Trials:
 
 
 def estimate_duration(
-    experiment: Experiment, design: Design, kinds: Kinds, probes: ProbeSet
+    experiment: Experiment, design: Design, entries: Sequence[Entry], probes: ProbeSet
 ) -> Duration:
-    """Probe time over the whole run, from the durations probe kinds declare. A probe's
-    options are filled as each trial fills them: with the cell's levels and the options of
-    the subject whose turn it is."""
+    """Probe time over the whole run, from the durations probes declare, as each trial has
+    them: a level, or an option of the subject whose turn it is, may set one."""
+    turns = Counter(subject for subject, _ in run.turns(design))
     total = 0.0
-    for probe in probes.probes:
-        kind = kinds.get("probe", probe.type)
-        if kind is None or not kind.duration:
-            return Duration(seconds=None, basis=f"probe kind {probe.type} declares no duration")
-        for cell in cells(experiment.factors):
-            for subject, _ in run.turns(design):
-                options = experiment.subjects[subject].options
-                bound: dict[str, Any] = {**fill(options, cell), **cell}
-                for option in kind.duration:
-                    if option not in probe.options:
-                        continue
-                    length = seconds(fill(probe.options[option], bound))
-                    if length is None:
-                        return Duration(
-                            seconds=None,
-                            basis=f"{probe.id}: {option} is not a duration once filled in",
-                        )
-                    total += length * design.repeats
+    for entry in entries:
+        if not isinstance(entry.of.spec, ProbeSpec):
+            continue
+        if not entry.of.spec.duration:
+            return Duration(seconds=None, basis=f"probe {entry.of.label} declares no duration")
+        for one in entry.configured:
+            for name in entry.of.spec.duration:
+                if name in one.read.waits:
+                    return Duration(seconds=None, basis=f"{entry.key}: a trial fills {name}")
+                length = float(getattr(one.read.config, name))
+                total += length * sum(turns[subject] for _, subject in one.trials) * design.repeats
     trials = count_trials(experiment, design, len(probes.probes)).total
     return Duration(
         seconds=total, basis=f"{trials} trials, probe time only; setup and teardown add to it"
@@ -578,21 +573,16 @@ def plan(
     genre: Genre,
     design: Design,
     probes: ProbeSet,
-    kinds: Kinds,
+    entries: Sequence[Entry],
+    types: Types,
     *,
     registration: RegistrationStatus | None = None,
-    adapters: frozenset[str] | None = None,
     spread: Spread | None = None,
 ) -> Plan:
-    """The plan of a valid experiment. Runs nothing and reads nothing.
-
-    ``adapters`` is the kinds (type URLs) a run could carry out here; None when the caller
-    has no run path to ask.
-    """
+    """The plan of a valid experiment. Runs nothing and reads nothing."""
     trials = count_trials(experiment, design, len(probes.probes))
     alternating = len(design.roles) + (1 if trials.calibration else 0)
     schedule_digest = run.schedule_digest(run.schedule(experiment, design, probes))
-    missing = () if adapters is None else missing_adapters(experiment, design, probes, adapters)
     return Plan(
         digest=plan_digest(experiment, design, probes, trials.total, schedule_digest),
         experiment=experiment.name,
@@ -611,20 +601,17 @@ def plan(
         calibration=design.calibration if trials.calibration else "none",
         trials=trials,
         schedule_digest=schedule_digest,
-        duration=estimate_duration(experiment, design, kinds, probes),
+        duration=estimate_duration(experiment, design, entries, probes),
         order=_order(design, alternating),
         sensors=design.sensors,
         registration=registration or RegistrationStatus(),
         provenance=design.provenance,
-        unimplemented=tuple(
-            f"{schema.family_of(kind) or 'kind'} kind {schema.short(kind)} ({where})"
-            + (
-                f", only one that cannot be built: {kinds.unbuildable[kind]}"
-                if kind in kinds.unbuildable
-                else ""
-            )
-            for where, kind in missing
+        unbuildable=tuple(
+            f"{schema.short(name)} ({where}): {types.unusable[name]}"
+            for name, where in in_use(entries).items()
+            if name in types.unusable
         ),
+        waits=tuple(f"{one.where}: {', '.join(one.waits)}" for one in entries if one.waits),
         notes=(genre.design.note,),
         sensitivity=sensitivity(design, design.repeats * len(probes.probes), spread),
     )

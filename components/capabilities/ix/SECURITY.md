@@ -6,15 +6,15 @@ experiment file says**: it starts programs, sends network requests, runs agent s
 that call a paid model and use tools on this machine, and runs code (the agent's, and the
 experiment's own graders) in child processes.
 
-Audience: anyone running ix against an experiment, a genre or a kind they did not author.
+Audience: anyone running ix against an experiment, a genre or an extension they did not author.
 
 ## What ix touches
 
 | Command | Reads | Writes |
 |---|---|---|
-| `validate`, `plan`, `deviations` | the experiment file (or standard input, given `-`); genre and kind files; probe files; the registration file; ix's settings; for `plan`, the runs under `.ix/runs`; for `plan` and `deviations` (and `register` and `run`, below), every file and folder the subjects, sensors and environment name, to digest it | nothing |
+| `validate`, `plan`, `deviations` | the experiment file (or standard input, given `-`); genre files; probe files; the registration file; ix's settings; for `plan`, the runs under `.ix/runs`; for `plan` and `deviations` (and `register` and `run`, below), every file and folder the subjects, sensors and environment name, to digest it | nothing |
 | `register` | the same | `<file-stem>.registration.json` beside the experiment |
-| `genres`, `kinds`, `--skill` | genre and kind files | nothing |
+| `genres`, `types`, `--skill` | genre files; the registrations of installed extensions | nothing |
 | `run` | the same as `plan`, the environment, and the git work tree the experiment sits in | `<experiment directory>/.ix/runs/<run id>/` (or under `runs:` in ix's settings); temporary directories it removes; whatever the programs and sessions it starts write |
 | `report`, `runs` | the experiment file; the runs under `.ix/runs` | nothing, but for the first read of a run whose `ix run` was killed on this host: matrix's store finishes its record as `interrupted` (`run.json` replaced, a cut-short last line moved to `<file>.torn`) |
 
@@ -73,29 +73,28 @@ evaluators send nothing: they read what the run recorded.
 
 ### 1. Files are data
 
-The experiment file, genre files, kind files, probe files and ix's settings are parsed with
+The experiment file, genre files, probe files and ix's settings are parsed with
 `yaml.safe_load`, through gnx's loader. A YAML tag that would construct a Python object
-is a parse error and the file is refused. The test suite holds this for a genre file, a kind
-file and the experiment file, with a tag that creates a file under an unsafe loader (the test
+is a parse error and the file is refused. The test suite holds this for a genre file
+and the experiment file, with a tag that creates a file under an unsafe loader (the test
 checks that it does). Probe files and the settings go through the same loader and are not
 tested separately. The registration is JSON.
 
-### 2. An installed genre or kind package is imported
+### 2. An installed extension is imported
 
-Genres and kinds are found through the `ix.genre` and `ix.kind` entry points. An entry point
-names a package of YAML files. ix never calls the entry point, but locating the files
-imports the package, so **that package's `__init__.py` runs**. An adapter registered at
-ix's points through `gnx.extensions` is code by design, and runs when a run uses its
-kind. This is the trust you already gave by installing the package; ix adds nothing to it
-and removes nothing from it. A `genres/` or `kinds/` directory beside an experiment holds
-YAML only and imports nothing.
+A package adds a type or a genre by registering it from a `gnx.extensions` entry point named for one
+of ix's points. **ix imports that package and calls its `register`** whenever it reads its registry,
+which every command does; an adapter it registers runs when an experiment uses its type, and
+`validate` and `plan` build it to ask what it checks. This is the trust you already gave by
+installing the package; ix adds nothing to it and removes nothing from it. A `genres/` directory
+beside an experiment holds YAML only and imports nothing.
 
 ### 3. Paths in an experiment are followed
 
 Probes not written inline are read from the `probes/` folder beside the experiment.
 `fixtures`, `skills`, `plugins`, `definition`, `graders` and `rubric_file` are read from
 where they point, relative to the experiment or absolute, as the user running ix, and so is
-any other option a kind declares a `path` or `paths`, and each item of a `command` (a
+any other option whose config marks it as files, and each item of a `command` (a
 `process` subject's `command`, an agent session's `setup`) that names a file. `plan`,
 `register`, `deviations` and `run` read each of them, every file under a folder with links followed, to digest it. A
 probe file's content goes into the probe set's digest; the plan prints probe ids and the
@@ -103,19 +102,19 @@ digest, not the content. Of the files the subjects and sensors name, the registr
 the run's record keep the path as written and the digest, never what the file holds. The registration is written beside the experiment file, under a name
 derived from the file's own name.
 
-### 4. A declaration is a claim, not a control
+### 4. A registration is a claim, not a control
 
-A kind declares its options, facets and metrics. That is a statement by whoever wrote the
-kind file, and what a kind does to the host is not among its claims: kinds declare no
-effects. What a plan lists under `Requires` is what each adapter checked of this host (a
-program on PATH, a daemon, a variable), not what the run may touch. One property limits how
-a declaration can mislead:
+An adapter's registration says its options, facets and metrics. That is a statement by whoever wrote
+the package, and what the adapter does to the host is not among its claims. What a plan lists under
+`Requires` is what each adapter checked of this host (a program on PATH, a daemon, a variable), not
+what the run may touch. Two properties limit how one can mislead:
 
-- a file that does not own a kind's namespace cannot redeclare it, and two files alike are
-  both refused, so a lab's `kinds/` directory cannot quietly redeclare a built-in kind, or a
-  sensor's metric as not judged.
+- a package that does not own a type URL's namespace cannot register it: the registry quarantines it
+  whole, and every experiment is warned of it, so a package cannot quietly redeclare a built-in, or
+  one of its metrics as not judged;
+- a genre file must name the genre it is registered as, so it cannot take another's name either.
 
-A third-party kind package is trusted to describe itself honestly, as in boundary 2.
+A third-party package is trusted to describe itself honestly, as in boundary 2.
 
 ### 5. The registration is not tamper-proof
 
@@ -288,7 +287,7 @@ can. Sample and run a suite you would run yourself.
 - **A mutant source runs in ix's process** when `ix mutants sample` builds it: a source package
   is code you install. `ix-cosmic-ray` also loads every cosmic-ray operator provider installed
   beside it (its SECURITY.md).
-- **A probe file of kind `mutant` is data**: a span of a file in the scope and the text put
+- **A probe file of type `mutant` is data**: a span of a file in the scope and the text put
   there. A probe that names a file outside its subject's scope is refused by `validate`.
 
 ## Findings
@@ -302,7 +301,7 @@ pulled PyPI's `ix` instead of this one, and its import failed before this ix's C
 On the git-subdirectory install path it resolves correctly: uv clones the whole repository,
 finds `components/capabilities/pyproject.toml` as the workspace root, and applies its
 `[tool.uv.sources]`. It resolves to the stranger whenever a third-party package names `ix`
-as a bare dependency, which is what a package shipping genres or kinds would naturally
+as a bare dependency, which is what a package shipping genres or adapters would naturally
 write.
 
 Decided 2026-12-20: a package extending ix depends on `gnx-sdk`, the one distribution on
@@ -318,9 +317,9 @@ are in the repository's history. Generated code runs again from 0.5.0, in a chil
 
 ## Not covered
 
-- ix does not verify the provenance of an experiment, a genre or a kind. Nothing is signed.
+- ix does not verify the provenance of an experiment, a genre or an extension. Nothing is signed.
 - ix does not check that a subject's `command`, a probe's `target` or a plugin an agent
-  session loads is safe to use. It reports what the kinds declare and then, on `ix run`,
+  session loads is safe to use. It reports what the adapters say they need and then, on `ix run`,
   does what the file says.
 - ix does not limit what a started program, an agent's tools or the code a sensor runs may
   do, or how much load a probe may send.

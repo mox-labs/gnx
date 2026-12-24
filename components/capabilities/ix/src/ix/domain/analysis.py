@@ -140,8 +140,8 @@ if TYPE_CHECKING:
     from ix.domain.design import Design
     from ix.domain.experiment import Guardrail, Margin, MetricRef, Threshold
     from ix.domain.genre import AnalysisRef
-    from ix.domain.kind import Metric
     from ix.domain.run import Interaction, Reading, Trial
+    from ix.domain.types import Metric
 
 #: The outcome of a decision, a finding or a run. A genre that falsifies gives the last three
 #: only; every other that decides gives the first three.

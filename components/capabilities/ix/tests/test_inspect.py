@@ -16,19 +16,14 @@ import sys
 import time
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
+from unittest import mock
 
 import pytest
-from ix_fakes import Programs, carried
+from ix_fakes import Programs, made
 
 import ix
-from ix.adapters._out.inspect_samples import (
-    InspectConfig,
-    InspectSampleProbe,
-    InspectScoreSensor,
-    InspectSubject,
-    one_sample,
-    read_sample,
-)
+from ix.adapters._out import inspect_samples
+from ix.adapters._out.inspect_samples import InspectConfig, one_sample, read_sample
 from ix.adapters._out.inspect_side.read_inspect_task import digest_of
 from ix.adapters._out.matrix_process import MatrixLauncher
 from ix.adapters._out.processes import run_to_end
@@ -58,15 +53,17 @@ def _facets(name: str, under: InspectConfig = MOCK, **sample: Any) -> dict[str, 
     log = _log(name, **sample)
     ran = log["samples"][0]
     one_sample(log, ran["id"], digest_of(ran["input"], ran["target"]))
-    return read_sample(log, ran, under, reducers=(), simulated=True)
+    left = read_sample(log, ran, under, reducers=(), simulated=True)
+    return {name: facet.document() for name, facet in left.items()}
 
 
 def _sense(facets: Mapping[str, Any], **options: Any) -> Sensed:
     interaction = Interaction(
         seq=0, subject="s", role="subject", started_ns=0, duration_ns=1, observations=dict(facets)
     )
-    asked = carried("sensor", "inspect-score", options)
-    return asyncio.run(InspectScoreSensor().sense(interaction, truth={}, options=asked))
+    sensor = made("sensor", "inspect-score", options)
+    sensed: Sensed = asyncio.run(sensor.sense(interaction, truth={}))
+    return sensed
 
 
 class TestTheLog:
@@ -192,8 +189,9 @@ class TestTheScore:
     def test_a_task_that_aggregates_its_own_way_is_flagged(self) -> None:
         log = _log("scored")
         log["eval"]["scorers"][0]["metrics"].append({"name": "inspect_ai/grouped"})
-        facets = read_sample(log, log["samples"][0], MOCK, reducers=["mean", "pass_at_3"],
-                             simulated=True)  # fmt: skip
+        left = read_sample(log, log["samples"][0], MOCK, reducers=["mean", "pass_at_3"],
+                           simulated=True)  # fmt: skip
+        facets = {name: facet.document() for name, facet in left.items()}
         assert facets["inspect_scores"]["aggregates"] == ["pass_at_3", "grouped"]
         assert _sense(facets, scorer="match").values["inspect_aggregated"] is True
 
@@ -256,7 +254,7 @@ class TestValidate:
         tools = {"type": "evaluator", "evaluator": "ToolCorrectness",
                  "arguments": {"expected_tools": ["bash"]}}  # fmt: skip
         found = self._kinds(write_experiment, sensors=[tools], primary={"metric": "eval_passed"})
-        assert ("subjects.model", "kind_unfit") in found
+        assert ("subjects.model", "type_unfit") in found
         plain = {"type": "evaluator", "evaluator": "Contains", "arguments": {"value": "2"}}
         assert self._kinds(
             write_experiment, sensors=[plain], primary={"metric": "eval_passed"}
@@ -280,8 +278,7 @@ class _Inspect:
     def __init__(self, tmp_path: Path, **task: Any) -> None:
         self.configs: dict[str, Any] = {}
         self.programs = Programs(self._eval)
-        self.probe = InspectSampleProbe(self.programs)
-        self.probe._task = lambda config: {**TASK, **task}  # type: ignore[method-assign]
+        self._task = {**TASK, **task}
         self._cwd = tmp_path
 
     def _eval(self, argv: list[str], env: dict[str, str], cwd: Path) -> tuple[int, str, str]:
@@ -298,10 +295,10 @@ class _Inspect:
         """Apply the probe, and return the command it started."""
         asked = {"task": "t.py@sums", "sample": "s2", "python": "python3",
                  "cwd": str(self._cwd), **options}  # fmt: skip
-        facets = {"inspect_model": InspectConfig.model_validate(under).model_dump()}
-        target = Target(subject="s", facets=facets)
-        options = carried("probe", "inspect-sample", asked)
-        asyncio.run(self.probe.apply(options, target, seed=seed))
+        target = Target(subject="s", facets={"inspect_model": InspectConfig(**under)})
+        probe = made("probe", "inspect-sample", asked, launcher=self.programs)
+        with mock.patch.object(inspect_samples, "_task", lambda config: self._task):
+            asyncio.run(probe.apply(target, seed=seed))
         return self.programs.started[-1][0]
 
 
@@ -377,11 +374,14 @@ class TestTheCommand:
 
 
 def test_model_calls_are_counted_and_the_mock_calls_none() -> None:
-    subject = InspectSubject()
-    real = {"model": "openai/gpt-5"}
-    assert subject.model_calls({"model": "mockllm/model"}) == 0
-    assert subject.model_calls(real) == 1
-    assert subject.model_calls({**real, "model_roles": {"grader": "openai/gpt-5"}}) == 2
+    def calls(model: str, **roles: str) -> int:
+        subject = made("subject", "inspect", {"model": model, "model_roles": roles})
+        counted: int = subject.model_calls()
+        return counted
+
+    assert calls("mockllm/model") == 0
+    assert calls("openai/gpt-5") == 1
+    assert calls("openai/gpt-5", grader="openai/gpt-5") == 2
 
 
 def test_a_program_stopped_early_is_first_interrupted(tmp_path: Path) -> None:

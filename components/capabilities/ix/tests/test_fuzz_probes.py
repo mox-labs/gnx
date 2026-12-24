@@ -19,15 +19,9 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import pytest
-from ix_fakes import Programs, carried
+from ix_fakes import Programs, made
 
 import ix
-from ix.adapters._out.fuzz import (
-    ApiFuzzProbe,
-    CounterexampleSensor,
-    FuzzTargetProbe,
-    PropertyProbe,
-)
 from ix.adapters._out.fuzz.campaigns import REPLAYS, campaign_seed
 from ix.adapters._out.matrix_process import MatrixLauncher
 from ix.extension import Campaign, HarnessError, Interaction, Target
@@ -46,16 +40,17 @@ SEED = 2**32 - 1
 
 
 def _apply(
-    probe: Any, kind: str, options: Mapping[str, Any], *, seed: int = SEED, **facets: Any
+    launcher: Any, name: str, options: Mapping[str, Any], *, seed: int = SEED, **facets: Any
 ) -> Campaign:
-    target = Target(subject="s", facets=facets)
-    left = asyncio.run(probe.apply(carried("probe", kind, options), target, seed=seed))
-    return Campaign.model_validate(left["campaign"])
+    probe = made("probe", name, options, launcher=launcher)
+    left = asyncio.run(probe.apply(Target(subject="s", facets=facets), seed=seed))
+    found: Campaign = left["campaign"]
+    return found
 
 
-def _refused(probe: Any, kind: str, options: Mapping[str, Any], **facets: Any) -> str:
+def _refused(launcher: Any, name: str, options: Mapping[str, Any], **facets: Any) -> str:
     with pytest.raises(HarnessError) as failed:
-        _apply(probe, kind, options, **facets)
+        _apply(launcher, name, options, **facets)
     return failed.value.reason
 
 
@@ -74,7 +69,7 @@ def test_the_sensor_says_nothing_of_the_property_when_nothing_repeated() -> None
         seq=0, subject="s", role="subject", started_ns=0, duration_ns=1,
         observations={"campaign": campaign},
     )  # fmt: skip
-    seen = asyncio.run(CounterexampleSensor().sense(interaction, truth={}, options={}))
+    seen = asyncio.run(made("sensor", "counterexample").sense(interaction, truth={}))
     assert "property_held" not in seen.values and seen.values["inputs_tried"] == 5
     assert seen.detail["unrepeated"]["input"] == "xs=[1]" and seen.detail["seed"] == 3
 
@@ -110,7 +105,7 @@ class TestTheProperty:
         self, tmp_path: Path
     ) -> None:
         programs = Programs(_pytest(RECORDED))
-        found = _apply(PropertyProbe(programs), "property", _project(tmp_path))
+        found = _apply(programs, "property", _project(tmp_path))
         assert (found.property_held, found.inputs_tried, found.distinct_failures) == (False, 124, 1)
         broke = found.smallest
         assert broke is not None
@@ -130,9 +125,9 @@ class TestTheProperty:
     ) -> None:
         clean = {**RECORDED, "outcome": "passed", "failing": []}
         programs = Programs(_pytest(clean))
-        probe, options = PropertyProbe(programs), _project(tmp_path)
+        options = _project(tmp_path)
         for seed in (1, 2):
-            assert _apply(probe, "property", options, seed=seed).property_held is True
+            assert _apply(programs, "property", options, seed=seed).property_held is True
         ((argv, first, one), (_, second, other)) = programs.started
         assert argv[0] == str(tmp_path / ".venv/bin/python")  # the copy has no environment
         assert one != other and tmp_path not in (one, other)
@@ -155,8 +150,8 @@ class TestTheProperty:
     def test_a_search_that_did_not_happen_is_the_harnesss(
         self, tmp_path: Path, seen: dict[str, Any], reason: str
     ) -> None:
-        probe = PropertyProbe(Programs(_pytest({**RECORDED, **seen})))
-        assert _refused(probe, "property", _project(tmp_path)) == reason
+        programs = Programs(_pytest({**RECORDED, **seen}))
+        assert _refused(programs, "property", _project(tmp_path)) == reason
 
     @pytest.mark.parametrize(
         "seen",
@@ -174,8 +169,8 @@ class TestTheProperty:
     def test_a_failure_that_does_not_repeat_neither_holds_nor_falsifies(
         self, tmp_path: Path, seen: dict[str, Any]
     ) -> None:
-        probe = PropertyProbe(Programs(_pytest({**RECORDED, **seen}, again="passed")))
-        found = _apply(probe, "property", _project(tmp_path))
+        programs = Programs(_pytest({**RECORDED, **seen}, again="passed"))
+        found = _apply(programs, "property", _project(tmp_path))
         assert found.property_held is None and not found.counterexamples[0].repeated
 
     def test_an_input_that_fails_only_sometimes_neither_holds_nor_falsifies(
@@ -187,7 +182,7 @@ class TestTheProperty:
             replay = json.loads(env["IX_PROPERTY"])["replay"] is not None
             return _pytest(RECORDED, again=next(ends) if replay else "")(argv, env, cwd)
 
-        found = _apply(PropertyProbe(Programs(program)), "property", _project(tmp_path))
+        found = _apply(Programs(program), "property", _project(tmp_path))
         assert found.property_held is None and next(ends, None) is None
 
 
@@ -220,7 +215,7 @@ URL = "http://127.0.0.1:8942"
 class TestTheApi:
     def test_a_failure_is_sent_again_and_told_by_the_request_that_makes_it(self) -> None:
         programs = Programs(_schemathesis(SCHEMATHESIS["report"]))
-        found = _apply(ApiFuzzProbe(programs), "api-fuzz", SPEC, url=URL)
+        found = _apply(programs, "api-fuzz", SPEC, url=URL)
         assert (found.property_held, found.inputs_tried, found.distinct_failures) == (False, 53, 1)
         broke = found.smallest
         assert broke is not None and broke.input == "GET /div?a=0&b=0"
@@ -233,14 +228,14 @@ class TestTheApi:
         for flag, value in [("--seed", str(found.seed)), ("--generation-database", "none")]:
             assert search[search.index(flag) + 1] == value
         again = Programs(_schemathesis(SCHEMATHESIS["report"], replayed=0))
-        assert _apply(ApiFuzzProbe(again), "api-fuzz", SPEC, url=URL).property_held is None
+        assert _apply(again, "api-fuzz", SPEC, url=URL).property_held is None
         # One that could not be sent again did not pass either.
-        broken = ApiFuzzProbe(Programs(_schemathesis(SCHEMATHESIS["report"], replayed=2)))
+        broken = Programs(_schemathesis(SCHEMATHESIS["report"], replayed=2))
         assert _refused(broken, "api-fuzz", SPEC, url=URL) == "replay_failed"
 
     def test_it_sends_requests_to_the_subject_whatever_the_specification_names(self) -> None:
         programs = Programs(_schemathesis(SCHEMATHESIS["report"]))
-        _apply(ApiFuzzProbe(programs), "api-fuzz", SPEC, url=f"{URL}/v2")
+        _apply(programs, "api-fuzz", SPEC, url=f"{URL}/v2")
         argv = programs.started[0][0]
         assert argv[argv.index("--origin") + 1] == URL
 
@@ -256,7 +251,7 @@ class TestTheApi:
 
         headers = {"Authorization": "Bearer hunter2-hunter2"}
         with pytest.raises(HarnessError) as failed:
-            _apply(ApiFuzzProbe(Programs(program)), "api-fuzz", SPEC, url=URL, headers=headers)
+            _apply(Programs(program), "api-fuzz", SPEC, url=URL, headers=headers)
         assert "could not connect as [hidden]" in str(failed.value)
         assert held and not any("hunter2" in text for text in held)
         assert any('keys-to-sanitize = ["authorization"]' in text for text in held)
@@ -275,8 +270,8 @@ class TestTheApi:
         self, changed: dict[str, Any] | None, reason: str
     ) -> None:
         report = None if changed is None else {**SCHEMATHESIS["report"], **changed}
-        probe = ApiFuzzProbe(Programs(_schemathesis(report)))
-        assert _refused(probe, "api-fuzz", SPEC, url=URL) == reason
+        programs = Programs(_schemathesis(report))
+        assert _refused(programs, "api-fuzz", SPEC, url=URL) == reason
 
     def test_what_the_tool_warned_of_goes_with_the_campaign(self) -> None:
         """Requests that were all refused for want of a login break nothing, and a clean
@@ -285,7 +280,7 @@ class TestTheApi:
             **SCHEMATHESIS["report"], "exit_code": 0, "warnings": {"missing_auth": ["GET /div"]},
             "test_cases": {"generated": 9, "unique_failures": 0},
         }  # fmt: skip
-        found = _apply(ApiFuzzProbe(Programs(_schemathesis(report))), "api-fuzz", SPEC, url=URL)
+        found = _apply(Programs(_schemathesis(report)), "api-fuzz", SPEC, url=URL)
         assert found.property_held is True
         assert found.notes == ("schemathesis warned missing_auth of GET /div",)
 
@@ -302,10 +297,10 @@ def _target(tmp_path: Path, how: str, **options: Any) -> dict[str, Any]:
 class TestTheFuzzTarget:
     """Against a program that keeps libFuzzer's protocol and is no fuzzer."""
 
-    probe = FuzzTargetProbe(MatrixLauncher())
+    launcher = MatrixLauncher()
 
     def test_an_input_that_breaks_it_is_kept_as_a_file_and_run_again(self, tmp_path: Path) -> None:
-        found = _apply(self.probe, "fuzz-target", _target(tmp_path, "crash"))
+        found = _apply(self.launcher, "fuzz-target", _target(tmp_path, "crash"))
         assert (found.property_held, found.inputs_tried, found.distinct_failures) == (False, 50, 1)
         broke = found.smallest
         assert broke is not None and broke.input == r"b'!\x00\xff'"
@@ -326,7 +321,7 @@ class TestTheFuzzTarget:
         monkeypatch.setenv("FUZZ_TARGET_LOG", str(log))
         options = _target(tmp_path, "clean", corpus=str(tmp_path / "seeds"))
         for seed in (0, 1):
-            assert _apply(self.probe, "fuzz-target", options, seed=seed).property_held is True
+            assert _apply(self.launcher, "fuzz-target", options, seed=seed).property_held is True
         first, second = (json.loads(line) for line in log.read_text().splitlines())
         assert first["corpus"] == second["corpus"] == ["a"]  # what the first grew is gone
         assert [entry.name for entry in (tmp_path / "seeds").iterdir()] == ["a"]
@@ -334,31 +329,34 @@ class TestTheFuzzTarget:
         assert first["cwd"] != second["cwd"] and first["tmp"] != second["tmp"]
 
     def test_an_input_that_does_not_break_it_again_decides_nothing(self, tmp_path: Path) -> None:
-        found = _apply(self.probe, "fuzz-target", _target(tmp_path, "once"))
+        found = _apply(self.launcher, "fuzz-target", _target(tmp_path, "once"))
         assert found.property_held is None and found.counterexamples[0].artifact
 
     @pytest.mark.parametrize(("how", "reason"), [("dies", "tool_failed"), ("silent", "no_inputs")])
     def test_a_search_that_did_not_happen_is_the_harnesss(
         self, tmp_path: Path, how: str, reason: str
     ) -> None:
-        assert _refused(self.probe, "fuzz-target", _target(tmp_path, how)) == reason
+        assert _refused(self.launcher, "fuzz-target", _target(tmp_path, how)) == reason
 
 
 def test_a_campaign_past_its_time_was_not_carried_out(tmp_path: Path) -> None:
     (tmp_path / "slow.py").write_text("import time; time.sleep(30)")
     options = {"command": [sys.executable, "slow.py"], "cwd": str(tmp_path), "timeout": "300ms"}
-    assert _refused(FuzzTargetProbe(MatrixLauncher()), "fuzz-target", options) == "timeout"
+    assert _refused(MatrixLauncher(), "fuzz-target", options) == "timeout"
 
 
 def test_what_is_missing_is_said_before_a_run_with_how_to_install_it(tmp_path: Path) -> None:
     (tmp_path / "test_x.py").write_text("")
     launcher = MatrixLauncher()
     options = {"test": "test_x.py::test_y", "python": sys.executable}
-    asked = carried("probe", "property", options)
-    *_, tools = PropertyProbe(launcher).requirements(asked, base=str(tmp_path))
+    *_, tools = made("probe", "property", options, launcher=launcher).requirements(
+        base=str(tmp_path)
+    )
     assert not tools.holds and "hypothesis" in tools.why and "uv pip install" in tools.fix
-    asked = carried("probe", "api-fuzz", {**SPEC, "schemathesis": "no-such-schemathesis"})
-    (program,) = ApiFuzzProbe(launcher).requirements(asked, base=str(tmp_path))
+    asked = {**SPEC, "schemathesis": "no-such-schemathesis"}
+    (program,) = made("probe", "api-fuzz", asked, launcher=launcher).requirements(
+        base=str(tmp_path)
+    )
     assert not program.holds and "uv tool install schemathesis" in program.fix
 
 
@@ -430,7 +428,7 @@ class TestAgainstHypothesis:
         (tmp_path / "test_p.py").write_text(PROPERTIES)
         options = {"test": f"test_p.py::{test}", "cwd": str(tmp_path), "python": HYPOTHESIS,
                    "max_examples": 200, **options}  # fmt: skip
-        return _apply(PropertyProbe(MatrixLauncher()), "property", options, seed=seed)
+        return _apply(MatrixLauncher(), "property", options, seed=seed)
 
     def test_the_seed_and_the_effort_are_the_campaigns_whatever_the_test_says(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch

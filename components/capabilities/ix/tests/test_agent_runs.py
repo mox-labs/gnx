@@ -44,11 +44,12 @@ from pydantic import BaseModel, ConfigDict, ValidationError
 
 import ix
 from ix.adapters._in.cli import main
-from ix.adapters._out.matrix_agents import Loop
+from ix.adapters._out.matrix_agents import LoopConfig
 from ix.adapters._out.otel_tracing import OtelTracer
 from ix.composition import Root, using
 from ix.composition.entry_point import register
 from ix.composition.settings import IxSettings
+from ix.extension import EnvironmentSpec
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
@@ -564,7 +565,7 @@ class TestAVerdictIsTiedToWhatItJudged:
             file.write("\n# graded more kindly\n")
         (deviation,) = root.deviations(lab).deviations
         assert (deviation.field, deviation.message) == (
-            "sensors.0.graders[graders.py]", "graders graders.py changed after registration",
+            "sensors.outcome.graders[graders.py]", "graders graders.py changed after registration",
         )  # fmt: skip
 
     def test_the_run_records_its_commit_and_the_versions_that_ran_it(self, tmp_path: Path) -> None:
@@ -1421,7 +1422,7 @@ class TestADryRun:
     def test_a_subject_with_no_stand_in_is_refused(
         self, compare_data: dict[str, Any], write_experiment: Any
     ) -> None:
-        with pytest.raises(ix.ConfigError, match="subjects.buffered .kind process., "):
+        with pytest.raises(ix.ConfigError, match="subjects.buffered .type process., "):
             Root(settings=_settings()).run(write_experiment(compare_data), dry_run=True)
 
     @pytest.mark.parametrize("dry_run", [True, False])
@@ -1612,7 +1613,7 @@ class TestAPromptReachesTheAgentAsWritten:
             'You said ok; quote {response} as {"k": {"v": 1}} for {{user}} at {size}.'
         }
         until = "{{response}} {{done}} {}"
-        loop = Loop(strategy="self-review", rounds=2, prompt="p", until=until, test_timeout="1s")
+        loop = LoopConfig(strategy="self-review", prompt="p", until=until)
         assert loop.until == "{response} {{done}} {}"
 
     def test_a_factor_named_as_a_round_fills_leaves_the_rounds_escape_to_the_round(
@@ -2052,7 +2053,7 @@ class _GoesDown:
     def __init__(self) -> None:
         self.asked = 0
 
-    async def up(self, environment: Any, *, base: str, scope: Any) -> dict[str, Any]:
+    async def up(self, *, base: str, scope: Any) -> dict[str, Any]:
         return {}
 
     async def lost(self, bindings: Any) -> str | None:
@@ -2079,18 +2080,15 @@ class TestAReportCallsNoModel:
 
         registry = _registry(answer)
         environment = "acme.v1.environment.goes-down"
-        registry.register("ix.environment", environment, _GoesDown)
+        registry.register(
+            "ix.environment", environment, _GoesDown, declares=EnvironmentSpec(),
+            summary="Lost after a trial.",
+        )  # fmt: skip
         lab = _routing(
             tmp_path,
             metrics=["judged_score"],
             sensors=[{"type": "judge", "rubric": "Helpful.", "agent_runtime": SCRIPTED}],
             environment={"type": environment},
-        )
-        (lab / "kinds").mkdir()
-        (lab / "kinds" / "goes-down.yaml").write_text(
-            yaml.safe_dump(
-                {"schema": "ix.v1.kind", "name": environment, "summary": "Lost after a trial."}
-            )
         )
         root = Root(registry=registry, settings=_settings())
         ran = root.run(lab, exploratory=True)
@@ -2109,7 +2107,10 @@ class TestAReportCallsNoModel:
         so ``ix report``, a read command, ran them on every report of a stopped run."""
         registry = _registry(_fires())
         environment = "acme.v1.environment.goes-down"
-        registry.register("ix.environment", environment, _GoesDown)
+        registry.register(
+            "ix.environment", environment, _GoesDown, declares=EnvironmentSpec(),
+            summary="Lost after a trial.",
+        )  # fmt: skip
         lab = _routing(
             tmp_path,
             metrics=["tests_score"],
@@ -2119,12 +2120,6 @@ class TestAReportCallsNoModel:
         ran_graders = tmp_path / "graders-ran"
         (lab / "graders.py").write_text(
             f"open({str(ran_graders)!r}, 'a').write('ran\\n')\nGRADERS = {{}}\n"
-        )
-        (lab / "kinds").mkdir()
-        (lab / "kinds" / "goes-down.yaml").write_text(
-            yaml.safe_dump(
-                {"schema": "ix.v1.kind", "name": environment, "summary": "Lost after a trial."}
-            )
         )
         root = Root(registry=registry, settings=_settings())
         ran = root.run(lab, exploratory=True)
@@ -2141,14 +2136,11 @@ class TestAReportCallsNoModel:
     ) -> None:
         registry = _registry(_fires())
         environment = "acme.v1.environment.goes-down"
-        registry.register("ix.environment", environment, _GoesDown)
+        registry.register(
+            "ix.environment", environment, _GoesDown, declares=EnvironmentSpec(),
+            summary="Lost after a trial.",
+        )  # fmt: skip
         lab = _routing(tmp_path, environment={"type": environment})
-        (lab / "kinds").mkdir()
-        (lab / "kinds" / "goes-down.yaml").write_text(
-            yaml.safe_dump(
-                {"schema": "ix.v1.kind", "name": environment, "summary": "Lost after a trial."}
-            )
-        )
         root = Root(registry=registry, settings=_settings())
         ran = root.run(lab, exploratory=True)
         report = root.report(ran.location)
@@ -2257,7 +2249,7 @@ class TestTelemetry:
     ) -> None:
         file = str(write_experiment(compare_data))
         runner = CliRunner(env={"OTEL_TRACES_EXPORTER": "zipkin", "COLUMNS": "80"})
-        for command in (["validate", file], ["plan", file], ["kinds"]):
+        for command in (["validate", file], ["plan", file], ["types"]):
             result = runner.invoke(main, [*command, "--json"])
             warned = [w for w in json.loads(result.stdout)["warnings"]]
             assert any(w["path"] == "OTEL_TRACES_EXPORTER" for w in warned), command

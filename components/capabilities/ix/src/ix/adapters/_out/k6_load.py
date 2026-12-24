@@ -1,4 +1,4 @@
-"""The ``http-load`` probe kind, driven by k6.
+"""The ``http-load`` probe, driven by k6.
 
 One application is one k6 run: an optional warm-up, then the measured load for a fixed time.
 The script takes its settings from the environment, so nothing an experiment writes is
@@ -35,20 +35,30 @@ import math
 import os
 import shutil
 import tempfile
-from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Annotated, Any, Literal, Self
+
+from gnx.config import Config
+from pydantic import Field, model_validator
 
 from ix.adapters._out.processes import startable
-from ix.domain.kind import arrivals, duration_of
-from ix.domain.run import HarnessError, SubjectError
+from ix.extension import (
+    DefaultBy,
+    Distribution,
+    Duration,
+    HarnessError,
+    Load,
+    Rate,
+    Seconds,
+    SubjectError,
+    Text,
+    misfit,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
-    from ix.domain.ports import Requirement
-    from ix.domain.run import Target
-    from ix.extension import Launcher
+    from ix.extension import Launcher, Requirement, Target
 
 #: Time allowed beyond the load itself for k6 to start, stop and write its summary.
 OVERHEAD_S = 60.0
@@ -130,78 +140,76 @@ export function handleSummary(data) {
 """
 
 
-@dataclass(frozen=True)
-class Times:
-    """A probe's times, in seconds: the warm-up, the measured load, and how long one request
-    may go unanswered before it fails."""
+class LoadConfig(Config):
+    """The ``http-load`` probe's options."""
 
-    warmup: float
-    duration: float
-    timeout: float
+    target: str = Field(description="the URL to load")
+    load_model: Literal["open", "closed"] = Field(
+        description="open holds an arrival rate; closed holds a number of clients. It changes "
+        "what latency means"
+    )
+    duration: Duration = Field(description="how long the measured load lasts")
+    rate: Rate | None = Field(
+        default=None, description="arrivals for an open model, such as 20/s or 600/m"
+    )
+    concurrency: Annotated[int, DefaultBy("load_model", {"closed": 1, "open": 100})] = Field(
+        ge=1,
+        description="clients for a closed model; for an open model, how many the load tool "
+        "starts before the load, each waiting on one request at a time: an arrival when every "
+        "one is waiting is dropped, and a drop is an error",
+    )
+    warmup: Seconds = Field(default=0.0, description="load applied before measuring starts")
+    timeout: Duration = Field(
+        default=60.0,
+        description="how long a request may go unanswered before it fails; every request of the "
+        "measured window is waited for this long, past the window if need be",
+    )
+    method: str = Field(default="GET", description="the HTTP method")
+    headers: dict[str, Text] = Field(default={}, description="headers sent with every request")
+    verify_body: Literal["sha256"] | None = Field(
+        default=None,
+        description="every response body must have the digest of the first one fetched",
+    )
+
+    @model_validator(mode="after")
+    def _an_open_model_has_a_rate(self) -> Self:
+        if self.load_model == "open" and self.rate is None:
+            raise misfit("rate", "required when load_model is open", missing=True)
+        return self
 
 
-def times(options: Mapping[str, Any]) -> Times:
-    """The times a probe's options give. Validation holds the options as written; this raises
-    :class:`HarnessError` (``option``) for a value bound per cell that is not a duration, or
-    a measured load or a timeout of no time at all."""
-    try:
-        found = Times(
-            warmup=duration_of(options, "warmup"),
-            duration=duration_of(options, "duration"),
-            timeout=duration_of(options, "timeout"),
-        )
-    except ValueError as error:
-        raise HarnessError("option", str(error)) from error
-    for name in ("duration", "timeout"):
-        if getattr(found, name) <= 0:
-            raise HarnessError("option", f"{name} {options[name]!r} is no time at all")
-    return found
-
-
-def scenarios(options: Mapping[str, Any]) -> tuple[dict[str, Any], float]:
-    """The k6 scenarios for a probe's options, by name, with the measured seconds.
-
-    Validation holds the options as written; this raises :class:`HarnessError` for a value
-    bound per cell that k6 cannot carry out."""
-    timed = times(options)
-    duration, warmup = timed.duration, timed.warmup
-    model = options.get("load_model")
-    if model not in ("open", "closed"):
-        raise HarnessError("option", f"load_model {model!r} is not open or closed")
-    clients = int(options["concurrency"])
-    if model == "open":
-        rate = arrivals(options.get("rate"))
-        if rate is None:
-            raise HarnessError("option", f"rate {options.get('rate')!r} is not an arrival rate")
-        count, per = rate
+def scenarios(config: LoadConfig) -> dict[str, Any]:
+    """The k6 scenarios of a probe, by name."""
+    clients = config.concurrency
+    executor: dict[str, Any] = {"executor": "constant-vus", "vus": clients}
+    if config.load_model == "open" and config.rate is not None:
         # Every client is started before the load: k6 drops an arrival while it starts a
         # client of its own, so a drop then would not mean the subject kept them all waiting.
-        executor: dict[str, Any] = {
+        executor = {
             "executor": "constant-arrival-rate",
-            "rate": count,
-            "timeUnit": f"1{per}",
+            "rate": config.rate.number,
+            "timeUnit": f"1{config.rate.per}",
             "preAllocatedVUs": clients,
             "maxVUs": clients,
         }
-    else:
-        executor = {"executor": "constant-vus", "vus": clients}
     found: dict[str, Any] = {}
-    timeout = timed.timeout
-    if warmup > 0:
-        found["warmup"] = {**executor, "duration": f"{warmup:g}s", "gracefulStop": "0s"}
+    if config.warmup > 0:
+        found["warmup"] = {**executor, "duration": f"{config.warmup:g}s", "gracefulStop": "0s"}
     found["measured"] = {
         **executor,
-        "duration": f"{duration:g}s",
-        "startTime": f"{warmup:g}s",
+        "duration": f"{config.duration:g}s",
+        "startTime": f"{config.warmup:g}s",
         # A request still waiting when the window closes is waited for until it is answered
         # or times out, so it is counted either way.
-        "gracefulStop": f"{timeout + SETTLE_S:g}s",
+        "gracefulStop": f"{config.timeout + SETTLE_S:g}s",
     }
-    return found, duration
+    return found
 
 
-def observation(summary: Mapping[str, Any], *, model: str, duration_s: float) -> dict[str, Any]:
-    """The ``load`` observation from a k6 summary.
+def observation(
+    summary: Mapping[str, Any], *, model: Literal["open", "closed"], duration_s: float
+) -> Load:
+    """The ``load`` facet from a k6 summary.
 
     Raises :class:`HarnessError` when no request was sent, and :class:`SubjectError` when
     none was answered successfully inside the measured window."""
@@ -228,23 +236,23 @@ def observation(summary: Mapping[str, Any], *, model: str, duration_s: float) ->
     failed = int(values("http_req_failed").get("passes", 0)) + sent - finished
     dropped = int(values("dropped_iterations").get("count", 0))
 
-    def distribution(name: str) -> dict[str, float]:
+    def distribution(name: str) -> Distribution:
         found = values(name, answered=True)
-        return {ours: float(found[theirs]) for ours, theirs in _STATISTICS.items()}
+        return Distribution(**{ours: float(found[k6s]) for ours, k6s in _STATISTICS.items()})
 
-    return {
-        "tool": "k6",
-        "load_model": model,
-        "duration_s": duration_s,
-        "requests": answered,
-        "throughput": answered / duration_s,
-        "sent": sent,
-        "failed": failed,
-        "error_rate": (failed + dropped) / (sent + dropped),
-        "dropped": dropped,
-        "latency_ms": distribution("http_req_duration"),
-        "ttfb_ms": distribution("http_req_waiting"),
-    }
+    return Load(
+        tool="k6",
+        load_model=model,
+        duration_s=duration_s,
+        requests=answered,
+        throughput=answered / duration_s,
+        sent=sent,
+        failed=failed,
+        error_rate=(failed + dropped) / (sent + dropped),
+        dropped=dropped,
+        latency_ms=distribution("http_req_duration"),
+        ttfb_ms=distribution("http_req_waiting"),
+    )
 
 
 def load_observation(
@@ -252,9 +260,9 @@ def load_observation(
     *,
     verify: bool,
     duration_s: float,
-    model: str,
-) -> dict[str, Any]:
-    """The ``load`` observation of one k6 ``summary``.
+    model: Literal["open", "closed"],
+) -> Load:
+    """The ``load`` facet of one k6 ``summary``.
 
     Raises :class:`SubjectError` when nothing was answered, or under ``verify`` when the
     first response had no body or a later body differed from it, and :class:`HarnessError`
@@ -277,46 +285,38 @@ def load_observation(
 
 
 class K6Load:
-    """HTTP load against the target's URL for a fixed time.
+    """HTTP load against the target's URL for a fixed time. A :class:`~ix.extension.Preflight`:
+    k6 is on PATH."""
 
-    Options: ``target`` (the URL), ``load_model`` (``open`` holds an arrival ``rate``;
-    ``closed`` holds ``concurrency`` clients), ``duration``, ``warmup``, ``timeout`` (how
-    long a request may go unanswered before it fails), ``method``, ``headers`` and
-    ``verify_body`` (``sha256``: every body must match the first one fetched).
-
-    Needs k6 on PATH, which its preflight checks before anything starts.
-    """
-
-    def __init__(self, launcher: Launcher, binary: str = "k6") -> None:
+    def __init__(self, config: LoadConfig, launcher: Launcher, binary: str = "k6") -> None:
+        self._config = config
         self._launcher = launcher
         self._binary = binary
 
-    def requirements(self, options: Mapping[str, Any], *, base: str) -> list[Requirement]:
-        """That the load tool is on PATH."""
+    def requirements(self, *, base: str) -> list[Requirement]:
         found = startable(self._binary, base=base)
         return [] if found is None else [found]
 
-    def budget_s(self, options: Mapping[str, Any]) -> float | None:
-        timed = times(options)
-        return timed.warmup + timed.duration + timed.timeout + SETTLE_S + OVERHEAD_S
+    def budget_s(self) -> float:
+        config = self._config
+        return config.warmup + config.duration + config.timeout + SETTLE_S + OVERHEAD_S
 
-    async def apply(
-        self, options: Mapping[str, Any], target: Target, *, seed: int
-    ) -> Mapping[str, Mapping[str, Any]]:
+    async def apply(self, target: Target, *, seed: int) -> dict[str, Load]:
         binary = shutil.which(self._binary)
         if binary is None:
             raise HarnessError(
                 "tool_missing", f"{self._binary} is not on PATH; http-load needs it installed"
             )
-        scenarios_by_name, duration = scenarios(options)
-        config = {
-            "url": str(options["target"]),
-            "method": str(options["method"]).upper(),
-            "headers": {**(target.facets.get("headers") or {}), **(options.get("headers") or {})},
-            "verify": options.get("verify_body") == "sha256",
-            "timeout_s": times(options).timeout,
-            "window_ms": duration * 1000,
-            "scenarios": scenarios_by_name,
+        config = self._config
+        verify = config.verify_body is not None
+        settings = {
+            "url": config.target,
+            "method": config.method.upper(),
+            "headers": {**(target.facets.get("headers") or {}), **config.headers},
+            "verify": verify,
+            "timeout_s": config.timeout,
+            "window_ms": config.duration * 1000,
+            "scenarios": scenarios(config),
         }
         with tempfile.TemporaryDirectory(prefix="ix-k6-") as scratch:
             script, summary = Path(scratch, "load.js"), Path(scratch, "summary.json")
@@ -324,7 +324,7 @@ class K6Load:
             process = await self._launcher.start(
                 [binary, "run", "--quiet", "--no-color", "--no-usage-report", str(script)],
                 cwd=scratch,
-                env={**os.environ, "IX_LOAD": json.dumps(config), "IX_SUMMARY": str(summary)},
+                env={**os.environ, "IX_LOAD": json.dumps(settings), "IX_SUMMARY": str(summary)},
                 stdin=asyncio.subprocess.DEVNULL,
                 stdout=asyncio.subprocess.DEVNULL,
                 stderr=asyncio.subprocess.PIPE,
@@ -340,10 +340,8 @@ class K6Load:
                 )
             data = json.loads(summary.read_text(encoding="utf-8"))
 
-        seen = load_observation(
-            data,
-            verify=bool(config["verify"]),
-            duration_s=duration,
-            model=str(options["load_model"]),
-        )
-        return {"load": seen}
+        return {
+            "load": load_observation(
+                data, verify=verify, duration_s=config.duration, model=config.load_model
+            )
+        }

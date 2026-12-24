@@ -38,16 +38,6 @@ from ix.domain.experiment import (
     Threshold,
 )
 from ix.domain.genre import AnalysisRef, GenreDesign, Repeats, Role
-from ix.domain.kind import (
-    Confusion,
-    DefaultBy,
-    EnvironmentKind,
-    Metric,
-    Option,
-    ProbeKind,
-    SensorKind,
-    SubjectKind,
-)
 from ix.domain.plan import (
     Duration,
     ModelCallCount,
@@ -64,8 +54,18 @@ from ix.domain.registration import Amendment, Deviation, Registration
 from ix.domain.report import RunSummary, TrialCounts
 from ix.domain.run import Failure, Interaction, Reading, Trial
 from ix.domain.summaries import ConfusionTable, LabelScore, ProbeScreen
+from ix.domain.types import (
+    AdapterType,
+    Confusion,
+    EnvironmentSpec,
+    Metric,
+    ProbeSpec,
+    SensorSpec,
+    SubjectSpec,
+)
 
 __all__ = [
+    "AdapterType",
     "Amendment",
     "Analysis",
     "AnalysisRef",
@@ -76,11 +76,10 @@ __all__ = [
     "Content",
     "Counterexample",
     "Decision",
-    "DefaultBy",
     "Deviation",
     "Duration",
     "EnvironmentConfig",
-    "EnvironmentKind",
+    "EnvironmentSpec",
     "Estimate",
     "Failure",
     "FailureCount",
@@ -96,13 +95,12 @@ __all__ = [
     "MetricExpectation",
     "MetricRef",
     "ModelCallCount",
-    "Option",
     "OrderPlan",
     "Outcome",
     "PlannedProbes",
     "ProbeConfig",
     "ProbeFile",
-    "ProbeKind",
+    "ProbeSpec",
     "ProbeScreen",
     "Provenance",
     "Reading",
@@ -118,12 +116,12 @@ __all__ = [
     "SelectedSensor",
     "Sensitivity",
     "SensorConfig",
-    "SensorKind",
+    "SensorSpec",
     "Shape",
     "SourcedValue",
     "Spread",
     "SubjectConfig",
-    "SubjectKind",
+    "SubjectSpec",
     "Threshold",
     "Trial",
     "TrialCounts",

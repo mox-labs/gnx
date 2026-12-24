@@ -22,9 +22,8 @@ from typing import Any
 
 import pytest
 import yaml
-from ix_fakes import carried
+from ix_fakes import made
 
-from ix.adapters._out.k6_load import K6Load
 from ix.adapters._out.matrix_process import MatrixLauncher
 from ix.adapters._out.processes import answers
 from ix.domain.run import SubjectError, Target
@@ -191,10 +190,11 @@ def _stats(url: str) -> dict[str, int]:
 
 
 def _load(options: dict[str, Any]) -> dict[str, Any]:
-    probe = K6Load(MatrixLauncher())
-    given = carried("probe", "http-load", options)
-    applied = asyncio.run(probe.apply(given, Target(subject="slow"), seed=1))
-    return dict(applied["load"])
+    probe = made("probe", "http-load", options, launcher=MatrixLauncher())
+    seen: dict[str, Any] = asyncio.run(probe.apply(Target(subject="slow"), seed=1))[
+        "load"
+    ].document()
+    return seen
 
 
 def test_a_subject_too_slow_for_an_open_models_rate_is_measured() -> None:

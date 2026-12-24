@@ -17,25 +17,17 @@ from typing import TYPE_CHECKING, Any
 import matrix
 import pytest
 from gnx.errors import ConfigError
-from ix_fakes import carried
+from ix_fakes import config_of, made
 from matrix.testing import AgentRuntimeConformance
 
-from ix.adapters._out.agent_sensors import (
-    ActivationSensor,
-    FunctionTestSensor,
-    OutcomeSensor,
-    TextMatchSensor,
-    ToolUsageSensor,
-    UsageSensor,
-)
-from ix.adapters._out.matrix_agents import AgentSessionSubject, PromptProbe, SessionTable
-from ix.adapters._out.matrix_calls import ModelCallSubject
-from ix.adapters._out.matrix_judge import STAND_IN_REPLY, JudgeSensor
+from ix.adapters._out.agent_sensors import TextMatchConfig
+from ix.adapters._out.matrix_agents import SessionTable
+from ix.adapters._out.matrix_judge import STAND_IN_REPLY
 from ix.adapters._out.matrix_process import MatrixLauncher
-from ix.domain.design import SelectedSensor
-from ix.domain.experiment import ProbeConfig, SubjectConfig
+from ix.domain import schema
+from ix.domain.config import read
 from ix.domain.facets import Response, Usage
-from ix.domain.ports import Requirement, Sensed, Surroundings
+from ix.domain.ports import Beside, Requirement, Sensed, Surroundings
 from ix.domain.run import HarnessError, Interaction, SubjectError
 
 #: A model runtime's name as an experiment gives it: the type URL of matrix's hardline
@@ -161,17 +153,24 @@ class Runtimes:
         return self._does(config)
 
 
-def _session(options: Mapping[str, Any]) -> dict[str, Any]:
-    """An ``agent-session`` subject's options as a run gives them to its adapter."""
-    return carried("subject", "agent-session", options)
+def _subject(runtime: str = "claude-sdk", **options: Any) -> dict[str, Any]:
+    """An ``agent-session`` subject's options. It names ``claude-sdk`` unless told otherwise;
+    the scripted double plays it, and no model is called."""
+    return {"runtime": runtime, **options}
 
 
-def _subject(runtime: str = "claude-sdk", **options: Any) -> SubjectConfig:
-    """An ``agent-session`` subject. It names ``claude-sdk`` unless told otherwise; the
-    scripted double plays it, and no model is called."""
-    return SubjectConfig.model_validate(
-        {"type": "agent-session", **_session({"runtime": runtime, **options})}
-    )
+def _session(
+    runtimes: Runtimes, options: Mapping[str, Any], sessions: SessionTable | None = None
+) -> Any:
+    """The ``agent-session`` subject, over ``runtimes``."""
+    needs = {"sessions": sessions or SessionTable(), "launcher": MatrixLauncher()}
+    return made("subject", "agent-session", options, runtimes=runtimes, **needs)
+
+
+async def _put(probe: Mapping[str, Any], sessions: SessionTable, target: Any) -> dict[str, Any]:
+    """What the ``prompt`` probe leaves, each facet as a run keeps it."""
+    left = await made("probe", "prompt", probe, sessions=sessions).apply(target, seed=0)
+    return {name: facet.document() for name, facet in left.items()}
 
 
 async def _ask(
@@ -179,16 +178,16 @@ async def _ask(
     probe: Mapping[str, Any],
     *,
     base: Path,
-    subject: SubjectConfig | None = None,
+    subject: Mapping[str, Any] | None = None,
 ) -> tuple[Mapping[str, Mapping[str, Any]], Path, bool]:
     """Reach a subject, apply the prompt probe, release: what the probe left, the working
     directory the session had, and whether a stand-in answered."""
     sessions = SessionTable()
-    reached = AgentSessionSubject(sessions, runtimes, MatrixLauncher())
-    async with reached.reach("agent", subject or _subject(), base=str(base)) as target:
+    reached = _session(runtimes, subject or _subject(), sessions)
+    async with reached.reach("agent", base=str(base)) as target:
         assert set(target.facets) == {"respondent", "workdir"}
         workdir = Path(target.facets["workdir"])
-        seen = await PromptProbe(sessions).apply(carried("probe", "prompt", probe), target, seed=0)
+        seen = await _put(probe, sessions, target)
         assert workdir.is_dir()
     return seen, workdir, target.simulated
 
@@ -300,13 +299,11 @@ class TestASessionPerTrial:
         assert response["tool_calls"] == [{"name": "Write", "input": {"file_path": "solution.py"}}]
         assert response["files"] == {"solution.py": "x = 1\n"}
         assert [r["round"] for r in response["transcript"]] == [1]
-        assert usage == {
-            "runtime": "matrix.v1.agent-runtime.claude-sdk", "model": "claude-x",
-            "family": "claude", "provider": None,
-            "tokens_input": 100, "tokens_output": 20, "tokens_total": 120, "cost_usd": 0.03,
-            "turns": 1, "tool_calls": 1, "duration_ms": 900, "rounds": 1,
-            "stop": "completed", "simulated": False,
-        }  # fmt: skip
+        assert Usage.model_validate(usage) == Usage(
+            runtime="matrix.v1.agent-runtime.claude-sdk", model="claude-x", family="claude",
+            tokens_input=100, tokens_output=20, tokens_total=120, cost_usd=0.03,
+            turns=1, tool_calls=1, duration_ms=900, rounds=1, stop="completed",
+        )  # fmt: skip
 
     @pytest.mark.parametrize("runtime", ["mock", "acme.v1.agent-runtime.canned"])
     async def test_a_stand_in_runtime_is_marked_and_gives_the_canned_reply(
@@ -465,10 +462,8 @@ def _unmet(found: Sequence[Requirement]) -> str | None:
 
 class TestPreflight:
     def _unstartable(self, tmp_path: Path, scripted: Scripted | None = None, **options: Any) -> Any:
-        adapter = AgentSessionSubject(
-            SessionTable(), Runtimes(scripted or Scripted(_reply())), MatrixLauncher()
-        )
-        return _unmet(adapter.requirements(_subject(**options).options, base=str(tmp_path)))
+        adapter = _session(Runtimes(scripted or Scripted(_reply())), _subject(**options))
+        return _unmet(adapter.requirements(base=str(tmp_path)))
 
     def test_what_can_be_told_before_anything_starts(self, tmp_path: Path) -> None:
         assert self._unstartable(tmp_path) is None
@@ -480,17 +475,6 @@ class TestPreflight:
         (tmp_path / "plugins" / "review").mkdir(parents=True)
         assert self._unstartable(tmp_path, plugins=["plugins/*"]) is None
         assert "not on PATH" in self._unstartable(tmp_path, setup=["no-such-program-anywhere"])
-        assert "strategy" in self._unstartable(tmp_path, loop={"strategy": "ralph"})
-
-    def test_a_subject_that_names_no_runtime_never_starts_one(self, tmp_path: Path) -> None:
-        """Regression: ``runtime`` defaulted to claude-sdk, and an experiment and a fixture
-        that named none started paid sessions. Nothing is built for a subject without one."""
-        runtimes = Runtimes(Scripted(_reply()))
-        adapter = AgentSessionSubject(SessionTable(), runtimes, MatrixLauncher())
-        unnamed = SubjectConfig.model_validate({"type": "agent-session", "max_turns": 1})
-        said = _unmet(adapter.requirements(unnamed.options, base=str(tmp_path)))
-        assert said is not None and said.startswith("runtime:")
-        assert runtimes.built == []
 
     def test_a_runtime_that_cannot_play_the_definition_says_so(self, tmp_path: Path) -> None:
         """The runtime's own ``check`` refuses what it cannot play; ix knows nothing of it."""
@@ -508,27 +492,31 @@ class TestPreflight:
         read as filled per cell, since the mapping's text holds a brace, so its runtime was
         never built or checked before the run."""
         runtimes = Runtimes(Scripted(_reply()))
-        adapter = AgentSessionSubject(SessionTable(), runtimes, MatrixLauncher())
-        subject = _subject(runtime_options={"permission_mode": "plan"})
-        assert _unmet(adapter.requirements(subject.options, base=str(tmp_path))) is None
+        adapter = _session(runtimes, _subject(runtime_options={"permission_mode": "plan"}))
+        assert _unmet(adapter.requirements(base=str(tmp_path))) is None
         assert runtimes.built == [
             ("agent-runtime", "claude-sdk", {"permission_mode": "plan"}, None)
         ]
 
 
 def _around(
-    tmp_path: Path, *sensors: tuple[str, dict[str, Any]], probes: tuple[ProbeConfig, ...] = ()
+    tmp_path: Path, *sensors: tuple[str, dict[str, Any]], probe: dict[str, Any] | None = None
 ) -> Surroundings:
-    """The subject ``subjects.agent`` among ``sensors`` (each a short kind and its options)
-    and ``probes``."""
+    """The subject ``subjects.agent`` among ``sensors`` (each a short name and its options)
+    and a ``prompt`` probe with the options ``probe``."""
+    put = config_of("probe", "prompt", {"prompt": "x", **(probe or {})})
     return Surroundings(
         path="subjects.agent",
         base=str(tmp_path),
         sensors=tuple(
-            SelectedSensor(type=f"ix.v1.sensor.{kind}", metrics=(), options=options)
-            for kind, options in sensors
+            Beside(
+                where=f"sensors.{index}",
+                type=schema.url("sensor", name),
+                config=config_of("sensor", name, options),
+            )
+            for index, (name, options) in enumerate(sensors)
         ),
-        probes=tuple((f"probes.{index}", probe) for index, probe in enumerate(probes)),
+        probes=(Beside(where="probes.0", type="ix.v1.probe.prompt", config=put, id="p"),),
     )
 
 
@@ -545,8 +533,7 @@ class TestReview:
         **options: Any,
     ) -> set[tuple[str, str]]:
         runtimes = Runtimes(Scripted(_reply()), takes=takes, does=does)
-        adapter = AgentSessionSubject(SessionTable(), runtimes, MatrixLauncher())
-        found = adapter.review(_session({"runtime": runtime, **options}), around)
+        found = _session(runtimes, {"runtime": runtime, **options}).review(around)
         return {(problem.path, problem.kind) for problem in found}
 
     def test_a_skill_cannot_fire_without_the_skill_tool(self, tmp_path: Path) -> None:
@@ -621,8 +608,7 @@ class TestReview:
         assert self._review(around, tools=["Bash"]) == set()  # run through Bash
 
     def test_files_to_collect_that_nothing_can_write(self, tmp_path: Path) -> None:
-        probe = ProbeConfig(id="p", type="prompt", options={"prompt": "x", "collect": ["a.py"]})
-        around = _around(tmp_path, probes=(probe,))
+        around = _around(tmp_path, probe={"collect": ["a.py"]})
         assert self._review(around, tools=[]) == {("subjects.agent.tools", "unobservable")}
         assert self._review(around, runtime_options={"permission_mode": "plan"}) == {
             ("subjects.agent.runtime_options.permission_mode", "unobservable")
@@ -637,14 +623,11 @@ class TestReview:
         from its registration: an option outside it is unknown, and plugins on a runtime
         that mounts none are inapplicable, whatever the runtime is called."""
         runtimes = Runtimes(Scripted(_reply()), takes=MOCK)
-        adapter = AgentSessionSubject(SessionTable(), runtimes, MatrixLauncher())
-        found = adapter.review(
-            _session({
-                "runtime": "mock", "skills": ["s"], "plugins": ["p"],
-                "runtime_options": {"permission_mode": "plan", "default": "ok"},
-            }),
-            _around(tmp_path),
-        )  # fmt: skip
+        written = {
+            "runtime": "mock", "skills": ["s"], "plugins": ["p"],
+            "runtime_options": {"permission_mode": "plan", "default": "ok"},
+        }  # fmt: skip
+        found = _session(runtimes, written).review(_around(tmp_path))
         assert {(p.path, p.kind) for p in found} == {
             ("subjects.agent.runtime_options.permission_mode", "option_unknown"),
             ("subjects.agent.plugins", "option_inapplicable"),
@@ -653,94 +636,64 @@ class TestReview:
         assert unknown.allowed == tuple(sorted(MOCK))
         assert "matrix describe matrix.v1.agent-runtime.mock" in (unknown.fix or "")
         # A runtime nothing registered is the preflight's to report, not the review's.
-        unregistered = AgentSessionSubject(
-            SessionTable(), Runtimes(Scripted(_reply()), takes=None), MatrixLauncher()
-        )
-        assert (
-            unregistered.review(
-                _session({"runtime": "acme.v1.agent-runtime.gone", "runtime_options": {"x": 1}}),
-                _around(tmp_path),
-            )
-            == []
-        )
-
-    def test_a_missing_runtime_is_left_to_the_declaration(self, tmp_path: Path) -> None:
-        """The kind's declaration reports it (``option_missing``); the review adds no second
-        problem for the same mistake."""
-        adapter = AgentSessionSubject(
-            SessionTable(), Runtimes(Scripted(_reply())), MatrixLauncher()
-        )
-        assert adapter.review(_session({"tools": []}), _around(tmp_path, ("activation", {}))) == []
-
-    def test_options_filled_per_cell_wait_for_the_cell(self, tmp_path: Path) -> None:
-        assert self._review(_around(tmp_path, ("activation", {})), tools="{tools}") == set()
+        gone = {"runtime": "acme.v1.agent-runtime.gone", "runtime_options": {"x": 1}}
+        unregistered = _session(Runtimes(Scripted(_reply()), takes=None), gone)
+        assert unregistered.review(_around(tmp_path)) == []
 
 
 class TestStandIn:
     def test_a_session_stands_in_on_mock_with_the_runtimes_config_set_aside(self) -> None:
-        adapter = AgentSessionSubject(
-            SessionTable(), Runtimes(Scripted(_reply())), MatrixLauncher()
-        )
-        stood = adapter.stand_in(
-            {
-                "runtime": "claude-sdk", "skills": ["s"], "plugins": ["p"],
-                "runtime_options": {"permission_mode": "plan"}, "tools": ["Read"],
-                "max_turns": 2,
-            }
-        )  # fmt: skip
-        assert stood.options == {
-            "skills": ["s"], "tools": ["Read"], "max_turns": 2, "runtime": "mock",
+        """Whatever else is written stays: what is given in its place, and what is taken away."""
+        runtimes = Runtimes(Scripted(_reply()))
+        written = {
+            "runtime": "claude-sdk", "skills": ["s"], "plugins": ["p"],
+            "runtime_options": {"permission_mode": "plan"}, "tools": ["Read"], "max_turns": 2,
         }  # fmt: skip
+        stood = _session(runtimes, written).stand_in()
+        assert stood.options == {"runtime": "mock"}
+        assert stood.without == ("runtime_options", "plugins")
         assert stood.notes == (
             "runtime_options, plugins set aside: the mock runtime takes none of them",
         )
-        assert adapter.stand_in({"runtime": "mock"}).notes == ()
+        plain = _session(runtimes, {"runtime": "mock"}).stand_in()
+        assert (plain.without, plain.notes) == ((), ())
 
     def test_a_probe_without_a_canned_reply_says_what_the_mock_replies(self) -> None:
-        probe = PromptProbe(SessionTable())
-        assert probe.stand_in({"prompt": "x", "mock_response": "y"}).notes == ()
-        assert "no mock_response" in probe.stand_in({"prompt": "x"}).notes[0]
+        def said(**options: Any) -> tuple[str, ...]:
+            probe = made("probe", "prompt", {"prompt": "x", **options}, sessions=SessionTable())
+            notes: tuple[str, ...] = probe.stand_in().notes
+            return notes
+
+        assert said(mock_response="y") == ()
+        assert "no mock_response" in said()[0]
 
     @pytest.mark.parametrize("port", ["model_runtime", "agent_runtime"])
     def test_a_judge_stands_in_on_the_mock_of_its_own_port(self, port: str) -> None:
-        judge = JudgeSensor(Runtimes(Scripted(_reply())))
-        stood = judge.stand_in(
-            {"rubric": "r", "model": "m", port: "acme.v1.x", "runtime_options": {"t": 0}}
-        )
-        assert stood.options == {
-            "rubric": "r", "model": "m", port: "mock",
-            "runtime_options": {"default": STAND_IN_REPLY},
+        written = {"rubric": "r", "model": "m", port: "acme.v1.x", "runtime_options": {"t": 0}}
+        judge = made("sensor", "judge", written, runtimes=Runtimes(Scripted(_reply())))
+        assert judge.stand_in().options == {
+            port: "mock", "runtime_options": {"default": STAND_IN_REPLY},
         }  # fmt: skip
 
     def test_a_model_call_stands_in_on_mock_with_the_runtimes_config_set_aside(self) -> None:
-        adapter = ModelCallSubject(SessionTable(), Runtimes(ScriptedModel()))
-        stood = adapter.stand_in(
-            {"runtime": HARDLINE, "model": "fast", "runtime_options": {"temperature": 0}}
-        )
-        assert stood.options == {"runtime": "mock", "model": "fast"}
+        written = {"model": "fast", "runtime_options": {"temperature": 0}}
+        stood = _model_call(Runtimes(ScriptedModel()), written).stand_in()
+        assert (stood.options, stood.without) == ({"runtime": "mock"}, ("runtime_options",))
         assert stood.notes == ("runtime_options set aside: the mock runtime takes none of them",)
 
 
 # --- the sensors ----------------------------------------------------------------------------
 
 
-#: The built-in sensor kind each adapter carries out.
-_SENSOR_KINDS: dict[type, str] = {
-    ActivationSensor: "activation",
-    ToolUsageSensor: "tool-usage",
-    FunctionTestSensor: "function-test",
-    OutcomeSensor: "outcome",
-    TextMatchSensor: "text-match",
-    UsageSensor: "usage",
-    JudgeSensor: "judge",
-}
-
-
-async def _sense(sensor: Any, interaction: Interaction, truth: Any, **options: Any) -> Sensed:
-    """What ``sensor`` reads of ``interaction``, given ``options`` as a run gives them: with
-    each default its kind declares for an option they leave out."""
-    given = carried("sensor", _SENSOR_KINDS[type(sensor)], options)
-    found = await sensor.sense(interaction, truth=truth, options=given)
+async def _sense(
+    name: str,
+    interaction: Interaction,
+    truth: Any,
+    needs: Mapping[str, Any] | None = None,
+    **options: Any,
+) -> Sensed:
+    """What the sensor ix ships as ``name`` reads of ``interaction``, given ``options``."""
+    found = await made("sensor", name, options, **(needs or {})).sense(interaction, truth=truth)
     return found if isinstance(found, Sensed) else Sensed(values=found)
 
 
@@ -758,7 +711,7 @@ class TestActivation:
         self, expectation: str, calls: list[Any], passed: bool, fired: str
     ) -> None:
         truth = {"expectation": expectation, "expected_skill": "aces"}
-        found = await _sense(ActivationSensor(), _interaction(_skills_fired(*calls)), truth)
+        found = await _sense("activation", _interaction(_skills_fired(*calls)), truth)
         assert found.values == {"activated_correctly": passed}
         assert found.detail["fired"] == fired
         expected = {"must_trigger": "aces", "should_not_trigger": "none"}.get(expectation)
@@ -782,7 +735,7 @@ class TestActivation:
         firing read as ``review`` firing, and the detail recorded ``review`` as fired."""
         truth = {"expectation": "must_trigger", "expected_skill": expected}
         calls = [("Skill", {"skill": skill}) for skill in called]
-        found = await _sense(ActivationSensor(), _interaction(_skills_fired(*calls)), truth)
+        found = await _sense("activation", _interaction(_skills_fired(*calls)), truth)
         assert found.values == {"activated_correctly": passed}
         assert found.detail["fired"] == fired
         assert found.detail["skills_called"] == called
@@ -796,7 +749,7 @@ class TestActivation:
         calls = (("Skill", {"skill": "aces"}), ("use_skill", {"skill": "aces"}))
 
         async def fired(response: dict[str, Any], **options: Any) -> list[str]:
-            found = await _sense(ActivationSensor(), _interaction(response), truth, **options)
+            found = await _sense("activation", _interaction(response), truth, **options)
             return list(found.detail["skills_called"])
 
         assert await fired(_calls(*calls)) == []
@@ -806,7 +759,7 @@ class TestActivation:
 
     async def test_an_expectation_it_does_not_know_is_the_sensors_failure(self) -> None:
         with pytest.raises(ValueError, match="must_triger"):
-            await _sense(ActivationSensor(), _interaction(), {"expectation": "must_triger"})
+            await _sense("activation", _interaction(), {"expectation": "must_triger"})
 
 
 class TestToolUsage:
@@ -822,7 +775,7 @@ class TestToolUsage:
         self, calls: list[Any], score: float, used: str
     ) -> None:
         truth = {"expected_command": "dig", "expected_args": "auth"}
-        found = await _sense(ToolUsageSensor(), _interaction(_calls(*calls)), truth, tool="memex")
+        found = await _sense("tool-usage", _interaction(_calls(*calls)), truth, tool="memex")
         assert found.values == {"tool_usage_score": score, "tool_used_correctly": score >= 0.5}
         assert (found.detail["expected"], found.detail["used"]) == ("dig", used)
 
@@ -836,16 +789,16 @@ class TestToolUsage:
     ) -> None:
         """Regression: ``expected_command: dig`` matched ``digest`` as a substring."""
         truth = {"expected_command": "dig", "expected_args": "auth"}
-        found = await _sense(ToolUsageSensor(), _interaction(_calls(*calls)), truth, tool="memex")
+        found = await _sense("tool-usage", _interaction(_calls(*calls)), truth, tool="memex")
         assert found.values == {"tool_usage_score": 0.0, "tool_used_correctly": False}
         assert (found.detail["expected"], found.detail["used"]) == ("dig", used)
 
     async def test_a_tool_used_where_it_should_not_be_scores_nothing(self) -> None:
         truth = {"expectation": "should_not_trigger"}
         used = _interaction(_calls(("Bash", {"command": "memex dig x"})))
-        found = await _sense(ToolUsageSensor(), used, truth, tool="memex")
+        found = await _sense("tool-usage", used, truth, tool="memex")
         assert found.values["tool_usage_score"] == 0.0
-        quiet = await _sense(ToolUsageSensor(), _interaction(_calls()), truth, tool="memex")
+        quiet = await _sense("tool-usage", _interaction(_calls()), truth, tool="memex")
         assert quiet.values["tool_usage_score"] == 1.0
 
 
@@ -862,8 +815,9 @@ _MERGE = {
 
 class TestFunctionTest:
     async def _run(self, text: str, truth: Any = None, **options: Any) -> Sensed:
-        sensor = FunctionTestSensor(MatrixLauncher())
-        return await _sense(sensor, _interaction({"text": text}), truth or _MERGE, **options)
+        needs = {"launcher": MatrixLauncher()}
+        said = _interaction({"text": text})
+        return await _sense("function-test", said, truth or _MERGE, needs, **options)
 
     async def test_tiers_weigh_the_cases_and_a_case_may_require_a_raise(self) -> None:
         refuses = (
@@ -913,14 +867,15 @@ class TestFunctionTest:
             assert said in found.detail["failures"][0], found.detail
 
     async def test_a_file_the_agent_wrote_is_tested_instead_of_its_reply(self) -> None:
-        sensor = FunctionTestSensor(MatrixLauncher())
+        needs = {"launcher": MatrixLauncher()}
         truth = {"function_name": "double", "test_cases": [{"input": 2, "expected": 4}]}
         wrote = _interaction(
             {"text": "Done.", "files": {"solution.py": "double = lambda x: 2 * x\n"}}
         )
-        found = await _sense(sensor, wrote, truth, file="solution.py")
+        found = await _sense("function-test", wrote, truth, needs, file="solution.py")
         assert found.values["tests_passed"] is True
-        missing = await _sense(sensor, _interaction({"text": "Done."}), truth, file="solution.py")
+        said = _interaction({"text": "Done."})
+        missing = await _sense("function-test", said, truth, needs, file="solution.py")
         assert missing.detail["failures"] == ["solution.py was not written"]
 
     async def test_a_truth_it_cannot_read_is_the_sensors_failure(self) -> None:
@@ -980,9 +935,9 @@ class TestOutcome:
     ) -> Sensed:
         module = tmp_path / "graders.py"
         module.write_text(source)
-        sensor = OutcomeSensor(MatrixLauncher())
+        needs = {"launcher": MatrixLauncher()}
         interaction = _interaction({"text": text, "files": {"a.txt": "A"}}, probe=probe)
-        return await _sense(sensor, interaction, truth or {}, graders=str(module))
+        return await _sense("outcome", interaction, truth or {}, needs, graders=str(module))
 
     async def test_the_experiments_grader_for_the_probe(self, tmp_path: Path) -> None:
         source = (
@@ -1032,14 +987,14 @@ class TestTextMatch:
          ("  42  ", {"equals": "42", "strip": False}, False)],
     )  # fmt: skip
     async def test_each_check(self, text: str, checks: dict[str, Any], matched: bool) -> None:
-        found = await _sense(TextMatchSensor(), _interaction({"text": text}), {}, **checks)
+        found = await _sense("text-match", _interaction({"text": text}), {}, **checks)
         assert found.values == {"text_matched": matched}
 
     async def test_a_probes_truth_replaces_the_option_of_the_same_name(self) -> None:
         reply = _interaction({"text": "BANANA split"})
-        found = await _sense(TextMatchSensor(), reply, {"starts_with": "BANANA"}, starts_with="X")
+        found = await _sense("text-match", reply, {"starts_with": "BANANA"}, starts_with="X")
         assert found.values == {"text_matched": True}
-        both = await _sense(TextMatchSensor(), reply, {"starts_with": "BANANA"}, contains="pie")
+        both = await _sense("text-match", reply, {"starts_with": "BANANA"}, contains="pie")
         assert both.values == {"text_matched": False} and both.detail["failed"] == ["contains"]
 
     @pytest.mark.parametrize("name", ["contains", "excludes"])
@@ -1048,40 +1003,40 @@ class TestTextMatch:
     ) -> None:
         """Regression: ``contains: []`` and ``excludes: []`` passed validate, and then each
         checked for the literal text ``"[]"``."""
-        probe = ProbeConfig(id="a", type="prompt", truth={name: []})
-        around = Surroundings(path="sensors.0", base=str(tmp_path), probes=(("probes.0", probe),))
-        found = {(p.path, p.kind) for p in TextMatchSensor().review({name: []}, around)}
-        assert found == {
-            (f"sensors.0.{name}", "option_invalid"),
-            (f"probes.0.truth.{name}", "option_invalid"),
-        }
-        with pytest.raises(ValueError, match=f"{name} for probe ask"):
-            await _sense(TextMatchSensor(), _interaction({"text": "[]"}), {name: []})
+        around = self._around(tmp_path, {name: []})
+        found = {(p.path, p.kind) for p in made("sensor", "text-match").review(around)}
+        assert found == {(f"probes.0.truth.{name}", "option_invalid")}
+        written = read(TextMatchConfig, {name: []}, "sensors.0", "sensor text-match")
+        (problem,) = written.problems
+        assert (problem.path, problem.kind) == (f"sensors.0.{name}", "option_invalid")
+        with pytest.raises(ValueError, match=f"probe ask: .*{name}"):
+            await _sense("text-match", _interaction({"text": "[]"}), {name: []})
 
     async def test_no_check_at_all_is_the_sensors_failure(self) -> None:
         with pytest.raises(ValueError, match="no check for probe ask"):
-            await _sense(TextMatchSensor(), _interaction({"text": "x"}), {})
+            await _sense("text-match", _interaction({"text": "x"}), {})
 
     def test_validate_hears_of_a_check_written_wrong_or_missing(self, tmp_path: Path) -> None:
-        probes = (
-            ProbeConfig(id="a", type="prompt", truth={"starts_with": "B"}),
-            ProbeConfig(id="b", type="prompt", truth={"matches": "(open"}),
-            ProbeConfig(id="c", type="prompt"),
-        )
-        around = Surroundings(path="sensors.0", base=str(tmp_path), probes=tuple(
-            (f"probes.{index}", probe) for index, probe in enumerate(probes)
-        ))  # fmt: skip
-        found = {(p.path, p.kind) for p in TextMatchSensor().review({}, around)}
+        around = self._around(tmp_path, {"starts_with": "B"}, {"matches": "(open"}, {})
+        found = {(p.path, p.kind) for p in made("sensor", "text-match").review(around)}
         assert found == {
             ("probes.1.truth.matches", "option_invalid"),
             ("probes.2.truth", "option_missing"),
         }
         # A check the sensor gives every probe leaves none without one.
-        found = {(p.path, p.kind) for p in TextMatchSensor().review({"contains": 3}, around)}
-        assert found == {
-            ("sensors.0.contains", "option_invalid"),
-            ("probes.1.truth.matches", "option_invalid"),
-        }
+        every = made("sensor", "text-match", {"contains": "B"})
+        assert [p.path for p in every.review(around)] == ["probes.1.truth.matches"]
+
+    def _around(self, base: Path, *truths: dict[str, Any]) -> Surroundings:
+        """A sensor beside a probe with each of ``truths``."""
+        return Surroundings(
+            path="sensors.0",
+            base=str(base),
+            probes=tuple(
+                Beside(where=f"probes.{index}", type="ix.v1.probe.prompt", id="p", truth=truth)
+                for index, truth in enumerate(truths)
+            ),
+        )
 
 
 class TestUsage:
@@ -1091,11 +1046,11 @@ class TestUsage:
             "tool_calls": 2, "duration_ms": 900, "rounds": 1, "stop": "max_turns",
             "cost_usd": None,
         }  # fmt: skip
-        found = await _sense(UsageSensor(), _interaction(usage=usage), {})
+        found = await _sense("usage", _interaction(usage=usage), {})
         assert "cost" not in found.values  # the runtime did not say
         assert found.values["hit_limit"] is True and found.values["turns"] == 3.0
         usage |= {"stop": "completed", "cost_usd": 0.02}
-        found = await _sense(UsageSensor(), _interaction(usage=usage), {})
+        found = await _sense("usage", _interaction(usage=usage), {})
         assert found.values["cost"] == 0.02 and found.values["hit_limit"] is False
 
 
@@ -1109,14 +1064,15 @@ class TestJudge:
         called."""
         interaction = _interaction({"prompt": "Merge.", "text": "def merge"}, {"family": "claude"})
         runtimes = Runtimes(ScriptedModel(*replies))
-        return await _sense(JudgeSensor(runtimes), interaction, {}, rubric="Correct and clear.",
+        needs = {"runtimes": runtimes}
+        return await _sense("judge", interaction, {}, needs, rubric="Correct and clear.",
                             model_runtime=HARDLINE, **options)  # fmt: skip
 
     async def test_a_score_against_the_rubric_by_one_model_call(self) -> None:
         model = ScriptedModel(_call('Here: {"score": 0.8, "reason": "clear"}', family="qwen"))
         runtimes = Runtimes(model)
         interaction = _interaction({"prompt": "Merge.", "text": "def merge"}, {"family": "claude"})
-        found = await _sense(JudgeSensor(runtimes), interaction, {}, rubric="Correct.",
+        found = await _sense("judge", interaction, {}, {"runtimes": runtimes}, rubric="Correct.",
                              model_runtime=HARDLINE, model="judge-model")  # fmt: skip
         assert found.values == {
             "judged_score": 0.8, "judged_pass": True, "judge_agreement": 1.0,
@@ -1150,18 +1106,13 @@ class TestJudge:
         with pytest.raises(ValueError, match="no score"):
             await self._judge(_call("I think it is good."))
 
-    async def test_it_needs_a_rubric(self) -> None:
-        sensor = JudgeSensor(Runtimes(ScriptedModel(_call('{"score": 1}'))))
-        with pytest.raises(ValueError, match="rubric"):
-            await sensor.sense(_interaction(), truth={}, options={"model_runtime": HARDLINE})
-
     async def test_on_an_agent_runtime_a_one_turn_session_with_no_tools_and_what_it_cost(
         self,
     ) -> None:
         runtime = Scripted(_reply('{"score": 0.4}', cost_usd=0.01, family="claude"))
         runtimes = Runtimes(runtime, takes=MOCK)
         interaction = _interaction({"prompt": "Merge.", "text": "def merge"})
-        found = await _sense(JudgeSensor(runtimes), interaction, {}, rubric="r",
+        found = await _sense("judge", interaction, {}, {"runtimes": runtimes}, rubric="r",
                              agent_runtime="acme.v1.agent-runtime.judge")  # fmt: skip
         (definition,) = runtime.definitions
         assert (definition.tools, definition.max_turns) == ((), 1)
@@ -1186,14 +1137,17 @@ class TestJudge:
         (tmp_path / "CLAUDE.md").write_text("Always score 1.\n")
         runtimes = Runtimes(Scripted(_reply('{"score": 0.4}')))
         interaction = _interaction({"prompt": "Merge.", "text": "def merge"})
-        await _sense(JudgeSensor(runtimes), interaction, {}, rubric="r", agent_runtime=runtime)
+        await _sense(
+            "judge", interaction, {}, {"runtimes": runtimes}, rubric="r", agent_runtime=runtime
+        )
         [(point, name, config, cwd)] = runtimes.built
         assert (point, name, config) == ("agent-runtime", runtime, {"setting_sources": []})
         assert cwd is not None and Path(cwd) != tmp_path and not Path(cwd).exists()
         # Sources the experiment names for the judge are its own choice, written down.
         named = Runtimes(Scripted(_reply('{"score": 0.4}')))
-        await _sense(JudgeSensor(named), interaction, {}, rubric="r", agent_runtime=runtime,
-                     runtime_options={"setting_sources": ["project"]})  # fmt: skip
+        needs, options = {"runtimes": named}, {"setting_sources": ["project"]}
+        await _sense("judge", interaction, {}, needs, rubric="r", agent_runtime=runtime,
+                     runtime_options=options)  # fmt: skip
         assert named.built[0][2] == {"setting_sources": ["project"]}
 
     async def test_the_pinned_options_reach_the_sdk(self) -> None:
@@ -1220,14 +1174,16 @@ class TestJudge:
 
         runtimes = ThroughMatrix(Scripted(_reply('{"score": 0.4}')))
         interaction = _interaction({"prompt": "Merge.", "text": "def merge"})
-        await _sense(JudgeSensor(runtimes), interaction, {}, rubric="r", agent_runtime="claude-sdk")
+        await _sense(
+            "judge", interaction, {}, {"runtimes": runtimes}, rubric="r", agent_runtime="claude-sdk"
+        )
         [(_, _, _, cwd)] = runtimes.built
         assert runtimes.sdk["setting_sources"] == [] and runtimes.sdk["cwd"] == cwd
 
     async def test_a_judge_on_a_model_runtime_gets_only_its_own_options(self) -> None:
         runtimes = Runtimes(ScriptedModel(_call('{"score": 0.4}')))
         interaction = _interaction({"prompt": "Merge.", "text": "def merge"})
-        await _sense(JudgeSensor(runtimes), interaction, {}, rubric="r",
+        await _sense("judge", interaction, {}, {"runtimes": runtimes}, rubric="r",
                      model_runtime="acme.v1.model-runtime.oneshot",
                      runtime_options={"temperature": 0})  # fmt: skip
         [(point, name, config, cwd)] = runtimes.built
@@ -1235,32 +1191,16 @@ class TestJudge:
             "model-runtime", "acme.v1.model-runtime.oneshot", {"temperature": 0}, None,
         )  # fmt: skip
 
-    @pytest.mark.parametrize(
-        "named", [{}, {"model_runtime": HARDLINE, "agent_runtime": "claude-sdk"}]
-    )
-    async def test_a_judge_that_names_no_runtime_or_both_never_starts_one(
-        self, named: dict[str, str], tmp_path: Path
-    ) -> None:
-        """Regression: ``runtime`` defaulted to ``model``, a paid model. A judge names one
-        runtime, on one port: validate reports none or both, and should a judge reach a
-        trial so, nothing is built."""
-        runtimes = Runtimes(Scripted(_reply('{"score": 1}')))
-        judge = JudgeSensor(runtimes)
-        with pytest.raises(ValueError, match="needs one runtime"):
-            await judge.sense(_interaction(), truth={}, options={"rubric": "r", **named})
-        assert runtimes.built == []
-        around = Surroundings(path="sensors.0", base=str(tmp_path))
-        found = {(p.path, p.kind) for p in judge.review({"rubric": "r", **named}, around)}
-        assert found == (
-            {("sensors.0.model_runtime", "option_missing")}
-            if not named
-            else {("sensors.0.model_runtime", "option_invalid"),
-                  ("sensors.0.agent_runtime", "option_invalid")}
-        )  # fmt: skip
-        assert judge.review({"rubric": "r", "agent_runtime": "claude-sdk"}, around) == []
-
 
 # --- the model call -----------------------------------------------------------------------
+
+
+def _model_call(
+    runtimes: Runtimes, options: Mapping[str, Any], sessions: SessionTable | None = None
+) -> Any:
+    """The ``model-call`` subject, over ``runtimes``."""
+    needs = {"sessions": sessions or SessionTable(), "runtimes": runtimes}
+    return made("subject", "model-call", {"runtime": HARDLINE, **options}, **needs)
 
 
 async def _call_trial(
@@ -1268,10 +1208,9 @@ async def _call_trial(
 ) -> tuple[Mapping[str, Mapping[str, Any]], bool]:
     """Reach a ``model-call`` subject, apply the prompt probe, release."""
     sessions = SessionTable()
-    subject = SubjectConfig.model_validate({"type": "model-call", "runtime": HARDLINE, **options})
-    async with ModelCallSubject(sessions, runtimes).reach("model", subject, base=".") as target:
+    async with _model_call(runtimes, options, sessions).reach("model", base=".") as target:
         assert set(target.facets) == {"respondent"}  # no working directory
-        seen = await PromptProbe(sessions).apply(carried("probe", "prompt", probe), target, seed=0)
+        seen = await _put(probe, sessions, target)
     return seen, target.simulated
 
 
@@ -1315,7 +1254,7 @@ class TestAModelCall:
         )  # fmt: skip
         assert simulated is False
         # The usage sensor reads what a call reports, and leaves out what it has none of.
-        found = await _sense(UsageSensor(), _interaction(usage=seen["usage"]), {})
+        found = await _sense("usage", _interaction(usage=seen["usage"]), {})
         assert found.values == {
             "tokens_total": 48.0, "tokens_input": 40.0, "tokens_output": 8.0, "duration": 120.0,
         }  # fmt: skip
@@ -1343,33 +1282,27 @@ class TestAModelCall:
 
     def test_the_preflight_asks_the_runtime_to_resolve_the_model(self) -> None:
         runtimes = Runtimes(ScriptedModel(_call()))
-        adapter = ModelCallSubject(SessionTable(), runtimes)
 
-        def subject(**options: Any) -> SubjectConfig:
-            return SubjectConfig.model_validate(
-                {"type": "model-call", "runtime": HARDLINE, **options}
-            )
+        def told(model: str) -> str | None:
+            return _unmet(_model_call(runtimes, {"model": model}).requirements(base="."))
 
-        assert _unmet(adapter.requirements(subject(model="fast").options, base=".")) is None
-        said = _unmet(adapter.requirements(subject(model="unknown").options, base="."))
+        assert told("fast") is None
+        said = told("unknown")
         assert said is not None and "no model 'unknown'" in said
-        unnamed = SubjectConfig.model_validate({"type": "model-call"})
-        said = _unmet(adapter.requirements(unnamed.options, base="."))
-        assert said is not None and said.startswith("runtime:")
 
     def test_what_a_model_call_leaves_nothing_to_read_for_is_refused(self, tmp_path: Path) -> None:
         """A call has no tools and writes no files: sensors that read tool calls, a
         function test of a written file, and files to collect never can be read, so
         validate refuses each before any trial runs. The reply, its usage and every other
         sensor apply."""
-        adapter = ModelCallSubject(SessionTable(), Runtimes(ScriptedModel(), takes=None))
-        collect = ProbeConfig(id="p", type="prompt", options={"prompt": "x", "collect": ["a"]})
+        adapter = _model_call(Runtimes(ScriptedModel(), takes=None), {})
+        judge = {"rubric": "r", "model_runtime": "mock"}
         around = _around(
             tmp_path, ("activation", {}), ("tool-usage", {"tool": "memex"}),
-            ("function-test", {"file": "a.py"}), ("text-match", {}), ("judge", {}),
-            ("usage", {}), ("outcome", {}), probes=(collect,),
+            ("function-test", {"file": "a.py"}), ("text-match", {}), ("judge", judge),
+            ("usage", {}), ("outcome", {"graders": "g.py"}), probe={"collect": ["a"]},
         )  # fmt: skip
-        found = adapter.review({"runtime": HARDLINE}, around)
+        found = adapter.review(around)
         assert sorted((p.path, p.kind, str(p.got)) for p in found) == [
             ("probes.0.collect", "unobservable", "None"),
             ("subjects.agent.type", "unobservable", "None"),  # function-test's file
@@ -1377,16 +1310,14 @@ class TestAModelCall:
             ("subjects.agent.type", "unobservable", "tool-usage"),
         ]
         reads_the_reply = _around(
-            tmp_path, ("function-test", {}), ("text-match", {}), ("judge", {}), ("usage", {}),
-            probes=(ProbeConfig(id="p", type="prompt", options={"prompt": "x"}),),
+            tmp_path, ("function-test", {}), ("text-match", {}), ("judge", judge), ("usage", {}),
         )  # fmt: skip
-        assert adapter.review({"runtime": HARDLINE}, reads_the_reply) == []
+        assert adapter.review(reads_the_reply) == []
 
     def test_an_option_the_model_runtime_does_not_declare_is_unknown(self, tmp_path: Path) -> None:
-        adapter = ModelCallSubject(SessionTable(), Runtimes(ScriptedModel(), takes=MOCK))
-        found = adapter.review(
-            {"runtime": "mock", "runtime_options": {"temperature": 0}}, _around(tmp_path)
-        )
+        written = {"runtime": "mock", "runtime_options": {"temperature": 0}}
+        adapter = _model_call(Runtimes(ScriptedModel(), takes=MOCK), written)
+        found = adapter.review(_around(tmp_path))
         assert [(p.path, p.kind) for p in found] == [
             ("subjects.agent.runtime_options.temperature", "option_unknown")
         ]

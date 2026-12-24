@@ -87,6 +87,7 @@ recon = "recon.adapters._in.cli:main"
 "hardline.payload-type" = "hardline._matrix:register"
 "ix.component" = "ix.composition.entry_point:register"
 "ix.ix.environment" = "ix.composition.entry_point:register"
+"ix.ix.genre" = "ix.composition.entry_point:register"
 "ix.ix.mutant-source" = "ix.composition.entry_point:register"
 "ix.ix.probe" = "ix.composition.entry_point:register"
 "ix.ix.sensor" = "ix.composition.entry_point:register"
@@ -110,12 +111,6 @@ recon = "recon.adapters._in.cli:main"
 anthropic = "hardline.adapters._out.anthropic_native:AnthropicBackend"
 mock = "hardline.adapters._out.mock:MockBackend"
 openai-compat = "hardline.adapters._out.openai_compat:OpenAICompatBackend"
-
-[project.entry-points."ix.genre"]
-ix = "ix.builtin.genres"
-
-[project.entry-points."ix.kind"]
-ix = "ix.builtin.kinds"
 
 [build-system]
 requires = [

@@ -28,8 +28,8 @@ from ix.domain.analysis import CHECK_LEVEL, Analysis, analyze
 from ix.domain.design import Design, RoleAssignment
 from ix.domain.experiment import Margin, MetricRef, Threshold
 from ix.domain.genre import AnalysisRef
-from ix.domain.kind import Metric
 from ix.domain.run import Interaction, Reading, Trial
+from ix.domain.types import Metric
 
 if TYPE_CHECKING:
     from collections.abc import Callable

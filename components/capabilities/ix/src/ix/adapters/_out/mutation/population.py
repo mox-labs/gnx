@@ -41,7 +41,7 @@ if TYPE_CHECKING:
     from ix.extension import Mutation, Mutations
 
 #: The kind a probe file of a mutant names.
-PROBE_KIND = "mutant"
+MUTANT = "mutant"
 
 #: The comment that keeps a line from being mutated.
 NO_MUTATE = "# ix: no mutate"
@@ -272,6 +272,6 @@ def probe_file(mutant: Mutant, *, source: str, seed: int) -> str:
         '#   equivalent: "<why it cannot be told from the original>"\n'
         "# which moves the probe set's digest: amend the registration with the reason.\n"
     )
-    lines = [f"type: {PROBE_KIND}", "options:"]
+    lines = [f"type: {MUTANT}", "options:"]
     lines += [f"  {key}: {json.dumps(value)}" for key, value in mutant.options().items()]
     return header + "\n".join(lines) + "\n"

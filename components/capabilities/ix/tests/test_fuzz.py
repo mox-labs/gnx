@@ -13,7 +13,6 @@ from typing import TYPE_CHECKING, Any
 
 import matrix
 import pytest
-import yaml
 from pydantic import ValidationError
 
 import ix
@@ -23,7 +22,7 @@ from ix.composition.entry_point import register
 from ix.domain import intervals
 from ix.domain.analysis import Analysis, analyze
 from ix.domain.run import Failure, Interaction, Reading, Trial, schedule
-from ix.extension import POINTS, Campaign, Counterexample
+from ix.extension import POINTS, Campaign, Counterexample, ProbeSpec
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -257,12 +256,10 @@ class _Dice:
 
     returned: dict[str, Any] = {}
 
-    def budget_s(self, options: Mapping[str, Any]) -> float | None:
+    def budget_s(self) -> float | None:
         return 5.0
 
-    async def apply(
-        self, options: Mapping[str, Any], target: Target, *, seed: int
-    ) -> Mapping[str, Mapping[str, Any]]:
+    async def apply(self, target: Target, *, seed: int) -> Mapping[str, Any]:
         return {"campaign": self.returned}
 
 
@@ -273,13 +270,12 @@ class TestAFourthTool:
         _Dice.returned = returned
         registry = matrix.default_registry(discover=False)
         register(registry)
-        registry.register(POINTS["probe"], "acme.v1.probe.dice", _Dice)
+        registry.register(
+            POINTS["probe"], "acme.v1.probe.dice", _Dice, declares=ProbeSpec(offers=(Campaign,))
+        )
         file: Path = write_experiment(
             _fuzz(probes=[{"id": "roll", "type": "acme.v1.probe.dice"}], repeats=2)
         )
-        (file.parent / "kinds").mkdir()
-        kind = {"name": "acme.v1.probe.dice", "summary": "Rolls dice.", "offers": ["campaign"]}
-        (file.parent / "kinds" / "dice.yaml").write_text(yaml.safe_dump(kind))
         return Root(registry=registry).run(file, exploratory=True)
 
     def test_the_sensor_the_genre_and_the_report_read_it(self, write_experiment: Write) -> None:

@@ -17,6 +17,8 @@ from typing import Any
 import pytest
 import yaml
 from click.testing import CliRunner
+from ix_fakes import shipped
+from matrix import default_registry
 
 import ix
 from ix.adapters._in.cli import main
@@ -200,7 +202,7 @@ class TestPlanCounts:
     ) -> None:
         duration = _plan(evaluate_data, vocabulary).duration
         assert duration.seconds is None
-        assert duration.text() == "not estimated (probe kind prompt declares no duration)"
+        assert duration.text() == "not estimated (probe prompt declares no duration)"
 
     def test_the_order_is_described_truthfully(
         self, compare_data: dict[str, Any], evaluate_data: dict[str, Any], vocabulary: Vocabulary
@@ -294,7 +296,7 @@ class TestPlanDigest:
             genres=vocabulary.genres.model_copy(
                 update={"genres": {**genres, compare.name: renoted}}
             ),
-            kinds=vocabulary.kinds,
+            types=vocabulary.types,
         )
         assert _plan(compare_data, moved).digest == before.digest
         assert _plan(compare_data, moved).notes == ("settled by the canon",)
@@ -672,7 +674,7 @@ class TestDeviations:
                 genres=vocabulary.genres.model_copy(
                     update={"genres": {**vocabulary.genres.genres, compare.name: changed}}
                 ),
-                kinds=vocabulary.kinds,
+                types=vocabulary.types,
             )
 
         examined = examine(compare_data, vocabulary)
@@ -1014,23 +1016,19 @@ class TestTheProbesFolder:
         (problem,) = ix.validate(experiment, base=tmp_path / "elsewhere").problems
         assert problem.kind == "probes_empty"
 
-    def test_the_root_can_be_bound_to_pinned_genres_and_kinds(
-        self, compare_data: dict[str, Any]
-    ) -> None:
-        from ix.adapters._out.documents import GenreFiles, KindFiles
+    def test_the_root_can_be_bound_to_a_pinned_registry(self, compare_data: dict[str, Any]) -> None:
         from ix.composition import Root
+        from ix.composition.entry_point import register_run_path
 
         pinned = Root(
-            GenreFiles(packages=["ix.builtin.genres"]),
-            KindFiles(packages=["ix.builtin.kinds"]),
-            version="9.9.9",
-            clock=lambda: "2026-10-13T09:00:00+00:00",
+            registry=shipped(), version="9.9.9", clock=lambda: "2026-10-13T09:00:00+00:00"
         )
         experiment = Experiment.model_validate(compare_data)
         assert pinned.plan(experiment).digest == ix.plan(experiment).digest
-        empty = Root(GenreFiles(packages=[]), KindFiles(packages=[]))
-        kinds = {p.kind for p in empty.validate(experiment).problems}
-        assert kinds == {"name_unknown", "metric_unprovided"}  # the genre and the kinds
+        bare = default_registry(discover=False)
+        register_run_path(bare)
+        found = {p.kind for p in Root(registry=bare).validate(experiment).problems}
+        assert found == {"name_unknown", "metric_unprovided"}  # no adapter is registered
 
 
 class TestSensitivity:

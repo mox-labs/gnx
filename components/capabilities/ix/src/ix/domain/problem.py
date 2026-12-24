@@ -1,4 +1,4 @@
-"""What is wrong with an experiment, a genre file or a kind file: gnx's
+"""What is wrong with an experiment or a genre file: gnx's
 :class:`~gnx.problems.Problem`, its ``kind`` from ix's own vocabulary below.
 
 :func:`problem` makes one and refuses a kind ix does not have. :func:`error_document` is the
@@ -23,9 +23,9 @@ if TYPE_CHECKING:
 
 #: Every kind a problem or a warning can have. A consumer should tolerate a kind it does not
 #: know: the set grows. The first eight are the kinds every capability shares
-#: (``components/capabilities/error-envelope.json``): ``name_unknown`` is a genre, kind,
-#: subject or parent genre named and not defined, ``name_taken`` a genre, kind or probe id
-#: defined twice, or a sensor kind listed twice; the rest are ix's.
+#: (``components/capabilities/error-envelope.json``): ``name_unknown`` is a genre, type,
+#: subject or parent genre named and not defined, ``name_taken`` a genre or probe id
+#: defined twice, or a sensor listed twice; the rest are ix's.
 PROBLEM_KINDS: frozenset[str] = frozenset(
     {
         # shared: the file as a document, and names
@@ -46,8 +46,8 @@ PROBLEM_KINDS: frozenset[str] = frozenset(
         "comparison_not_allowed",
         "margin_required",
         "guardrail_form",
-        # kinds and their options
-        "kind_unfit",
+        # types and their options
+        "type_unfit",
         "option_unknown",
         "option_missing",
         "option_invalid",
@@ -72,17 +72,16 @@ PROBLEM_KINDS: frozenset[str] = frozenset(
         "probes_empty",
         "truth_unclaimed",
         "unbound_placeholder",
-        # genre and kind files
+        # genre files
         "genre_invalid",
         "genre_depth",
         "genre_narrowing",
-        "kind_invalid",
         # warnings
         "subjects_differ_in",
-        "kind_unimplemented",
+        "adapter_unbuildable",
         "analysis_unimplemented",
         "genre_rejected",
-        "kind_rejected",
+        "extension_refused",
     }
 )
 
@@ -106,7 +105,7 @@ def problem(
 ) -> Problem:
     """A problem of a kind ix has, its ``path`` dotted from the document root
     (``subjects.buffered.type``). Its ``fix`` is built from ``allowed`` when none is given;
-    ``source`` names the file when it is not the experiment itself (a genre or kind file)."""
+    ``source`` names the file when it is not the experiment itself (a genre file)."""
     if kind not in PROBLEM_KINDS | CARRIED_KINDS:
         raise ValueError(f"{kind!r} is not a problem kind")
     return any_problem(path, kind, message, fix=fix, allowed=allowed, got=got, source=source)
@@ -116,7 +115,7 @@ class Validation(Record):
     """What ``validate`` found: every problem and every warning, in one document.
 
     ``complete`` is false when the file did not load as an experiment, so the checks against
-    the genre, the kinds and the probes never ran and more problems may follow a fix.
+    the genre, the types and the probes never ran and more problems may follow a fix.
     """
 
     schema_: Literal["ix.v1.validation"] = Field(default=schema.VALIDATION, alias="schema")
@@ -193,14 +192,12 @@ def _scalar(value: Any) -> Any:
 
 
 def from_validation_error(
-    error: ValidationError, *, prefix: str = "", source: str = "", tagged: bool = False
+    error: ValidationError, *, prefix: str = "", source: str = ""
 ) -> list[Problem]:
-    """Each pydantic error as a :class:`Problem` with a path, the legal set and a fix.
-    ``tagged``: the error is a tagged union's (a kind), whose every location starts with the
-    tag of the record it was read as, which is no key of what was written."""
+    """Each pydantic error as a :class:`Problem` with a path, the legal set and a fix."""
     problems: list[Problem] = []
     for item in error.errors():
-        loc = item["loc"][1:] if tagged else item["loc"]
+        loc = item["loc"]
         path = _path(loc, prefix)
         key = str(loc[-1]) if loc else ""
         got = _scalar(item.get("input"))

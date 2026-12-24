@@ -1,4 +1,4 @@
-"""The experiment record, and its resolution against a genre and the kinds.
+"""The experiment record, and its resolution against a genre and the types.
 
 One field set serves every genre; an unknown key is refused; resolution gives every subject
 a role, picks the sensor for every metric, settles the two reductions (per-trial statistic,
@@ -13,7 +13,7 @@ import pytest
 from pydantic import ValidationError
 
 import ix
-from ix.domain.design import assign_roles, resolve
+from ix.domain.design import assign_roles, entries, resolve, select_sensors
 from ix.domain.experiment import (
     ESTIMATORS,
     STATISTICS,
@@ -32,7 +32,7 @@ from ix.domain.validation import check, parse
 if TYPE_CHECKING:
     from ix.domain.design import Design
     from ix.domain.genre import Genre, Genres
-    from ix.domain.kind import Kinds
+    from ix.domain.types import Types
 
 
 def _load(data: dict[str, Any]) -> Experiment:
@@ -47,12 +47,13 @@ def _genre(genres: Genres, name: str) -> Genre:
     return genre
 
 
-def _design(data: dict[str, Any], genres: Genres, kinds: Kinds) -> Design:
+def _design(data: dict[str, Any], genres: Genres, types: Types) -> Design:
     experiment = _load(data)
     assert isinstance(experiment.probes, tuple)
-    return resolve(
-        experiment, _genre(genres, experiment.genre), kinds, probe_set(experiment.probes)
-    )
+    probes = probe_set(experiment.probes)
+    instruments = select_sensors(experiment, types, probes)
+    carried = entries(experiment, types, probes, instruments.sensors)
+    return resolve(experiment, _genre(genres, experiment.genre), types, instruments, carried)
 
 
 # --- the record ------------------------------------------------------------------------
@@ -87,7 +88,7 @@ class TestExperimentRecord:
         }
         assert list(_load(compare_data).subjects) == ["zeta", "alpha", "mid"]
 
-    def test_a_kinds_options_are_kept_apart_from_ix_keys(
+    def test_a_types_options_are_kept_apart_from_ix_keys(
         self, compare_data: dict[str, Any]
     ) -> None:
         compare_data["subjects"]["buffered"] = {
@@ -116,7 +117,7 @@ class TestExperimentRecord:
         assert _load(compare_data).probes == ()
 
     def test_a_probe_files_keys_beside_its_own_are_its_truth(self) -> None:
-        """The body is the prompt; id, kind, options and effects are the probe's; every other
+        """The body is the prompt; id, type and options are the probe's; every other
         key is truth, beside what is written under truth:."""
         probe = ProbeFile.model_validate(
             {
@@ -131,11 +132,11 @@ class TestExperimentRecord:
         assert probe.truth == {"expectation": "must_trigger", "expected_skill": "hardening"}
         assert probe.options == {"timeout": "30s", "prompt": "Make onboarding better.\n"}
 
-    def test_a_probe_file_of_another_kind_has_no_prompt_unless_it_has_text(self) -> None:
+    def test_a_probe_file_of_another_type_has_no_prompt_unless_it_has_text(self) -> None:
         probe = ProbeFile.model_validate({"type": "http-load", "target": "x"}).config()
         assert "prompt" not in probe.options and probe.truth == {"target": "x"}
 
-    def test_the_environment_names_its_kind_like_everything_else(
+    def test_the_environment_names_its_type_like_everything_else(
         self, compare_data: dict[str, Any]
     ) -> None:
         assert _load(compare_data).environment.type == "none"
@@ -143,7 +144,7 @@ class TestExperimentRecord:
         environment = _load(compare_data).environment
         assert (environment.type, environment.options) == ("compose", {"file": "compose.yaml"})
         _, problems = parse({**compare_data, "environment": {"provider": "compose"}})
-        assert problems == []  # 'provider' is now an option; the kind check refuses it
+        assert problems == []  # 'provider' is now an option; the type check refuses it
 
     @pytest.mark.parametrize(
         ("text", "value", "basis"),
@@ -438,10 +439,10 @@ class TestRoles:
 
 class TestResolution:
     def test_every_value_the_genre_supplies_is_visible_and_attributed(
-        self, compare_data: dict[str, Any], builtin_genres: Genres, builtin_kinds: Kinds
+        self, compare_data: dict[str, Any], builtin_genres: Genres, builtin_types: Types
     ) -> None:
         genre = _genre(builtin_genres, "compare")
-        design = _design(compare_data, builtin_genres, builtin_kinds)
+        design = _design(compare_data, builtin_genres, builtin_types)
         sourced = {value.path: value for value in design.provenance}
 
         assert design.repeats == genre.design.repeats.default
@@ -457,35 +458,35 @@ class TestResolution:
         assert (design.analysis, design.report) == (genre.analysis, genre.report)
 
     def test_what_the_author_wrote_wins_and_is_attributed_to_them(
-        self, compare_data: dict[str, Any], builtin_genres: Genres, builtin_kinds: Kinds
+        self, compare_data: dict[str, Any], builtin_genres: Genres, builtin_types: Types
     ) -> None:
         compare_data.update(repeats=7, seed=11, control="streaming")
-        design = _design(compare_data, builtin_genres, builtin_kinds)
+        design = _design(compare_data, builtin_genres, builtin_types)
         assert (design.repeats, design.seed, design.control) == (7, 11, "streaming")
         origins = {value.path: value.origin for value in design.provenance}
         assert origins["repeats"] == origins["seed"] == origins["control"] == "experiment"
 
     def test_a_genre_supplies_the_comparison_it_fixes(
-        self, compare_data: dict[str, Any], builtin_genres: Genres, builtin_kinds: Kinds
+        self, compare_data: dict[str, Any], builtin_genres: Genres, builtin_types: Types
     ) -> None:
         del compare_data["comparison"]
         compare_data["genre"] = "regress"
-        design = _design(compare_data, builtin_genres, builtin_kinds)
+        design = _design(compare_data, builtin_genres, builtin_types)
         assert design.comparison == "non-inferiority"
         (comparison,) = [v for v in design.provenance if v.path == "comparison"]
         assert comparison.origin == "genre"
 
     def test_the_seed_is_fixed_by_the_name_when_none_is_stated(
-        self, compare_data: dict[str, Any], builtin_genres: Genres, builtin_kinds: Kinds
+        self, compare_data: dict[str, Any], builtin_genres: Genres, builtin_types: Types
     ) -> None:
-        one = _design(compare_data, builtin_genres, builtin_kinds).seed
-        assert _design({**compare_data, "margin": "9%"}, builtin_genres, builtin_kinds).seed == one
-        assert _design({**compare_data, "name": "other"}, builtin_genres, builtin_kinds).seed != one
+        one = _design(compare_data, builtin_genres, builtin_types).seed
+        assert _design({**compare_data, "margin": "9%"}, builtin_genres, builtin_types).seed == one
+        assert _design({**compare_data, "name": "other"}, builtin_genres, builtin_types).seed != one
 
     def test_the_design_holds_the_sensors_and_the_metric_declarations(
-        self, compare_data: dict[str, Any], builtin_genres: Genres, builtin_kinds: Kinds
+        self, compare_data: dict[str, Any], builtin_genres: Genres, builtin_types: Types
     ) -> None:
-        design = _design(compare_data, builtin_genres, builtin_kinds)
+        design = _design(compare_data, builtin_genres, builtin_types)
         assert [(s.type, s.metrics) for s in design.sensors] == [("ix.v1.sensor.timing", ("ttfb",))]
         ttfb = design.metric("ttfb")
         assert ttfb is not None
@@ -494,11 +495,11 @@ class TestResolution:
         )  # fmt: skip
 
     def test_subjects_that_do_not_fit_stop_resolution(
-        self, compare_data: dict[str, Any], builtin_genres: Genres, builtin_kinds: Kinds
+        self, compare_data: dict[str, Any], builtin_genres: Genres, builtin_types: Types
     ) -> None:
         compare_data["genre"] = "evaluate"
         with pytest.raises(InvalidExperimentError) as raised:
-            _design(compare_data, builtin_genres, builtin_kinds)
+            _design(compare_data, builtin_genres, builtin_types)
         assert [p.kind for p in raised.value.problems] == ["genre_roles"]
         assert raised.value.kind == "config" and raised.value.fix
 
@@ -513,9 +514,9 @@ class TestTwoReductions:
         assert "rate" not in STATISTICS["boolean"]
 
     def test_a_histogram_is_reduced_per_trial_then_combined_by_the_genres_estimator(
-        self, compare_data: dict[str, Any], builtin_genres: Genres, builtin_kinds: Kinds
+        self, compare_data: dict[str, Any], builtin_genres: Genres, builtin_types: Types
     ) -> None:
-        design = _design(compare_data, builtin_genres, builtin_kinds)
+        design = _design(compare_data, builtin_genres, builtin_types)
         assert design.primary is not None
         assert (design.primary.statistic, design.primary.estimator) == ("p99", "mean")
         origins = {v.path: v.origin for v in design.provenance}
@@ -523,11 +524,11 @@ class TestTwoReductions:
         assert origins["primary.estimator"] == "genre"
 
     def test_the_statistic_defaults_by_shape(
-        self, compare_data: dict[str, Any], builtin_genres: Genres, builtin_kinds: Kinds
+        self, compare_data: dict[str, Any], builtin_genres: Genres, builtin_types: Types
     ) -> None:
         compare_data["primary"] = {"metric": "ttfb"}
         compare_data["guardrails"] = [{"metric": "memory_peak", "estimator": "max", "margin": 0}]
-        design = _design(compare_data, builtin_genres, builtin_kinds)
+        design = _design(compare_data, builtin_genres, builtin_types)
         assert design.primary is not None and design.primary.statistic == "p50"
         guardrail = design.guardrails[0]
         assert (guardrail.statistic, guardrail.estimator) == ("value", "max")
@@ -536,35 +537,35 @@ class TestTwoReductions:
         assert origins["guardrails.0.estimator"] == "experiment"
 
     def test_a_boolean_combines_as_a_rate_whatever_the_genre_says(
-        self, evaluate_data: dict[str, Any], builtin_genres: Genres, builtin_kinds: Kinds
+        self, evaluate_data: dict[str, Any], builtin_genres: Genres, builtin_types: Types
     ) -> None:
-        design = _design(evaluate_data, builtin_genres, builtin_kinds)
+        design = _design(evaluate_data, builtin_genres, builtin_types)
         assert design.primary is not None
         assert (design.primary.statistic, design.primary.estimator) == ("value", "rate")
         origins = {v.path: v.origin for v in design.provenance}
         assert origins["primary.estimator"] == "ix"
 
     def test_an_estimator_written_as_a_statistic_is_told_where_it_goes(
-        self, compare_data: dict[str, Any], builtin_genres: Genres, builtin_kinds: Kinds
+        self, compare_data: dict[str, Any], builtin_genres: Genres, builtin_types: Types
     ) -> None:
         compare_data["guardrails"] = [{"metric": "throughput", "statistic": "mean", "margin": 5}]
         experiment = _load(compare_data)
         assert isinstance(experiment.probes, tuple)
         (problem,) = check(
-            experiment, builtin_genres, builtin_kinds, probe_set(experiment.probes)
+            experiment, builtin_genres, builtin_types, probe_set(experiment.probes)
         ).problems
         assert (problem.path, problem.kind) == ("guardrails.0.statistic", "statistic_illegal")
         assert problem.allowed == ("value",)
         assert problem.fix == "remove 'statistic' and write estimator: mean"
 
     def test_an_estimator_the_shape_does_not_have(
-        self, evaluate_data: dict[str, Any], builtin_genres: Genres, builtin_kinds: Kinds
+        self, evaluate_data: dict[str, Any], builtin_genres: Genres, builtin_types: Types
     ) -> None:
         evaluate_data["primary"] = {"metric": "activated_correctly", "estimator": "median"}
         experiment = _load(evaluate_data)
         assert isinstance(experiment.probes, tuple)
         (problem,) = check(
-            experiment, builtin_genres, builtin_kinds, probe_set(experiment.probes)
+            experiment, builtin_genres, builtin_types, probe_set(experiment.probes)
         ).problems
         assert (problem.path, problem.kind) == ("primary.estimator", "estimator_illegal")
         assert problem.allowed == ("rate",) and problem.got == "median"
@@ -574,28 +575,28 @@ class TestHypothesis:
     """The hypothesis is rendered from the genre and the decision values, one per variant."""
 
     def test_a_comparison_renders_its_own_sentence(
-        self, compare_data: dict[str, Any], builtin_genres: Genres, builtin_kinds: Kinds
+        self, compare_data: dict[str, Any], builtin_genres: Genres, builtin_types: Types
     ) -> None:
-        design = _design(compare_data, builtin_genres, builtin_kinds)
+        design = _design(compare_data, builtin_genres, builtin_types)
         assert design.hypotheses == ("streaming is at most 5% worse than buffered on ttfb p99",)
         better = _design(
-            {**compare_data, "comparison": "superiority"}, builtin_genres, builtin_kinds
+            {**compare_data, "comparison": "superiority"}, builtin_genres, builtin_types
         )
         assert better.hypotheses == ("streaming is better than buffered on ttfb p99",)
 
     def test_one_sentence_per_variant(
-        self, compare_data: dict[str, Any], builtin_genres: Genres, builtin_kinds: Kinds
+        self, compare_data: dict[str, Any], builtin_genres: Genres, builtin_types: Types
     ) -> None:
         compare_data["subjects"]["chunked"] = {
             "type": "process", "command": ["./proxy", "--chunked"], "url": "http://127.0.0.1:8080",
         }  # fmt: skip
-        design = _design(compare_data, builtin_genres, builtin_kinds)
+        design = _design(compare_data, builtin_genres, builtin_types)
         assert [h.split(" is ")[0] for h in design.hypotheses] == ["streaming", "chunked"]
 
     def test_a_threshold_genre_renders_the_threshold(
-        self, evaluate_data: dict[str, Any], builtin_genres: Genres, builtin_kinds: Kinds
+        self, evaluate_data: dict[str, Any], builtin_genres: Genres, builtin_types: Types
     ) -> None:
-        design = _design(evaluate_data, builtin_genres, builtin_kinds)
+        design = _design(evaluate_data, builtin_genres, builtin_types)
         assert design.hypotheses == ("catalog has activated_correctly >= 0.9",)
 
     def test_the_experiment_has_no_free_text_hypothesis_to_drift(

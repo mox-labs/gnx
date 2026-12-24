@@ -26,9 +26,7 @@ from urllib.parse import urlsplit
 
 import httpx2
 
-from ix.domain.placeholders import placeholders
-from ix.domain.ports import Requirement
-from ix.domain.run import HarnessError
+from ix.extension import HarnessError, Requirement, placeholders
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Mapping, Sequence

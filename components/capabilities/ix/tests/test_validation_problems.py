@@ -14,10 +14,18 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 import yaml
+from gnx.registry import Extension
+from ix_fakes import FakeTiming
+from matrix import default_registry
 
 import ix
 from ix.application.experiments import Vocabulary, examine, reviewed, validate
+from ix.composition import Root
+from ix.composition.entry_point import register
+from ix.domain.config import NoOptions
 from ix.domain.problem import PROBLEM_KINDS, problem
+from ix.domain.types import AdapterType, Metric, SensorSpec, types
+from ix.extension import POINTS
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -93,6 +101,17 @@ def _lab(write: Write, data: dict[str, Any], directory: str, *records: dict[str,
     _well_formed(result.problems)
     _well_formed(result.warnings)
     return {(p.path, p.kind) for p in (*result.problems, *result.warnings)}
+
+
+def _with(v: Vocabulary, name: str, metric: Metric) -> Vocabulary:
+    """``v``, and a lab's sensor of ``metric`` from a load."""
+    sensor = AdapterType[Any](
+        name=f"lab.v1.sensor.{name}",
+        summary="s",
+        config=NoOptions,
+        spec=SensorSpec(needs=("load",), metrics=(metric,)),
+    )
+    return replace(v, types=types([*v.types.types.values(), sensor]))
 
 
 _PARENT = {
@@ -187,12 +206,12 @@ def _guardrail_form(c: Any, e: Any, v: Vocabulary, write: Write) -> Pairs:
     return _found({**e, "guardrails": [{"metric": "tokens_total", "margin": "5%"}]}, v)
 
 
-def _kind_unknown(c: Any, e: Any, v: Vocabulary, write: Write) -> Pairs:
+def _type_unknown(c: Any, e: Any, v: Vocabulary, write: Write) -> Pairs:
     c["probes"][0]["type"] = "http-laod"
     return _found(c, v)
 
 
-def _kind_unfit(c: Any, e: Any, v: Vocabulary, write: Write) -> Pairs:
+def _type_unfit(c: Any, e: Any, v: Vocabulary, write: Write) -> Pairs:
     # A load probe needs a url; an agent offers none. (The primary still has its sensor:
     # timing reads what the load probe leaves behind.)
     c["subjects"] = {
@@ -223,13 +242,7 @@ def _metric_unprovided(c: Any, e: Any, v: Vocabulary, write: Write) -> Pairs:
 
 
 def _metric_ambiguous(c: Any, e: Any, v: Vocabulary, write: Write) -> Pairs:
-    twin = {
-        "name": "lab.v1.sensor.twin",
-        "summary": "s",
-        "needs": ["load"],
-        "metrics": [{"name": "ttfb", "direction": "lower", "shape": "histogram"}],
-    }
-    return _lab(write, c, "kinds", twin)
+    return _found(c, _with(v, "twin", Metric(name="ttfb", direction="lower", shape="histogram")))
 
 
 def _metric_mismatch(c: Any, e: Any, v: Vocabulary, write: Write) -> Pairs:
@@ -237,13 +250,8 @@ def _metric_mismatch(c: Any, e: Any, v: Vocabulary, write: Write) -> Pairs:
 
 
 def _metric_direction(c: Any, e: Any, v: Vocabulary, write: Write) -> Pairs:
-    drift = {
-        "name": "lab.v1.sensor.drift",
-        "summary": "s",
-        "needs": ["load"],
-        "metrics": [{"name": "drift", "direction": "neither", "shape": "scalar"}],
-    }
-    return _lab(write, {**c, "primary": {"metric": "drift"}}, "kinds", drift)
+    drift = Metric(name="drift", direction="neither", shape="scalar")
+    return _found({**c, "primary": {"metric": "drift"}}, _with(v, "drift", drift))
 
 
 def _statistic_illegal(c: Any, e: Any, v: Vocabulary, write: Write) -> Pairs:
@@ -349,25 +357,6 @@ def _genre_narrowing(c: Any, e: Any, v: Vocabulary, write: Write) -> Pairs:
     return _lab(write, {**c, "genre": "lab.v1.genre.loose"}, "genres", _LOOSE)
 
 
-def _kind_invalid(c: Any, e: Any, v: Vocabulary, write: Write) -> Pairs:
-    file = write(c)
-    (file.parent / "kinds").mkdir()
-    # A probe whose duration names no duration option breaks a rule of the declaration.
-    bad = {"name": "lab.v1.probe.bad", "summary": "s", "duration": ["length"]}
-    (file.parent / "kinds" / "bad.yaml").write_text(yaml.safe_dump(bad))
-    rejected = ix.kinds(file.parent).rejected
-    return {(p.path, p.kind) for problems in rejected.values() for p in problems}
-
-
-def _kind_duplicate(c: Any, e: Any, v: Vocabulary, write: Write) -> Pairs:
-    file = write(c)
-    (file.parent / "kinds").mkdir()
-    twin = {"name": "ix.v1.environment.none", "summary": "Another nothing."}
-    (file.parent / "kinds" / "none.yaml").write_text(yaml.safe_dump(twin))
-    rejected = ix.kinds(file.parent).rejected
-    return {(p.path, p.kind) for problems in rejected.values() for p in problems}
-
-
 def _subjects_differ_in(c: Any, e: Any, v: Vocabulary, write: Write) -> Pairs:
     c["subjects"]["streaming"]["ready"] = "http://127.0.0.1:9090/healthz"
     return {(p.path, p.kind) for p in examine(c, v).warnings}
@@ -386,15 +375,19 @@ def _genre_rejected(c: Any, e: Any, v: Vocabulary, write: Write) -> Pairs:
     return _lab(write, c, "genres", _LOOSE)
 
 
-def _kind_rejected(c: Any, e: Any, v: Vocabulary, write: Write) -> Pairs:
-    return _lab(write, c, "kinds", {"name": "lab.v1.sensor.bad", "summary": "s"})
+def _extension_refused(c: Any, e: Any, v: Vocabulary, write: Write) -> Pairs:
+    """An extension installed here that could not be loaded."""
+    broken = ("acme (acme): ImportError: no module named acme_agents",)
+    examined = examine(c, replace(v, types=replace(v.types, quarantined=broken)))
+    assert examined.problems == ()
+    return {(p.path, p.kind) for p in examined.warnings}
 
 
-def _kind_unimplemented(c: Any, e: Any, v: Vocabulary, write: Write) -> Pairs:
-    """Asked of a vocabulary that says what can run: everything but the memory sensor."""
+def _adapter_unbuildable(c: Any, e: Any, v: Vocabulary, write: Write) -> Pairs:
+    """Asked of a vocabulary that says what cannot be built: the memory sensor."""
     c["guardrails"] = [{"metric": "memory_peak", "margin": "5%"}]
-    runs = frozenset(v.kinds.kinds) - {"ix.v1.sensor.memory"}
-    examined = examine(c, replace(v, adapters=runs))
+    lost = {"ix.v1.sensor.memory": "it needs s3_client, and ix supplies none"}
+    examined = examine(c, replace(v, types=replace(v.types, unusable=lost)))
     assert examined.problems == ()
     return {(p.path, p.kind) for p in examined.warnings}
 
@@ -419,7 +412,7 @@ def _analysis_unimplemented(c: Any, e: Any, v: Vocabulary, write: Write) -> Pair
     (file.parent / "genres" / "sequential.yaml").write_text(yaml.safe_dump(foreign))
     result = ix.validate(file)
     assert result.valid
-    return {(p.path, p.kind) for p in result.warnings if p.kind != "kind_unimplemented"}
+    return {(p.path, p.kind) for p in result.warnings}
 
 
 def _validated(write: Write, data: dict[str, Any]) -> Pairs:
@@ -449,16 +442,16 @@ def _adapter_failed(c: Any, e: Any, v: Vocabulary, write: Write) -> Pairs:
     """An extension's adapter whose review raises: a problem at each entry it reviews."""
 
     class Raising:
-        def review(self, options: Any, around: Any) -> list[Problem]:
+        def review(self, around: Any) -> list[Problem]:
             raise RuntimeError("a bug in the extension")
 
-    examined = reviewed(examine(e, v), v, lambda kind: Raising(), base=".")
+    examined = reviewed(examine(e, v), lambda name, config: Raising(), base=".")
     return {(p.path, p.kind) for p in examined.problems}
 
 
 #: Each case by the scenario it builds: (the case, the path, the problem kind it reports).
-#: Changed requirement: an unknown genre, kind, control subject or parent genre is the
-#: shared ``name_unknown``, and a genre, kind or probe id defined twice the shared
+#: Changed requirement: an unknown genre, type, control subject or parent genre is the
+#: shared ``name_unknown``, and a genre or probe id defined twice the shared
 #: ``name_taken``, so several scenarios report one kind.
 CASES: dict[str, tuple[Any, str, str]] = {
     "yaml_syntax": (_yaml_syntax, "", "yaml_syntax"),
@@ -477,8 +470,8 @@ CASES: dict[str, tuple[Any, str, str]] = {
     "comparison_not_allowed": (_comparison_not_allowed, "comparison", "comparison_not_allowed"),
     "margin_required": (_margin_required, "margin", "margin_required"),
     "guardrail_form": (_guardrail_form, "guardrails.0.margin", "guardrail_form"),
-    "kind_unknown": (_kind_unknown, "probes.0.type", "name_unknown"),
-    "kind_unfit": (_kind_unfit, "probes.0.type", "kind_unfit"),
+    "type_unknown": (_type_unknown, "probes.0.type", "name_unknown"),
+    "type_unfit": (_type_unfit, "probes.0.type", "type_unfit"),
     "option_unknown": (_option_unknown, "probes.0.durration", "option_unknown"),
     "option_missing": (_option_missing, "probes.0.duration", "option_missing"),
     "option_invalid": (_option_invalid, "probes.0.load_model", "option_invalid"),
@@ -521,20 +514,18 @@ CASES: dict[str, tuple[Any, str, str]] = {
     "genre_extends_unknown": (_genre_extends_unknown, "extends", "name_unknown"),
     "genre_depth": (_genre_depth, "extends", "genre_depth"),
     "genre_narrowing": (_genre_narrowing, "must_set", "genre_narrowing"),
-    "kind_invalid": (_kind_invalid, "", "kind_invalid"),
-    "kind_duplicate": (_kind_duplicate, "name", "name_taken"),
     "subjects_differ_in": (_subjects_differ_in, "subjects.streaming", "subjects_differ_in"),
-    "kind_unimplemented": (_kind_unimplemented, "sensors", "kind_unimplemented"),
+    "adapter_unbuildable": (_adapter_unbuildable, "sensors", "adapter_unbuildable"),
     "analysis_unimplemented": (_analysis_unimplemented, "genre", "analysis_unimplemented"),
     "genre_rejected": (_genre_rejected, "", "genre_rejected"),
-    "kind_rejected": (_kind_rejected, "", "kind_rejected"),
+    "extension_refused": (_extension_refused, "", "extension_refused"),
 }
 
-#: Cases that go through a refused genre or kind file, where the file's own problems come
+#: Cases that go through a refused genre file, where the file's own problems come
 #: along with the experiment's.
 _THROUGH_A_FILE = {
     "genre_invalid", "genre_duplicate", "genre_extends_unknown", "genre_depth",
-    "genre_narrowing", "genre_rejected", "kind_rejected",
+    "genre_narrowing", "genre_rejected",
 }  # fmt: skip
 
 
@@ -596,7 +587,7 @@ def test_every_problem_is_reported_in_one_pass(
 def test_a_validation_that_stopped_at_the_files_shape_says_so(
     compare_data: dict[str, Any], write_experiment: Write
 ) -> None:
-    """A file that does not load is not checked against its genre or kinds. The document
+    """A file that does not load is not checked against its genre or types. The document
     says the list is partial instead of letting it read as "every problem"."""
     compare_data["primary"] = {"metric": "nope"}  # a later check would catch this
     partial = ix.validate(write_experiment({**compare_data, "repeats": "many"}))
@@ -656,8 +647,7 @@ class TestPlaceholders:
         assert (found.path, found.kind, found.got) == (
             "probes.0.target", "unbound_placeholder", "url",
         )  # fmt: skip
-        # Changed requirement (owner ruling 2026-10-22): a facet every subject's kind offers
-        # binds too.
+        # A facet every subject's type offers binds too.
         assert found.allowed == ("command", "pid")
 
     def test_a_probe_files_placeholder_is_filled_and_an_unbound_one_is_text(
@@ -991,26 +981,29 @@ class TestJudgedMetricNeverDecides:
         self, judged_data: dict[str, Any], write_experiment: Write
     ) -> None:
         """Reviewed defect: ``judged`` was a flag in the experiment file, so writing
-        ``judged: false`` on a rubric score passed. There is no such key now, and a lab
+        ``judged: false`` on a rubric score passed. There is no such key now, and a package
         cannot redeclare a built-in sensor to drop the flag either."""
         judged_data["primary"] = {"metric": "judged_pass"}
         stated = {**judged_data, "metrics": [{"name": "judged_pass", "judged": False}]}
         claimed = ix.validate(write_experiment(stated, "claimed"))
         assert [(p.path, p.kind) for p in claimed.problems] == [("metrics.0.judged", "unknown_key")]
 
-        file: Path = write_experiment(judged_data, "redeclared")
-        (file.parent / "kinds").mkdir()
-        honest = {
-            "name": "ix.v1.sensor.judge",
-            "summary": "s",
-            "needs": ["response"],
-            "metrics": [{"name": "judged_pass", "direction": "higher", "shape": "boolean"}],
-        }
-        (file.parent / "kinds" / "judge.yaml").write_text(yaml.safe_dump(honest))
-        redeclared = ix.validate(file)
+        def redeclare(registry: Any) -> None:
+            honest = Metric(name="judged_pass", direction="higher", shape="boolean")
+            registry.register(
+                POINTS["sensor"], "ix.v1.sensor.judge", FakeTiming,
+                declares=SensorSpec(needs=("response",), metrics=(honest,)),
+            )  # fmt: skip
+
+        acme = Extension(name="acme", origin="acme", register=redeclare)
+        registry = default_registry(discover=False)
+        register(registry)
+        root = Root(registry=registry.load([acme]))
+        redeclared = root.validate(write_experiment(judged_data, "redeclared"))
         assert not redeclared.valid
         assert "judged_gate" in {p.kind for p in redeclared.problems}  # ix's judge still holds
-        assert "ix.v1.sensor.judge" in ix.kinds(file.parent).rejected
+        (refused,) = root.types().quarantined
+        assert refused.startswith("acme") and "ix.v1.sensor.judge" in refused
 
     def test_the_refusal_makes_the_experiment_unplannable(
         self, judged_data: dict[str, Any], write_experiment: Write

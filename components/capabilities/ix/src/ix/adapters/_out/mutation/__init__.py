@@ -9,12 +9,8 @@ the population and its probe files (:mod:`.population`), the selection map
 (:mod:`.reading`). The mutants come from a mutant source at ix's ``ix.mutant-source`` point
 (``ix-cosmic-ray`` is one), or from probe files any tool wrote.
 
-It imports only :mod:`ix.extension`, the standard library and itself (the layer map holds it
-to that), so it could be its own package with no edit but the package's name. The suite's
-side, ix's pytest plugin (``plugin/``) and the coverage reader (``scripts/``), runs in the
-suite's interpreter and imports nothing of ix.
+It imports only :mod:`ix.extension`, pydantic, ``gnx.config``, the standard library and itself
+(the layer map holds it to that), so it could be its own package with no edit but the package's
+name. The suite's side, ix's pytest plugin (``plugin/``) and the coverage reader (``scripts/``),
+runs in the suite's interpreter and imports nothing of ix.
 """
-
-from ix.adapters._out.mutation.suite import Mutant, MutantKill, Outcome, TestSuite
-
-__all__ = ["Mutant", "MutantKill", "Outcome", "TestSuite"]

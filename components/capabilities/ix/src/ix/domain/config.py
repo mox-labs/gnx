@@ -29,7 +29,7 @@ Values are held to their types strictly, as JSON data: ``"8"`` is not an integer
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import asdict, dataclass
 from functools import cache
 from typing import TYPE_CHECKING, Annotated, Any, Literal, NamedTuple, get_args, get_origin
@@ -224,23 +224,32 @@ class NoOptions(Config):
 
 @cache
 def shapes(model: type[BaseModel]) -> dict[str, dict[str, Any]]:
-    """The JSON schema of each option of ``model``."""
-    found: dict[str, dict[str, Any]] = model.model_json_schema().get("properties", {})
-    return found
+    """The JSON schema of each option of ``model``, a definition it refers to in its place."""
+    schema = model.model_json_schema()
+    held = schema.get("$defs", {})
+
+    def inline(shape: dict[str, Any]) -> dict[str, Any]:
+        named = shape.get("$ref", "").rpartition("/")[2]
+        shape = {**held.get(named, {}), **shape}
+        if "anyOf" in shape:
+            shape["anyOf"] = [inline(part) for part in shape["anyOf"]]
+        return shape
+
+    return {name: inline(shape) for name, shape in schema.get("properties", {}).items()}
 
 
 def json_types(shape: Mapping[str, Any]) -> set[str]:
-    """The JSON types a value of ``shape`` may have; ``any`` for one that says none, and never
-    ``string`` for a closed set of texts, which is no text."""
+    """The JSON types a value of ``shape`` may have; ``any`` for one that says none, and
+    ``choice`` for a closed set of texts, which takes no other text."""
     if "anyOf" in shape:
         return {name for part in shape["anyOf"] for name in json_types(part)}
-    if "$ref" in shape or "enum" in shape or "const" in shape:
-        return {"object" if "$ref" in shape else "choice"}
+    if "enum" in shape or "const" in shape:
+        return {"choice"}
     named = shape.get("type", "any")
     return {named} if isinstance(named, str) else set(named)
 
 
-def _model_in(field: FieldInfo) -> tuple[type[BaseModel] | None, bool]:
+def model_in(field: FieldInfo) -> tuple[type[BaseModel] | None, bool]:
     """The model the mapping in ``field`` is read as, if any, and whether the mapping's keys are
     the author's, each value one of it (``services: dict[str, Service]``)."""
     annotation = field.annotation
@@ -255,7 +264,7 @@ def _inside(
     field: FieldInfo, value: Any, each: Callable[[type[BaseModel], Mapping[str, Any]], Any]
 ) -> Any:
     """``value`` with ``each`` applied to every mapping in it that ``field`` reads as a model."""
-    model, keyed = _model_in(field)
+    model, keyed = model_in(field)
     if model is None or not isinstance(value, Mapping):
         return value
     if not keyed:
@@ -286,9 +295,9 @@ def defaults(model: type[BaseModel], written: Mapping[str, Any]) -> Filled:
         by = marked(field, DefaultBy)
         if name not in written:
             value = None if by is None else _followed(model, by, {**found, **written})
-        elif _model_in(field)[0] is not None and isinstance(written[name], Mapping):
+        elif model_in(field)[0] is not None and isinstance(written[name], Mapping):
             value = _inside(field, written[name], defaults)
-            if _model_in(field)[1]:
+            if model_in(field)[1]:
                 value = {key: inner for key, inner in value.items() if inner}
         else:
             continue
@@ -311,7 +320,7 @@ def merged(defaults: Mapping[str, Any], written: Mapping[str, Any]) -> dict[str,
 
 
 def left_to_runtime(
-    model: type[BaseModel], written: Mapping[str, Any], subjects: list[Mapping[str, Any]]
+    model: type[BaseModel], written: Mapping[str, Any], subjects: Sequence[Mapping[str, Any]]
 ) -> dict[str, str]:
     """Each option ``written`` leaves out whose value is then its runtime's own
     (:class:`DefaultFrom`), with the runtime as ``written`` names it, or, for
@@ -515,7 +524,7 @@ def unfollowed(model: type[BaseModel], written: Mapping[str, Any], path: str) ->
     for name, field in model.model_fields.items():
         by = marked(field, DefaultBy)
         if name in written:
-            inner, keyed = _model_in(field)
+            inner, keyed = model_in(field)
             if inner is not None and isinstance(written[name], Mapping):
                 held = written[name].items() if keyed else [("", written[name])]
                 for key, value in held:
@@ -562,7 +571,7 @@ def _owner(model: type[BaseModel], keys: list[str], label: str) -> tuple[type[Ba
             skip, label = False, f"{keys[at - 1]} {key!r}"
             continue
         field = owner.model_fields.get(key)
-        inner, skip = _model_in(field) if field is not None else (None, False)
+        inner, skip = model_in(field) if field is not None else (None, False)
         if inner is None:
             break
         owner, label = inner, f"option {key!r}"

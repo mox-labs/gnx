@@ -52,23 +52,15 @@ Documentation = "https://mox-labs.github.io/gnx"
 Issues = "https://github.com/mox-labs/gnx/issues"
 Changelog = "https://github.com/mox-labs/gnx/blob/main/components/capabilities/ix/CHANGELOG.md"
 
-# Genres and kinds are data. A package registers a package of `*.yaml` files at the
-# `ix.genre` or `ix.kind` entry point, which ix owns; ix registers its own the same way.
-# An entry point is read for its name and never called.
-[project.entry-points."ix.genre"]
-ix = "ix.builtin.genres"
-
-[project.entry-points."ix.kind"]
-ix = "ix.builtin.kinds"
-
-# ix's run path, its extension points and its adapters, registered as every component's
-# extensions are; `matrix catalog` lists them. ix declares `ix.mutant-source` and registers
+# ix's run path, its extension points, its adapters and its genres, registered as every
+# component's extensions are; `matrix catalog` lists them. ix declares `ix.mutant-source` and registers
 # nothing there: a mutant source is a package of its own (ix-cosmic-ray).
 [project.entry-points."gnx.extensions"]
 "ix.ix.subject" = "ix.composition.entry_point:register"
 "ix.ix.probe" = "ix.composition.entry_point:register"
 "ix.ix.sensor" = "ix.composition.entry_point:register"
 "ix.ix.environment" = "ix.composition.entry_point:register"
+"ix.ix.genre" = "ix.composition.entry_point:register"
 "ix.ix.mutant-source" = "ix.composition.entry_point:register"
 "ix.component" = "ix.composition.entry_point:register"
 "ix.payload-type" = "ix.composition.entry_point:register"
@@ -107,10 +99,12 @@ target-version = "py312"
 select = ["E", "F", "I", "N", "W", "UP", "B", "SIM", "TC"]
 
 # pydantic reads a model's annotations at runtime, so the types they name cannot move into
-# a TYPE_CHECKING block. Record and Stored are the bases of every model ix has.
+# a TYPE_CHECKING block. These are the bases of every model ix has.
 [tool.ruff.lint.flake8-type-checking]
 runtime-evaluated-base-classes = [
     "pydantic.BaseModel",
+    "gnx.config.Config",
+    "ix.domain.facets.Facet",
     "ix.domain.schema.Record",
     "ix.domain.schema.Stored",
 ]

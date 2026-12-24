@@ -37,10 +37,10 @@ EXAMPLE_DIGESTS = {
         "57c1630a6e6405dc2c28ad79f7007b0156197963589f86bcaa91f2b8534bf455"
     ),
     "examples/harness-integrity": (
-        "15748b74e627b5846820756dec2265536589473ea0b9ee65c121724a8146f0d1"
+        "29513f7473033df3edb9483cc4d5436f49f8807c4624a71c43dc7af38becf836"
     ),
     "examples/proxy-streaming": (
-        "899ee3afecc4f37a0893af9f36d0d1909dfdf49f1af5f431ee8c28cc80ee6d7f"
+        "a0bec4fc751de2091854cf079cd6204e9f2b680e27fd5f32c60f2edab97afb70"
     ),
     "examples/trials-in-flight/experiment.yaml": (
         "41d3c9fbad2c34fb8766067c11f8cc2eab85686fa103b09badb66e5baac4c3d2"
@@ -53,8 +53,8 @@ EXAMPLE_DIGESTS = {
 #: The plan digest of the ``--skill`` example of each built-in genre.
 GENRE_EXAMPLE_DIGESTS = {
     "evaluate": "ec9da12f5e4b9015cd7577329aa4ff5a1a831291a6857af8fef5c9caa34b50fd",
-    "compare": "e252e48f61db356abfa4d7062a9d24a8b9a950ec27df29acd78ca88186fe27da",
-    "characterize": "31f9e8ca19fa1cffd9c9cd77ee02a0461901ae5af5a4705edbf6d39f3984e0ed",
+    "compare": "93b122614ab722c25ffa7ab7389f357d005b47862f44b7b0d6dd93feae888da4",
+    "characterize": "770279a7e335ec7807d38da4a76daac280e20bcfbd583c382874181cfcb07cd7",
     "regress": "fd2e8b29a9f0057c3cb0152ef691a5026ad4f5fccafcc74e43d56973976db5f0",
     "check": "36a7793c9aca0e734c3aee4bc3201e82abee050dd4d392875f997f5fe9fc1bb2",
 }

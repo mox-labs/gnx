@@ -2,7 +2,7 @@
 Each is a pure function of the design and a run's tables, so a report computed again
 from the record says the same.
 
-* **Confusion.** A sensor whose kind declares a :class:`~ix.domain.kind.Confusion` names, in
+* **Confusion.** A sensor whose type declares a :class:`~ix.domain.types.Confusion` names, in
   each reading's detail, what was expected and what it observed (the skill that should fire,
   the one that did). The table counts expected against observed for each subject, with
   precision and recall for each label and overall, the label that means none being the
@@ -35,8 +35,8 @@ if TYPE_CHECKING:
     from collections.abc import Sequence
 
     from ix.domain.design import Design
-    from ix.domain.kind import Metric
     from ix.domain.run import Reading, Trial
+    from ix.domain.types import Metric
 
 #: The spread of one subject's readings on one probe, as a share of the metric's range,
 #: above which the probe is ``noisy``.
@@ -84,7 +84,7 @@ def _measured(readings: Sequence[Reading]) -> list[Reading]:
 
 
 def confusion(design: Design, readings: Sequence[Reading]) -> tuple[ConfusionTable, ...]:
-    """A table per subject for each sensor whose kind declares a confusion: the subjects in
+    """A table per subject for each sensor whose type declares a confusion: the subjects in
     the order their first trial ran, each table's counts in the order of its trials. Read in
     ``seq`` order, so the order the readings were landed in (which trials in flight make the
     order they finished in) changes nothing."""

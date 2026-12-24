@@ -26,9 +26,10 @@ import shlex
 import shutil
 import subprocess
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Annotated, Any
 
-from pydantic import Field
+from gnx.config import Config
+from pydantic import AfterValidator, Field
 
 from ix.adapters._out.fuzz.campaigns import (
     BACKSTOP_S,
@@ -39,9 +40,16 @@ from ix.adapters._out.fuzz.campaigns import (
     record,
     scratch,
 )
-from ix.adapters._out.options import Duration, Options
 from ix.adapters._out.processes import run_to_end, startable
-from ix.extension import Counterexample, HarnessError, Requirement, placeholders
+from ix.extension import (
+    Campaign,
+    Counterexample,
+    Duration,
+    HarnessError,
+    Requirement,
+    Within,
+    placeholders,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
@@ -59,17 +67,45 @@ CHECK = "import pytest; from hypothesis.internal.observability import add_observ
 CHECK_TIMEOUT_S = 60
 
 
-class PropertyConfig(Options):
+def _one_test(value: str) -> str:
+    if "::" not in value:
+        raise ValueError(f"{value!r} names no one test: write it as tests/test_x.py::test_y")
+    return value
+
+
+class PropertyConfig(Config):
     """The ``property`` probe's options."""
 
-    #: The test, as pytest names it, relative to ``cwd``.
-    test: str = Field(pattern="::")
-    #: The project's Python: on PATH, or a path relative to ``cwd``.
-    python: str = "python3"
-    cwd: str = "."
-    exclude: str = EXCLUDE
-    max_examples: int = Field(default=1000, ge=1)
-    timeout: Duration = 600.0
+    test: Annotated[str, AfterValidator(_one_test)] = Field(
+        description="the one test, as pytest names it, relative to cwd: tests/test_x.py::test_y. "
+        "A state machine is its TestCase: tests/test_x.py::TestStore::runTest"
+    )
+    python: Annotated[str, Within("cwd")] = Field(
+        default="python3",
+        description="the project's Python, which has pytest and Hypothesis: on PATH, or a path "
+        "relative to cwd (.venv/bin/python)",
+    )
+    cwd: str = Field(
+        default=".",
+        description="the project's root, relative to the experiment: copied for each campaign, "
+        "and never written",
+    )
+    exclude: str = Field(
+        default=EXCLUDE,
+        description="the names not copied, at any depth, separated by spaces",
+    )
+    max_examples: int = Field(
+        default=1000,
+        ge=1,
+        description="the campaign's effort: how many inputs Hypothesis makes, whatever the "
+        "test's own settings say. The seed is the trial's; the example database and derandomize "
+        "are off",
+    )
+    timeout: Duration = Field(
+        default=600.0,
+        description="how long the campaign may take, the replay of what it finds included; one "
+        "that runs past it was not carried out (timeout)",
+    )
 
     @property
     def program(self) -> str:
@@ -83,11 +119,12 @@ class PropertyProbe:
     """One Hypothesis campaign: see the module docstring. A :class:`~ix.extension.Preflight`:
     the project's Python starts, has pytest and Hypothesis, and the test's file is there."""
 
-    def __init__(self, launcher: Launcher) -> None:
+    def __init__(self, config: PropertyConfig, launcher: Launcher) -> None:
+        self._config = config
         self._launcher = launcher
 
-    def requirements(self, options: Mapping[str, Any], *, base: str) -> list[Requirement]:
-        config = PropertyConfig.model_validate(options)
+    def requirements(self, *, base: str) -> list[Requirement]:
+        config = self._config
         if placeholders([config.cwd, config.python, config.test]):
             return []
         root = Path(base, config.cwd)
@@ -110,17 +147,15 @@ class PropertyProbe:
                 found.append(_can_campaign(config, root))
         return found
 
-    def budget_s(self, options: Mapping[str, Any]) -> float | None:
-        return PropertyConfig.model_validate(options).timeout + BACKSTOP_S
+    def budget_s(self) -> float:
+        return self._config.timeout + BACKSTOP_S
 
-    async def apply(
-        self, options: Mapping[str, Any], target: Target, *, seed: int
-    ) -> Mapping[str, Mapping[str, Any]]:
-        config = PropertyConfig.model_validate(options)
-        async with limited(config.timeout):
-            return await self._campaign(config, campaign_seed(seed))
+    async def apply(self, target: Target, *, seed: int) -> dict[str, Campaign]:
+        async with limited(self._config.timeout):
+            return await self._campaign(campaign_seed(seed))
 
-    async def _campaign(self, config: PropertyConfig, seed: int) -> Mapping[str, Mapping[str, Any]]:
+    async def _campaign(self, seed: int) -> dict[str, Campaign]:
+        config = self._config
         with scratch(seed) as (own, env):
             tree = own / "tree"
             await asyncio.to_thread(
@@ -130,7 +165,7 @@ class PropertyProbe:
                 symlinks=True,
                 ignore=shutil.ignore_patterns(*config.exclude.split()),
             )
-            seen = await self._pytest(config, own, env, seed)
+            seen = await self._pytest(own, env, seed)
             failing = seen["failing"]
             if not failing and seen["outcome"] == "failed" and seen["examples"]:
                 # Tried before any search, and an older Hypothesis does not report it.
@@ -159,7 +194,7 @@ class PropertyProbe:
                 for one in failing:
 
                     async def replay(blob: Sequence[str] = _blob(one)) -> bool:
-                        again = await self._pytest(config, own, env, seed, replay=blob)
+                        again = await self._pytest(own, env, seed, replay=blob)
                         if again["outcome"] not in ("passed", "failed", "unsound"):
                             raise HarnessError(
                                 "replay_failed",
@@ -181,7 +216,6 @@ class PropertyProbe:
 
     async def _pytest(
         self,
-        config: PropertyConfig,
         own: Path,
         env: Mapping[str, str],
         seed: int,
@@ -190,6 +224,7 @@ class PropertyProbe:
         """Run the test once in the campaign's copy, and return what ix's plugin saw. Raises
         :class:`HarnessError` when it saw no test, more than one, or one that is not
         Hypothesis's."""
+        config = self._config
         report = own / "report.json"
         report.unlink(missing_ok=True)
         asked = {

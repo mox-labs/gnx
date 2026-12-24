@@ -7,15 +7,16 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 import yaml
+from ix_fakes import shipped, shipped_types
 
-from ix.adapters._out.documents import GenreFiles, KindFiles
 from ix.application.experiments import Vocabulary
-from ix.composition import type_url_problem
-from ix.domain.genre import Genres, genres
-from ix.domain.kind import Kinds, kinds
+from ix.composition import Root
 
 if TYPE_CHECKING:
     from pathlib import Path
+
+    from ix.domain.genre import Genres
+    from ix.domain.types import Types
 
 _URL = "http://127.0.0.1:8080"
 
@@ -81,19 +82,19 @@ def _no_tracer_provider(monkeypatch: pytest.MonkeyPatch) -> None:
 
 @pytest.fixture(scope="session")
 def builtin_genres() -> Genres:
-    """ix's four genres, read from the package (no entry-point discovery)."""
-    return genres(GenreFiles(packages=["ix.builtin.genres"]).files(), grammar=type_url_problem)
+    """The genres ix ships, whatever else is installed here."""
+    return Root(registry=shipped()).genres()
 
 
 @pytest.fixture(scope="session")
-def builtin_kinds() -> Kinds:
-    """ix's kinds, read from the package (no entry-point discovery)."""
-    return kinds(KindFiles(packages=["ix.builtin.kinds"]).files(), grammar=type_url_problem)
+def builtin_types() -> Types:
+    """The types ix ships, whatever else is installed here."""
+    return shipped_types()
 
 
 @pytest.fixture(scope="session")
-def vocabulary(builtin_genres: Genres, builtin_kinds: Kinds) -> Vocabulary:
-    return Vocabulary(genres=builtin_genres, kinds=builtin_kinds)
+def vocabulary(builtin_genres: Genres, builtin_types: Types) -> Vocabulary:
+    return Vocabulary(genres=builtin_genres, types=builtin_types)
 
 
 @pytest.fixture

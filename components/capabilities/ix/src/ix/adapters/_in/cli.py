@@ -1,5 +1,5 @@
 """The ``ix`` command line: validate, plan, register, deviations, run, report, runs, genres,
-kinds, and ``mutants sample|read``.
+types, and ``mutants sample|read``.
 
 An inbound adapter over the library API and nothing else: every call goes through ``ix``'s
 declared names, so a program importing ``ix`` gets exactly what these commands print.
@@ -259,7 +259,7 @@ def validate(path: str, as_json: bool) -> None:
             if not result.complete:
                 err.print(
                     "[yellow]Incomplete:[/yellow] the file did not load as an experiment, so "
-                    "the genre, kind and probe checks did not run. Fix these and validate again."
+                    "the genre, type and probe checks did not run. Fix these and validate again."
                 )
         if result.warnings:
             err.print(f"{len(result.warnings)} warning(s)")
@@ -357,9 +357,11 @@ def _print_plan_cost(plan: ix.Plan) -> None:
     _field("Registration", plan.registration.text())
     _field("Sensitivity", plan.sensitivity.text)
     blockers = [
-        *(f"this ix has no adapter for {kind}" for kind in plan.unimplemented),
+        *(f"this ix cannot build {one}" for one in plan.unbuildable),
         *(f"not on this host: {required.text()}" for required in plan.unmet),
     ]
+    if plan.waits:
+        _field("Waits", *plan.waits, "each is checked once a trial has filled it")
     if not plan.runnable:
         _field("Runnable", "no", *blockers)
     out.print()
@@ -380,7 +382,7 @@ def _print_plan_design(plan: ix.Plan, path: str) -> None:
         else:
             shown = _text(value.value)
         rows.append((value.path, shown, value.origin))
-        # The margin's note is on its own line above; a kind's default names its kind, which
+        # The margin's note is on its own line above; a type's default names its type, which
         # the entry's own line already implies.
         if value.note and value.path != "margin" and value.origin != "type":
             footnotes.append(f"{value.path}: {value.note}")
@@ -450,7 +452,7 @@ def _print_plan(plan: ix.Plan, path: str) -> None:
     metavar="N",
     help="Plan the run `ix run --exploratory --trials-in-flight N` would carry out: N trials "
     "at once in place of the file's trials_in_flight (1 when it writes none), refused "
-    "where a kind in use or the genre forbids overlap, or a deciding metric is contended",
+    "where a type in use or the genre forbids overlap, or a deciding metric is contended",
 )
 @_json_option
 def plan(path: str, trials_in_flight: int | None, as_json: bool) -> None:
@@ -997,7 +999,7 @@ model and gives no verdict. `--repeats N` pilots either with N repeats in place 
 file's (never below the genre's minimum); a run that gives a verdict refuses it (exit
 {_CODE["usage"]}). `--trials-in-flight N` carries N trials out at once in place of the
 file's width, with `--exploratory` or `--dry-run` only (a run that gives a verdict refuses
-it, exit {_CODE["usage"]}), and only where every kind in use allows overlap, no deciding
+it, exit {_CODE["usage"]}), and only where every type in use allows overlap, no deciding
 metric is contended and the genre allows it (`trials_in_flight_refused` names what blocks it).
 PATH may be - for an experiment on standard input, which
 runs only with `--exploratory` or `--dry-run` and keeps its runs under the current
@@ -1057,7 +1059,7 @@ registered run a stand-in answered; and {_CODE["running"]} for a run that is sti
     type=click.IntRange(min=1),
     metavar="N",
     help="Carry N trials out at once in place of the file's trials_in_flight (1 when it "
-    "writes none), with --exploratory or --dry-run only; refused where a kind in use or "
+    "writes none), with --exploratory or --dry-run only; refused where a type in use or "
     "the genre forbids overlap, or a deciding metric is contended",
 )
 @click.option(
@@ -1293,13 +1295,7 @@ def runs(path: str | None, as_json: bool) -> None:
     err.print(f"[dim]Next: ix report {escape(found.runs[-1].location)}[/dim]", soft_wrap=True)
 
 
-# --- genres and kinds --------------------------------------------------------------------
-
-_lab_option = click.option(
-    "--lab",
-    type=click.Path(),
-    help="A directory: also list what its genres/ and kinds/ directories hold",
-)
+# --- genres and types --------------------------------------------------------------------
 
 
 def _print_rejected(rejected: Mapping[str, Iterable[Problem]]) -> None:
@@ -1309,7 +1305,9 @@ def _print_rejected(rejected: Mapping[str, Iterable[Problem]]) -> None:
 
 
 @main.command(epilog=EXIT_CODES)
-@_lab_option
+@click.option(
+    "--lab", type=click.Path(), help="A directory: also list what its genres/ directory holds"
+)
 @_json_option
 def genres(lab: str | None, as_json: bool) -> None:
     """List the genres an experiment may name, and any genre file ix refused."""
@@ -1341,69 +1339,61 @@ def genres(lab: str | None, as_json: bool) -> None:
 
 
 @main.command(epilog=EXIT_CODES)
-@_lab_option
 @_json_option
-def kinds(lab: str | None, as_json: bool) -> None:
-    """List the subject kinds, probe kinds, sensors and environment kinds.
+def types(as_json: bool) -> None:
+    """List the types of subject, probe, sensor and environment.
 
-    Each kind declares its options (required ones marked *), the facets it needs and offers,
+    Each type has its options (required ones marked *), the facets it needs and offers,
     for an environment the keys each service it brings up is bound with (`service_keys`:
     `{<service>.url}`), and its `overlap`: whether two trials in flight may use it at once
-    (`allowed` or `forbidden`). `runs` says whether this ix has an adapter for the kind: one
-    without can be validated, planned and registered, not run. The metrics are listed under
-    the sensor that provides each, with whether a model judges it (`judged`: it decides no
-    verdict) and whether what runs beside a trial moves it (`contended`: it decides no run
-    with trials_in_flight above 1).
+    (`allowed` or `forbidden`). `runs` says whether its adapter can be built here: an experiment
+    that names one that cannot is still validated, planned and registered, not run. The metrics
+    are listed under the sensor that provides each, with whether a model judges it (`judged`: it
+    decides no verdict) and whether what runs beside a trial moves it (`contended`: it decides
+    no run with trials_in_flight above 1).
     """
     try:
-        found = ix.kinds(lab)
+        found = ix.types()
     except ix.IxError as error:
         _fail(error, as_json=as_json)
     if as_json:
         _emit(found.document())
         return
     tables: dict[str, Table] = {}
-    for family in ("subject", "probe", "sensor", "environment"):
+    for port in ("subject", "probe", "sensor", "environment"):
         # A table is as wide as its own longest option, so each still fits in 80 columns.
-        widest = max(
-            (len(name) + 1 for kind in found.of(family) for name in kind.options), default=1
-        )
-        table = Table(title=f"{family.capitalize()} kinds", title_justify="left")
-        table.add_column("kind", no_wrap=True)
+        widest = max((len(name) + 1 for one in found.of(port) for name in one.options), default=1)
+        table = Table(title=f"{port.capitalize()} types", title_justify="left")
+        table.add_column("type", no_wrap=True)
         table.add_column("options", overflow="fold", min_width=widest)
         table.add_column("needs > offers")
-        if family == "environment":
+        if port == "environment":
             table.add_column("service keys", no_wrap=True)
         table.add_column("overlap", no_wrap=True)
         table.add_column("runs", no_wrap=True)
-        tables[family] = table
+        tables[port] = table
     # Each sensor heads its metrics: a column of its own would not leave 80 for the rest.
     metrics = Table(title="Metrics", title_justify="left")
     for column in ("sensor / metric", "unit", "shape", "better", "judged", "contended"):
         metrics.add_column(column, no_wrap=column != "unit")
-    environments = {kind.name: kind.service_keys for kind in found.of("environment")}
-    for kind in found.kinds.values():
-        label = kind.label
+    bound = {one.name: one.spec.service_keys for one in found.of("environment")}
+    for one in found.types.values():
         # One option a line: a name folded across lines could not be read or searched for.
-        # Its default is in `--json` and `--skill -r kinds`: beside the name it would not fit.
-        options = "\n".join(
-            f"{name}{'*' if option.required else ''}" for name, option in kind.options.items()
-        )
-        facets = f"{', '.join(kind.needs) or '-'} > {', '.join(kind.offers) or '-'}"
-        keys = (
-            [escape(", ".join(environments[kind.name]) or "-")] if kind.name in environments else []
-        )
-        tables[kind.family].add_row(
-            escape(label),
+        # Its default is in `--json` and `--skill -r types`: beside the name it would not fit.
+        options = "\n".join(f"{name}{'*' if name in one.required else ''}" for name in one.options)
+        facets = f"{', '.join(one.spec.needed) or '-'} > {', '.join(one.spec.offered) or '-'}"
+        keys = [escape(", ".join(bound[one.name]) or "-")] if one.name in bound else []
+        tables[one.port].add_row(
+            escape(one.label),
             escape(options or "-"),
             escape(facets),
             *keys,
-            kind.overlap,
-            "yes" if kind.name in found.runnable else "no",
+            one.spec.overlap,
+            "no" if one.name in found.unusable else "yes",
         )
     for sensor in found.of("sensor"):
         metrics.add_row(f"[bold]{escape(sensor.label)}[/bold]")
-        for index, metric in enumerate(sensor.metrics, start=1):
+        for index, metric in enumerate(sensor.spec.metrics, start=1):
             metrics.add_row(
                 f"  {escape(metric.name)}",
                 escape(metric.unit or "-"),
@@ -1411,33 +1401,29 @@ def kinds(lab: str | None, as_json: bool) -> None:
                 metric.direction,
                 "yes" if metric.judged else "no",
                 "yes" if metric.contended else "no",
-                end_section=index == len(sensor.metrics),
+                end_section=index == len(sensor.spec.metrics),
             )
     for table in tables.values():
         out.print(table)
     out.print(metrics)
     err.print(
         "[dim]options: * marks a required one. overlap: whether two trials in flight may use "
-        "the kind at once. runs: whether this ix has an adapter for the kind that builds "
-        "here. One without can be validated, planned and registered, and `ix run` refuses "
-        "it. contended: the metric moves with what runs beside a trial, so it decides no run "
+        "the type at once. runs: whether its adapter can be built here; an experiment that names "
+        "one that cannot is validated, planned and registered, and `ix run` refuses it. "
+        "contended: the metric moves with what runs beside a trial, so it decides no run "
         "with trials_in_flight above 1.[/dim]"
     )
-    _print_rejected(found.rejected)
-    for name, why in found.unbuildable.items():
-        err.print(f"[red]Adapter cannot be built:[/red] {escape(name)}: {escape(why)}")
+    for name, why in found.unusable.items():
+        err.print(f"[red]Cannot be used here:[/red] {escape(name)}: {escape(why)}")
     for line in found.quarantined:
         err.print(f"[red]Extension not loaded:[/red] {escape(line)} [dim](matrix catalog)[/dim]")
-
-
-# --- mutation (provisional) --------------------------------------------------------------
 
 
 @main.group(epilog=EXIT_CODES)
 def mutants() -> None:
     """Mutation testing: draw the mutants of a scope, and read what a run found.
 
-    An experiment of genre mutation-score (or mutation-regress) has subjects of kind
+    An experiment of genre mutation-score (or mutation-regress) has subjects of type
     test-suite and a probe per mutant. `ix mutants sample` draws the mutants, pins each as a
     probe file and makes each suite's selection map (`ix mutants map` makes the map alone, for
     probe files another tool wrote); validate, plan, register and run it as any experiment;
@@ -1557,7 +1543,7 @@ def _by_operator(counts: Mapping[str, int]) -> str:
 def mutants_map(path: str, timeout_s: float | None, as_json: bool) -> None:
     """Make each test-suite subject's selection map, and nothing else.
 
-    For probe files of kind mutant another tool wrote: runs each suite's baseline once in a
+    For probe files of type mutant another tool wrote: runs each suite's baseline once in a
     fresh copy under coverage.py's per-test contexts (pytest-cov in the suite's own
     environment) and writes the map where the subject's map option names. Needs no mutant
     source. Prints ix.v1.mutation-maps.

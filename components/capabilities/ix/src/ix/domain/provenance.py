@@ -5,15 +5,15 @@ and agent definition, a sensor's graders or rubric, and the script a probe's com
 **path**. What is at those paths
 is what was tested, so its digest is frozen at registration and recorded with each run
 (:class:`Content`): a skill edited after registration is a deviation, as an edited probe
-file is. An option holds files when its kind declares it a ``path`` or a list of
-``paths``; :func:`named_files` lists them, and the composition root reads and digests them.
+file is. An option holds files when its field says so (:class:`~ix.domain.config.Files`);
+:func:`named_files` lists them, and the composition root reads and digests them.
 
 A ``command`` (a program and its arguments) names files too, though not every item is one:
 ``[python3, server.py, --port, "80"]`` runs the file ``server.py`` with the program
-``python3`` from PATH. Each item is relative to the directory the option's ``within`` names
-(a process's ``cwd``), and is digested when it names a file there: the program, when it is
-the experiment's (``./proxy``), and each file an argument names. A program found on PATH
-and an argument that names no file are not the experiment's.
+``python3`` from PATH. Each item is relative to the directory the option is
+:class:`~ix.domain.config.Within` (a process's ``cwd``), and is digested when it names a file there:
+the program, when it is the experiment's (``./proxy``), and each file an argument names. A program
+found on PATH and an argument that names no file are not the experiment's.
 
 **The digest of a file** is the sha256 of its bytes. **The digest of a folder** is the
 sha256 of the sorted lines ``<path relative to the folder>\\0<digest of the file>\\n``,
@@ -33,18 +33,14 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
-from ix.domain.experiment import cells
-from ix.domain.placeholders import fill, placeholders
+from ix.domain.config import Files, Within, marked
+from ix.domain.placeholders import placeholders
 from ix.domain.schema import Stored
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
-    from ix.domain.experiment import Experiment, ProbeConfig
-    from ix.domain.kind import Kind, Kinds, Option
-
-#: The option types whose values name files: one path, or a list of them.
-FILE_TYPES = frozenset({"path", "paths"})
+    from ix.domain.design import Entry
 
 #: Names left out of a folder's digest.
 UNDIGESTED = frozenset({".git", "__pycache__", ".DS_Store"})
@@ -121,59 +117,31 @@ def _joined(directory: Any, item: str) -> str:
     return f"{directory.rstrip('/')}/{item.removeprefix('./')}"
 
 
-def _arguments(
-    entry: str, name: str, option: Option, written: list[Mapping[str, Any]]
-) -> list[Named]:
-    """Each item of a ``command`` option, as a path relative to the experiment."""
+def _named(entry: str, config: Any) -> list[Named]:
     found: list[Named] = []
-    for options in written:
-        command = options.get(name)
-        if not isinstance(command, list | tuple):
-            continue
-        for index, item in enumerate(command):
-            if isinstance(item, str) and item and not placeholders(item):
-                path = _joined(options.get(option.within), item)
-                found.append(Named(entry, name, path, "program" if index == 0 else "file", True))
+    for name, field in type(config).model_fields.items():
+        value, within = getattr(config, name), marked(field, Within)
+        if marked(field, Files) is not None:
+            noun = _noun(name, isinstance(value, tuple))
+            found += [Named(entry, name, path, noun) for path in _paths(value)]
+        elif within is not None and isinstance(value, tuple):
+            directory = getattr(config, within.directory) if within.directory else None
+            found += [
+                Named(entry, name, _joined(directory, item), "file" if at else "program", True)
+                for at, item in enumerate(value)
+                if item and not placeholders(item)
+            ]
     return found
 
 
-def _named(entry: str, kind: Kind | None, written: list[Mapping[str, Any]]) -> list[Named]:
-    if kind is None:
-        return []
-    found: list[Named] = []
-    for name, option in kind.options.items():
-        if option.type == "command":
-            found += _arguments(entry, name, option, written)
-            continue
-        if option.type not in FILE_TYPES:
-            continue
-        noun = _noun(name, option.type == "paths")
-        for options in written:
-            found += [Named(entry, name, path, noun) for path in _paths(options.get(name))]
-    return found
-
-
-def named_files(
-    experiment: Experiment, kinds: Kinds, probes: Sequence[ProbeConfig] = ()
-) -> tuple[Named, ...]:
-    """Every file or folder the experiment's subjects, ``probes``, named sensors and
-    environment give an option of their kind's ``path``, ``paths`` or ``command`` type (a
-    compose file is a ``path``; a check's script is a ``command``'s program), each once, in
-    the order written. A subject's and a probe's options are filled for each cell, as a trial
-    fills them, so a factor that picks a skill names each skill it can pick."""
-    found: list[Named] = []
-    for name, subject in experiment.subjects.items():
-        filled = [fill(subject.options, cell) for cell in cells(experiment.factors)]
-        found += _named(f"subjects.{name}", kinds.get("subject", subject.type), filled)
-    for probe in probes:
-        filled = [fill(probe.options, cell) for cell in cells(experiment.factors)]
-        found += _named(f"probes.{probe.id}", kinds.get("probe", probe.type), filled)
-    for index, sensor in enumerate(experiment.sensors):
-        found += _named(f"sensors.{index}", kinds.get("sensor", sensor.type), [sensor.options])
-    environment = experiment.environment
-    found += _named(
-        "environment", kinds.get("environment", environment.type), [environment.options]
-    )
+def named_files(entries: Sequence[Entry]) -> tuple[Named, ...]:
+    """Every file or folder the ``entries`` of an experiment name in an option whose field
+    marks it :class:`~ix.domain.config.Files`, or a command :class:`~ix.domain.config.Within`
+    a directory (a compose file is one; a check's script is a command's program), each once, in
+    the order written, as every trial has it: a factor that picks a skill names each skill it
+    can pick."""
+    found = [named for entry in entries for config in entry.configs
+             for named in _named(entry.key, config)]  # fmt: skip
     return tuple(dict.fromkeys(found))
 
 

@@ -31,12 +31,12 @@ are marked ``simulated`` and measure the harness, not the subject.
 and did. A ``self-review`` loop asks again with the previous answer until the answer carries
 ``until`` or the rounds run out; a ``test-feedback`` loop runs the probe's ``feedback``
 tests on the answer's code and asks again with what failed, until nothing does. The loop's
-rounds, its ``until``, its tests' time and each strategy's prompt are the kind's declared
+rounds, its ``until``, its tests' time and each strategy's prompt are the config's own
 defaults, which the loop is given with what is written. Each round is a fresh session in
 the same working directory, so a file the agent wrote is there for the next; tokens, turns
 and cost are added up over the rounds.
 
-**What validation learns from it.** As a :class:`~ix.domain.ports.Review` the subject
+**What validation learns from it.** As a :class:`~ix.extension.Review` the subject
 tells ``validate`` what only it knows: a runtime option the runtime does not declare,
 plugins for a runtime that mounts none, and a session that leaves its sensors nothing to
 observe (a skill that cannot fire because the tool that fires one is not among its
@@ -46,7 +46,7 @@ configured options make it (:class:`matrix.AgentCapabilities`): ix asks, and rea
 options by name and knows no runtime's tool or directory. A runtime that names no place for
 skills is given none, and an ``activation`` sensor on one that names no skill tool (a stand-in
 aside) is refused at validate unless the sensor names the tool itself. As a
-:class:`~ix.domain.ports.StandIn` it puts the session on ``mock`` for a dry run, setting the
+:class:`~ix.extension.StandIn` it puts the session on ``mock`` for a dry run, setting the
 runtime's own options aside.
 
 **Whose failure.** A session the runtime could not run for reasons that are not the
@@ -69,31 +69,49 @@ from contextlib import asynccontextmanager, contextmanager
 from dataclasses import dataclass, field
 from glob import glob
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Literal
+from typing import TYPE_CHECKING, Annotated, Any, Literal
 
 import matrix
+from gnx.config import Config
 from gnx.errors import GnxError
 from gnx.files import load
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
+from pydantic import Field, ValidationError, field_validator
 
+from ix.adapters._out.agent_sensors import ActivationConfig, ToolUsageConfig
 from ix.adapters._out.processes import startable
 from ix.adapters._out.python_checks import code_in, run_cases
 from ix.domain.errors import IxError
-from ix.domain.kind import duration_of, seconds
-from ix.domain.placeholders import fill, placeholders
-from ix.domain.ports import Requirement, StoodIn
-from ix.domain.problem import problem
-from ix.domain.run import HarnessError, SubjectError, Target
-from ix.extension import AGENT_RUNTIME
+from ix.domain.placeholders import fill
+from ix.extension import (
+    AGENT_RUNTIME,
+    Asked,
+    Choices,
+    Command,
+    DefaultBy,
+    DefaultFrom,
+    Duration,
+    Feedback,
+    Files,
+    HarnessError,
+    LeftOut,
+    Prompt,
+    Requirement,
+    Response,
+    StoodIn,
+    SubjectError,
+    Target,
+    Usage,
+    Within,
+    placeholders,
+    problem,
+)
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator, Callable, Iterator, Mapping, Sequence
 
     from gnx.problems import Problem
 
-    from ix.domain.experiment import SubjectConfig
-    from ix.domain.ports import Surroundings
-    from ix.extension import Launcher, Respondent, Runtimes, Sessions
+    from ix.extension import Facet, Launcher, Respondent, Runtimes, Sessions, Surroundings
 
 #: How long past a session's own limit the run waits for the probe to give up, before it
 #: records a harness timeout: a session that does not stop when its time is up.
@@ -114,70 +132,144 @@ CANNED = "default"
 #: The config key under which a runtime that mounts plugins takes them.
 PLUGINS = "plugins"
 
-#: What a subject's options become in its runtime's config, beside ``runtime_options``.
-RUNTIME_CONFIG = ("runtime_options", PLUGINS)
-
 #: The facet a subject offers its session or call under: the handle a ``prompt`` probe
 #: looks it up by.
 RESPONDENT = "respondent"
 
-#: The sensors whose readings rest on a tool call, by kind.
-ACTIVATION = "ix.v1.sensor.activation"
-TOOL_USAGE = "ix.v1.sensor.tool-usage"
-
-#: The names a round fills in a loop's prompt: the ``binds`` of the kind's ``loop`` option.
+#: The names a round fills in a loop's prompt.
 ROUND = ("prompt", "response", "failures", "until")
 
 
-class Loop(BaseModel):
-    """A subject's ``loop`` as it is carried out: the rounds after the first, and when they
-    stop. Every key is the kind's to declare and default; this reads them."""
+class LoopConfig(Config):
+    """A session's rounds after the first, and when they stop."""
 
-    model_config = ConfigDict(frozen=True, extra="forbid")
-
-    strategy: Literal["self-review", "test-feedback"]
-    #: Every round, the first included.
-    rounds: int = Field(ge=1)
-    #: The next round's task: ``{prompt}``, ``{response}`` and, for test-feedback,
-    #: ``{failures}`` are filled in.
-    prompt: str
-    #: Self-review stops when an answer contains this.
-    until: str
-    #: How long a test-feedback round's tests may take, as the option is written.
-    test_timeout: str | float
+    strategy: Literal["self-review", "test-feedback"] = Field(
+        description="self-review: the agent reviews its answer until it carries until; "
+        "test-feedback: the probe's feedback tests run on the answer's code, and the agent is "
+        "shown what failed until nothing does"
+    )
+    rounds: int = Field(
+        default=3,
+        ge=1,
+        description="every round, the first included: 1 is the first answer alone, so a sweep "
+        "over the rounds can start from no loop at all",
+    )
+    until: str = Field(
+        default="SOLUTION_VERIFIED",
+        description="for self-review: the text an answer that should end the loop carries",
+    )
+    test_timeout: Duration = Field(
+        default=30.0,
+        description="for test-feedback: how long the tests run on one round's answer may take",
+    )
+    prompt: Annotated[
+        str,
+        DefaultBy(
+            "strategy",
+            {
+                "self-review": "Here is a task and your previous answer to it. Review the answer. "
+                "If it is correct and complete, repeat it and end with the line {until}. "
+                "Otherwise give the corrected answer in full.\n\nTask:\n{prompt}\n\n"
+                "Your previous answer:\n{response}",
+                "test-feedback": "Here is a task and your previous answer to it. Your answer's "
+                "code failed these tests:\n{failures}\n\nGive the corrected answer in full."
+                "\n\nTask:\n{prompt}\n\nYour previous answer:\n{response}",
+            },
+        ),
+    ] = Field(description="the next round's task")
 
     @field_validator("until")
     @classmethod
     def _as_text(cls, value: str) -> str:
-        """The loop's options keep each doubled name a round fills (``{{response}}``) for the
-        round's filling (the prompt's); ``until`` is not filled, so it is its text here."""
+        """The loop keeps each doubled name a round fills (``{{response}}``) for the round's
+        filling (the prompt's); ``until`` is not filled, so it is its text here."""
         result: str = fill(value, {name: f"{{{name}}}" for name in ROUND})
         return result
 
 
-class SessionOptions(BaseModel):
-    """An ``agent-session`` subject's options. The kind's declaration has checked the keys
-    and their types already; this reads them, and the shapes inside them."""
+class SessionConfig(Config):
+    """The ``agent-session`` subject's options."""
 
-    model_config = ConfigDict(frozen=True, extra="ignore")
-
-    #: Required, with no default: a runtime may call a model provider, so a subject names
-    #: its own.
-    runtime: str
-    definition: str | None = None
-    model: str | None = None
-    system_prompt: str | None = None
-    tools: tuple[str, ...] | None = None
-    max_turns: int | None = Field(default=None, ge=1)
-    plugins: tuple[str | dict[str, Any], ...] = ()
-    skills: tuple[str, ...] = ()
-    fixtures: tuple[str, ...] = ()
-    setup: tuple[str, ...] = ()
-    #: How long ``setup`` may take, as the option is written.
-    setup_timeout: str | float
-    loop: Loop | None = None
-    #: The runtime's own config, passed through as written.
-    runtime_options: dict[str, Any] = {}
+    runtime: Annotated[
+        str,
+        Choices(
+            {
+                "claude-sdk": "the Claude Agent SDK, with tools; calls a model provider",
+                "pydantic-ai": "pydantic-ai's agent loop, every model call on the model runtime "
+                "its runtime_options.model_runtime names (one of matrix.model_runtimes); calls a "
+                "model provider",
+                "mock": "canned replies; calls no model",
+            }
+        ),
+    ] = Field(
+        description="the matrix agent runtime that runs the agent: one of the choices, or any "
+        "agent runtime installed. There is no default, so a model provider is never called "
+        "implicitly"
+    )
+    definition: Annotated[str | None, Files()] = Field(
+        default=None,
+        description="a Claude Code agent file: its body is the system prompt; its tools, model "
+        "and maxTurns apply unless set here",
+    )
+    model: Annotated[str | None, DefaultFrom(("runtime",))] = Field(
+        default=None,
+        description="the model the agent uses; left out, the definition's, or else the "
+        "runtime's own",
+    )
+    system_prompt: Annotated[str | None, Prompt()] = Field(
+        default=None, description="the system prompt"
+    )
+    tools: Annotated[tuple[str, ...] | None, LeftOut("every tool the runtime offers")] = Field(
+        default=None,
+        description="the tools the agent may call; left out, every tool the runtime offers; [] "
+        "is none at all",
+    )
+    max_turns: Annotated[int | None, DefaultFrom(("runtime",))] = Field(
+        default=None,
+        ge=1,
+        description="turns after which the session is stopped; left out, the definition's, or "
+        "else the runtime's own",
+    )
+    plugins: Annotated[tuple[str | dict[str, Any], ...], Files()] = Field(
+        default=(),
+        description="plugin folders (relative to the experiment; a * matches several) or {type: "
+        "local, path}, handed to the runtime as its plugins with every path absolute; a runtime "
+        "whose config takes none refuses them",
+    )
+    skills: Annotated[tuple[str, ...], Files()] = Field(
+        default=(),
+        description="skill folders (each holding SKILL.md), copied to where the agent runtime "
+        "says a session finds its skills (claude-sdk: the session's .claude/skills, read as its "
+        "project settings)",
+    )
+    fixtures: Annotated[tuple[str, ...], Files()] = Field(
+        default=(),
+        description="files and folders, relative to the experiment, copied into each trial's "
+        "working directory before the session starts",
+    )
+    setup: Annotated[Command | None, Within()] = Field(
+        default=None,
+        description="a command run in the working directory after the fixtures are copied, before "
+        "the session: [python3, seed.py]; the program, and each file an argument names relative "
+        "to the experiment, are digested as what was tested",
+    )
+    setup_timeout: Duration = Field(
+        default=300.0,
+        description="how long the setup command may take; one that runs past it fails the trial "
+        "as the harness's (setup_failed)",
+    )
+    loop: Annotated[LoopConfig | None, Prompt(ROUND)] = Field(
+        default=None,
+        description="more rounds after the first, each a fresh session in the same working "
+        "directory; a prompt is the next round's task, with {prompt}, {response}, {until} and, "
+        "for test-feedback, {failures} filled in each round",
+    )
+    runtime_options: dict[str, Any] = Field(
+        default={},
+        description="the runtime's own config, passed through as written and checked by the "
+        "runtime (claude-sdk: permission_mode, setting_sources, fallback_model, max_budget_usd, "
+        "agents); `matrix describe matrix.v1.agent-runtime.<name>` lists a runtime's",
+    )
 
 
 def _within(base: str, path: str) -> Path:
@@ -185,11 +277,11 @@ def _within(base: str, path: str) -> Path:
     return Path(base, path).expanduser()
 
 
-def _plugins(options: SessionOptions, base: str) -> list[dict[str, Any]]:
+def _plugins(config: SessionConfig, base: str) -> list[dict[str, Any]]:
     """The SDK's plugin configs, every path absolute: a session runs in its own directory,
     so a path relative to the experiment would mean nothing there."""
     found: list[dict[str, Any]] = []
-    for plugin in options.plugins:
+    for plugin in config.plugins:
         entry = {"type": "local", "path": plugin} if isinstance(plugin, str) else dict(plugin)
         path = entry.get("path")
         if not isinstance(path, str):
@@ -200,32 +292,32 @@ def _plugins(options: SessionOptions, base: str) -> list[dict[str, Any]]:
     return found
 
 
-def _definition(name: str, options: SessionOptions, base: str) -> matrix.AgentDefinition:
+def _definition(name: str, config: SessionConfig, base: str) -> matrix.AgentDefinition:
     """The agent the subject is: its ``definition`` file, with the options written beside it
     in place of what the file says."""
     fields: dict[str, Any] = {}
-    if options.definition is not None:
-        loaded = load(matrix.AgentDefinition, _within(base, options.definition))
+    if config.definition is not None:
+        loaded = load(matrix.AgentDefinition, _within(base, config.definition))
         fields = loaded.model_dump(exclude={"name", "metadata"}, exclude_none=True)
     for key in ("model", "system_prompt", "tools", "max_turns"):
-        value = getattr(options, key)
+        value = getattr(config, key)
         if value is not None:
             fields[key] = value
     return matrix.AgentDefinition(name=name, **fields)
 
 
 def _runtime_config(
-    options: SessionOptions, base: str, *, canned: str | None = None
+    config: SessionConfig, base: str, *, canned: str | None = None
 ) -> dict[str, Any]:
     """The runtime's own config: ``runtime_options`` as written, the ``plugins`` beside
     them with every path absolute, and for a stand-in the probe's canned reply. The
     runtime's config schema, and its ``check``, refuse what it cannot take."""
-    config = dict(options.runtime_options)
-    if options.plugins:
-        config[PLUGINS] = [*config.get(PLUGINS, ()), *_plugins(options, base)]
+    built = dict(config.runtime_options)
+    if config.plugins:
+        built[PLUGINS] = [*built.get(PLUGINS, ()), *_plugins(config, base)]
     if canned is not None:
-        config[CANNED] = canned
-    return config
+        built[CANNED] = canned
+    return built
 
 
 @dataclass
@@ -251,10 +343,9 @@ class Session:
     :class:`~ix.extension.Respondent`."""
 
     name: str
-    runtime: str
+    config: SessionConfig
     definition: matrix.AgentDefinition
     workdir: Path
-    options: SessionOptions
     base: str
     simulated: bool
     runtimes: Runtimes
@@ -263,13 +354,12 @@ class Session:
     does: matrix.AgentCapabilities | None = None
 
     async def _round(self, task: str, canned: str | None) -> matrix.AgentResponse:
-        config = _runtime_config(self.options, self.base, canned=canned if self.simulated else None)
+        name = self.config.runtime
+        given = _runtime_config(self.config, self.base, canned=canned if self.simulated else None)
         with built():
-            runtime = self.runtimes.build(
-                AGENT_RUNTIME, self.runtime, config, cwd=str(self.workdir)
-            )
-            url = matrix.agent_runtime_type_url(self.runtime)
-            drives = tuple(self.runtimes.drives(AGENT_RUNTIME, self.runtime))
+            runtime = self.runtimes.build(AGENT_RUNTIME, name, given, cwd=str(self.workdir))
+            url = matrix.agent_runtime_type_url(name)
+            drives = tuple(self.runtimes.drives(AGENT_RUNTIME, name))
             bound = matrix.BoundAgent(self.definition, runtime, runtime_url=url, drives=drives)
         try:
             response: matrix.AgentResponse = await bound.run(task)
@@ -277,21 +367,16 @@ class Session:
             await released(runtime)
         return response
 
-    async def _failures(self, text: str, feedback: Mapping[str, Any]) -> list[str]:
-        cases = feedback.get("test_cases")
-        if not feedback.get("function_name") or not isinstance(cases, list) or not cases:
+    async def _failures(self, text: str, feedback: Feedback | None) -> list[str]:
+        if feedback is None:
             raise HarnessError(
                 "no_feedback",
                 "a test-feedback loop needs the probe's feedback: {function_name, test_cases}",
             )
-        loop = self.options.loop
+        loop, cases = self.config.loop, feedback.test_cases
         assert loop is not None  # asked only of a test-feedback loop
         run = await run_cases(
-            self.launcher,
-            code_in(text),
-            str(feedback["function_name"]),
-            cases,
-            timeout_s=_duration(loop.test_timeout, "loop.test_timeout"),
+            self.launcher, code_in(text), feedback.function_name, cases, timeout_s=loop.test_timeout
         )
         return [
             f"- {case.get('description') or f'case {index}'}: {result.message}"
@@ -304,11 +389,11 @@ class Session:
         prompt: str,
         *,
         canned: str | None = None,
-        feedback: Mapping[str, Any] | None = None,
+        feedback: Feedback | None = None,
     ) -> list[Round]:
         """Put ``prompt`` to the agent, and again as the loop says. ``canned`` is the reply
         a stand-in runtime gives; ``feedback`` the tests a test-feedback loop runs."""
-        loop = self.options.loop
+        loop = self.config.loop
         rounds: list[Round] = []
         task = prompt
         for number in range(1, (loop.rounds if loop else 1) + 1):
@@ -322,58 +407,54 @@ class Session:
                     break
                 task = fill(loop.prompt, values)
             else:
-                failures = await self._failures(response.content, feedback or {})
+                failures = await self._failures(response.content, feedback)
                 if not failures:
                     break
                 rounds[-1].feedback = failures
                 task = fill(loop.prompt, {**values, "failures": "\n".join(failures)})
         return rounds
 
-    async def answer(
-        self, prompt: str, options: Mapping[str, Any]
-    ) -> Mapping[str, Mapping[str, Any]]:
+    async def answer(self, asked: Asked) -> dict[str, Facet]:
         """``response`` (the prompt, the final text, every tool call, the transcript of
         every round, how it stopped, the files collected, and the tool through which the
         runtime says a skill fires) and ``usage`` (tokens, turns, tool calls, duration and cost
         added over the rounds, the model and family that answered, and whether a stand-in
         did)."""
-        canned = options.get("mock_response")
-        rounds = await self.ask(
-            prompt,
-            canned=None if canned is None else str(canned),
-            feedback=options.get("feedback"),
-        )
+        rounds = await self.ask(asked.prompt, canned=asked.canned, feedback=asked.feedback)
         last = rounds[-1].response
         calls = [call for r in rounds for call in r.response.tool_calls]
-        response = {
-            "prompt": prompt,
-            "text": last.content,
-            "stop": last.stop,
-            "tool_calls": calls,
-            "transcript": _trace(rounds),
-            **_collected(self.workdir, options.get("collect"), int(options["collect_limit"])),
-            "skill_tool": None if self.does is None else self.does.skill_tool,
-        }
+        files, too_large = _collected(self.workdir, asked.collect, asked.collect_limit)
         # A count a runtime did not report adds nothing, as ix has always summed it.
         tokens_in = sum(r.response.tokens_input or 0 for r in rounds)
         tokens_out = sum(r.response.tokens_output or 0 for r in rounds)
-        usage = {
-            "runtime": matrix.agent_runtime_type_url(self.runtime),
-            "model": last.model,
-            "family": last.family,
-            "provider": last.provider,
-            "tokens_input": tokens_in,
-            "tokens_output": tokens_out,
-            "tokens_total": tokens_in + tokens_out,
-            "cost_usd": _cost(rounds),
-            "turns": sum(r.response.num_turns or 0 for r in rounds),
-            "tool_calls": len(calls),
-            "duration_ms": sum(r.response.duration_ms or 0 for r in rounds),
-            "rounds": len(rounds),
-            "stop": last.stop,
-            "simulated": self.simulated,
+        return {
+            "response": Response(
+                prompt=asked.prompt,
+                text=last.content,
+                stop=last.stop,
+                tool_calls=tuple(calls),
+                transcript=tuple(_trace(rounds)),
+                files=files,
+                files_too_large=too_large,
+                skill_tool=None if self.does is None else self.does.skill_tool,
+            ),
+            "usage": Usage(
+                runtime=matrix.agent_runtime_type_url(self.config.runtime),
+                model=last.model,
+                family=last.family,
+                provider=last.provider,
+                tokens_input=tokens_in,
+                tokens_output=tokens_out,
+                tokens_total=tokens_in + tokens_out,
+                cost_usd=_cost(rounds),
+                turns=sum(r.response.num_turns or 0 for r in rounds),
+                tool_calls=len(calls),
+                duration_ms=sum(r.response.duration_ms or 0 for r in rounds),
+                rounds=len(rounds),
+                stop=last.stop,
+                simulated=self.simulated,
+            ),
         }
-        return {"response": response, "usage": usage}
 
 
 class SessionTable:
@@ -412,25 +493,12 @@ def runtime_requirement(need: str, attempt: Callable[[], object]) -> Requirement
     return Requirement(need=need, holds=True)
 
 
-def carried_out(error: ValidationError) -> Requirement:
-    """The requirement that an entry's options are ones its adapter can carry out, which
-    ``error`` says they are not: its first problem, at its option's path."""
-    first = error.errors()[0]
-    where = ".".join(str(part) for part in first["loc"])
-    return Requirement(
-        need="options the adapter can carry out",
-        holds=False,
-        why=f"{where}: {first['msg']}",
-        fix=f"correct {where}",
-    )
-
-
-def _files_there(options: SessionOptions, base: str) -> Requirement:
+def _files_there(config: SessionConfig, base: str) -> Requirement:
     """That every file the session names is there: its fixtures, skills, plugins and
     definition. A plugin path with a ``*`` must match something, or the session would run
     without the plugins the experiment meant to measure."""
-    named = [*options.fixtures, *options.skills, *filter(None, [options.definition])]
-    named += [p if isinstance(p, str) else str(p.get("path", "")) for p in options.plugins]
+    named = [*config.fixtures, *config.skills, *filter(None, [config.definition])]
+    named += [p if isinstance(p, str) else str(p.get("path", "")) for p in config.plugins]
     need = "the files the session names are there (fixtures, skills, plugins, definition)"
     for path in named:
         if "*" in path:
@@ -451,19 +519,6 @@ def _files_there(options: SessionOptions, base: str) -> Requirement:
     return Requirement(need=need, holds=True)
 
 
-def _options(subject: SubjectConfig) -> SessionOptions:
-    return SessionOptions.model_validate(subject.options)
-
-
-def _duration(value: str | float, name: str) -> float:
-    """``value``, a duration option (``name``) a cell may have filled, in seconds. Raises
-    :class:`HarnessError` (``option``) for one that is not a duration."""
-    found = seconds(value)
-    if found is None:
-        raise HarnessError("option", f"{name} {value!r} is not a duration")
-    return found
-
-
 async def _setup(
     launcher: Launcher, command: Sequence[str], workdir: Path, timeout_s: float
 ) -> None:
@@ -471,7 +526,7 @@ async def _setup(
     Raises :class:`HarnessError` when it cannot start, fails or overruns."""
     try:
         process = await launcher.start(
-            [str(part) for part in command],
+            command,
             cwd=str(workdir),
             stdin=asyncio.subprocess.DEVNULL,
             stdout=asyncio.subprocess.DEVNULL,
@@ -503,12 +558,12 @@ def _copy(source: Path, into: Path) -> None:
         shutil.copy2(source, target)
 
 
-def _seed(workdir: Path, options: SessionOptions, base: str, skills_dir: str | None) -> None:
+def _seed(workdir: Path, config: SessionConfig, base: str, skills_dir: str | None) -> None:
     """Copy the fixtures into the working directory, and the skills into ``skills_dir`` under
     it, where the runtime says a session finds them; nowhere when it names no place. Raises
     :class:`HarnessError` for one that is not there."""
     skills = None if skills_dir is None else workdir / skills_dir
-    for listed, into in [(options.fixtures, workdir), (options.skills, skills)]:
+    for listed, into in [(config.fixtures, workdir), (config.skills, skills)]:
         for path in listed:
             source = _within(base, path)
             if not source.exists():
@@ -518,7 +573,7 @@ def _seed(workdir: Path, options: SessionOptions, base: str, skills_dir: str | N
                 _copy(source, into)
 
 
-def _undeclared(options: SessionOptions, takes: frozenset[str] | None, path: str) -> list[Problem]:
+def _undeclared(config: SessionConfig, takes: frozenset[str] | None, path: str) -> list[Problem]:
     """A runtime option the runtime's config does not declare, and plugins for a runtime
     that mounts none: building it would refuse each. ``takes`` is what the runtime's config
     declares; None for a runtime nothing registered, which the preflight reports."""
@@ -529,45 +584,45 @@ def _undeclared(options: SessionOptions, takes: frozenset[str] | None, path: str
         problem(
             f"{path}.runtime_options.{key}",
             kind="option_unknown",
-            message=f"agent runtime {options.runtime} takes no option {key!r}; its config "
+            message=f"agent runtime {config.runtime} takes no option {key!r}; its config "
             f"takes {declared}",
             fix=f"remove {key!r} or correct its spelling; `matrix describe "
-            f"{matrix.agent_runtime_type_url(options.runtime)}` shows the runtime's config",
+            f"{matrix.agent_runtime_type_url(config.runtime)}` shows the runtime's config",
             allowed=tuple(sorted(takes)),
             got=key,
         )
-        for key in options.runtime_options
+        for key in config.runtime_options
         if key not in takes
     ]
-    if options.plugins and PLUGINS not in takes:
+    if config.plugins and PLUGINS not in takes:
         found.append(
             problem(
                 f"{path}.{PLUGINS}",
                 kind="option_inapplicable",
-                message=f"agent runtime {options.runtime} mounts no plugins: its config takes "
+                message=f"agent runtime {config.runtime} mounts no plugins: its config takes "
                 f"no {PLUGINS!r}",
                 fix="remove 'plugins', or run the subject on a runtime whose config takes them",
-                got=options.runtime,
+                got=config.runtime,
             )
         )
     return found
 
 
-def _tools(options: SessionOptions, base: str) -> tuple[tuple[str, ...] | None, str]:
+def _tools(config: SessionConfig, base: str) -> tuple[tuple[str, ...] | None, str]:
     """The tools the session may call (None: every tool) and the option that says so:
     ``tools``, or else the ``definition`` file's. A definition that cannot be read says
     nothing here; the preflight reports it."""
-    if options.tools is not None or options.definition is None:
-        return options.tools, "tools"
+    if config.tools is not None or config.definition is None:
+        return config.tools, "tools"
     try:
-        loaded = load(matrix.AgentDefinition, _within(base, options.definition))
+        loaded = load(matrix.AgentDefinition, _within(base, config.definition))
     except (GnxError, ValidationError, OSError):
         return None, "tools"
     return (None if loaded.tools is None else tuple(loaded.tools)), "definition"
 
 
 def _unobservable(
-    options: SessionOptions,
+    config: SessionConfig,
     around: Surroundings,
     does: matrix.AgentCapabilities | None,
     *,
@@ -579,12 +634,16 @@ def _unobservable(
     declaration) is assumed nothing of. ``answers`` is false for a stand-in, or a runtime
     not registered here: what it leaves unread is not the agent's."""
     path = around.path
-    sensors = {sensor.type: sensor.options for sensor in around.sensors}
-    activation = ACTIVATION in sensors
-    tools, where = _tools(options, around.base)
+    activation = next(
+        (s.config for s in around.sensors if isinstance(s.config, ActivationConfig)), None
+    )
+    used = next(
+        (s.config.tool for s in around.sensors if isinstance(s.config, ToolUsageConfig)), ""
+    )
+    tools, where = _tools(config, around.base)
     declared = does is not None
     does = does or matrix.AgentCapabilities()
-    url = matrix.agent_runtime_type_url(options.runtime)
+    url = matrix.agent_runtime_type_url(config.runtime)
     problems: list[Problem] = []
 
     def unobservable(key: str, message: str, fix: str) -> None:
@@ -600,9 +659,9 @@ def _unobservable(
             f"; or change {key} under runtime_options (`matrix describe {url}` shows what it takes)"
         )
 
-    skill_tool = (sensors.get(ACTIVATION) or {}).get("tool") or does.skill_tool
+    skill_tool = (activation.tool if activation is not None else None) or does.skill_tool
     if (
-        (activation or options.skills)
+        (activation or config.skills)
         and skill_tool is not None
         and tools is not None
         and skill_tool not in tools
@@ -620,28 +679,28 @@ def _unobservable(
             "'tools' out for every tool",
         )
     loading = len(problems)  # what follows says whether the session's skills can load
-    if activation and not options.skills and not options.plugins and does.settings_skills is False:
+    if activation and not config.skills and not config.plugins and does.settings_skills is False:
         at, change = decided_by("settings_skills", "runtime")
         unobservable(
             at,
-            f"agent runtime {options.runtime}, as configured, loads no skills from settings, "
+            f"agent runtime {config.runtime}, as configured, loads no skills from settings, "
             "and the session is given no skills or plugins, so there is no skill for the "
             "activation sensor to see fire",
             "give the skills under test (skills: [<folder holding SKILL.md>] or plugins: "
             f"[<plugin folder>]){change}",
         )
-    if options.skills and does.project_skills is False:
+    if config.skills and does.project_skills is False:
         at, change = decided_by("project_skills", "skills")
         unobservable(
             at,
-            f"the skills are given to the session, and agent runtime {options.runtime}, as "
+            f"the skills are given to the session, and agent runtime {config.runtime}, as "
             "configured, loads no skills from its working directory: they can never fire",
             f"run the session on a runtime that loads them{change}",
         )
-    elif options.skills and declared and does.skills_dir is None:
+    elif config.skills and declared and does.skills_dir is None:
         unobservable(
             "skills",
-            f"agent runtime {options.runtime} names no place in a session's working directory "
+            f"agent runtime {config.runtime} names no place in a session's working directory "
             "for the skills it is given (skills_dir), so they would not be placed and can "
             "never fire",
             "run the session on a runtime that names where its skills go, or give them as plugins",
@@ -650,13 +709,12 @@ def _unobservable(
         named = "names no tool" if declared else "declares nothing of its sessions, so no tool"
         unobservable(
             "runtime",
-            f"agent runtime {options.runtime} {named} through which a skill fires "
+            f"agent runtime {config.runtime} {named} through which a skill fires "
             "(skill_tool), so the activation sensor would read every must_trigger probe as "
             "not fired",
             "name the tool under the activation sensor's 'tool' option, or run the session on "
             "a runtime that names its skill tool",
         )
-    used = str((sensors.get(TOOL_USAGE) or {}).get("tool") or "")
     if used and tools is not None and used not in tools and "Bash" not in tools:
         unobservable(
             where,
@@ -664,13 +722,17 @@ def _unobservable(
             f"session may call {', '.join(tools) or 'no tool'}",
             f"add {used} (or Bash) to tools, or leave 'tools' out for every tool",
         )
-    collecting = [at for at, probe in around.probes if probe.options.get("collect")]
+    collecting = [
+        probe.where
+        for probe in around.probes
+        if isinstance(probe.config, PromptConfig) and probe.config.collect
+    ]
     if collecting and (tools == () or does.writes_files is False):
         if tools == ():
             at, cannot, change = where, "may call no tool", ""
         else:
             at, change = decided_by("writes_files", "runtime")
-            cannot = f"runs on agent runtime {options.runtime}, which as configured writes no file"
+            cannot = f"runs on agent runtime {config.runtime}, which as configured writes no file"
         unobservable(
             at,
             f"{', '.join(collecting)} collect files the agent writes, and the session "
@@ -683,109 +745,98 @@ def _unobservable(
 class AgentSessionSubject:
     """A fresh agent session per trial, in a working directory of its own: see the module
     docstring. Offers ``respondent`` (the session's handle) and ``workdir``. A
-    :class:`~ix.domain.ports.Review`, a :class:`~ix.domain.ports.Preflight`, a
-    :class:`~ix.domain.ports.StandIn` and :class:`~ix.domain.ports.ModelCalls`."""
+    :class:`~ix.extension.Review`, a :class:`~ix.extension.Preflight`, a
+    :class:`~ix.extension.StandIn` and :class:`~ix.extension.ModelCalls`."""
 
-    def __init__(self, sessions: Sessions, runtimes: Runtimes, launcher: Launcher) -> None:
+    def __init__(
+        self, config: SessionConfig, sessions: Sessions, runtimes: Runtimes, launcher: Launcher
+    ) -> None:
+        self._config = config
         self._sessions = sessions
         self._runtimes = runtimes
         self._launcher = launcher
 
-    def review(self, options: Mapping[str, Any], around: Surroundings) -> list[Problem]:
+    def review(self, around: Surroundings) -> list[Problem]:
         """A runtime option the runtime does not declare, and a session that leaves its
-        sensors nothing to observe; nothing for options of the wrong shape. ``validate``
-        asks it once for each cell's options."""
-        try:
-            parsed = SessionOptions.model_validate(options)
-        except ValidationError:
-            return []
-        takes = self._runtimes.takes(AGENT_RUNTIME, parsed.runtime)
-        does = self._runtimes.capabilities(AGENT_RUNTIME, parsed.runtime, parsed.runtime_options)
-        undeclared = _undeclared(parsed, takes, around.path)
+        sensors nothing to observe."""
+        config = self._config
+        takes = self._runtimes.takes(AGENT_RUNTIME, config.runtime)
+        does = self._runtimes.capabilities(AGENT_RUNTIME, config.runtime, config.runtime_options)
+        undeclared = _undeclared(config, takes, around.path)
         # A runtime registered here, not a stand-in, whose config is not refused: what it
         # declares (or does not) is what its sessions do.
         answers = (
             takes is not None
             and not undeclared
-            and not self._runtimes.stand_in(AGENT_RUNTIME, parsed.runtime)
+            and not self._runtimes.stand_in(AGENT_RUNTIME, config.runtime)
         )
-        return [*undeclared, *_unobservable(parsed, around, does, answers=answers)]
+        return [*undeclared, *_unobservable(config, around, does, answers=answers)]
 
-    def model_calls(self, options: Mapping[str, Any]) -> int:
-        """One session a round: the ``loop``'s rounds, or one; none on a stand-in. Raises
-        for options that do not parse and for a runtime nothing registered."""
-        parsed = SessionOptions.model_validate(options)
-        if self._runtimes.stand_in(AGENT_RUNTIME, parsed.runtime):
+    def model_calls(self) -> int:
+        """One session a round: the ``loop``'s rounds, or one; none on a stand-in. Raises for a
+        runtime nothing registered."""
+        if self._runtimes.stand_in(AGENT_RUNTIME, self._config.runtime):
             return 0
-        return parsed.loop.rounds if parsed.loop is not None else 1
+        return self._config.loop.rounds if self._config.loop is not None else 1
 
-    def stand_in(self, options: Mapping[str, Any]) -> StoodIn:
+    def stand_in(self) -> StoodIn:
         """The session on ``mock``: what would be the real runtime's config (its
         ``runtime_options`` and ``plugins``) set aside, the rest kept, so the fixtures,
         skills, setup, loop and sensors run as they would."""
-        dropped = [key for key in RUNTIME_CONFIG if options.get(key) not in (None, [], (), {})]
-        kept = {key: value for key, value in options.items() if key not in dropped}
-        notes = (
-            [f"{', '.join(dropped)} set aside: the {STAND_IN} runtime takes none of them"]
-            if dropped
-            else []
+        dropped = [name for name in ("runtime_options", PLUGINS) if getattr(self._config, name)]
+        note = f"{', '.join(dropped)} set aside: the {STAND_IN} runtime takes none of them"
+        return StoodIn(
+            options={"runtime": STAND_IN},
+            without=tuple(dropped),
+            notes=(note,) if dropped else (),
         )
-        return StoodIn(options={**kept, "runtime": STAND_IN}, notes=tuple(notes))
 
-    def requirements(self, options: Mapping[str, Any], *, base: str) -> list[Requirement]:
-        """What a session needs here: options it can carry out, the files they name, its
-        setup program, and its runtime, built, able to play the definition. Nothing while
-        an option holds a placeholder only the trial fills (an environment's binding)."""
-        if any(placeholders(value) for value in options.values()):
-            return []  # told when the trial starts
-        try:
-            parsed = SessionOptions.model_validate(options)
-        except ValidationError as error:
-            return [carried_out(error)]
-        found = [_files_there(parsed, base)]
-        if parsed.setup:
-            setup = startable(parsed.setup[0], base=base)
+    def requirements(self, *, base: str) -> list[Requirement]:
+        """What a session needs here: the files its options name, its setup program, and its
+        runtime, built, able to play the definition. Nothing while an option holds a
+        placeholder only the trial fills (an environment's binding)."""
+        config = self._config
+        if placeholders({name: value for name, value in config if name != "loop"}):
+            return []  # told when the trial starts; the loop's own are the rounds'
+        found = [_files_there(config, base)]
+        if config.setup:
+            setup = startable(config.setup[0], base=base)
             if setup is not None:
                 found.append(setup)
 
         def plays() -> None:
-            definition = _definition("preflight", parsed, base)
+            definition = _definition("preflight", config, base)
             runtime = self._runtimes.build(
-                AGENT_RUNTIME, parsed.runtime, _runtime_config(parsed, base)
+                AGENT_RUNTIME, config.runtime, _runtime_config(config, base)
             )
             runtime.check(definition)
 
         found.append(
             runtime_requirement(
-                f"agent runtime {parsed.runtime!r} builds and can play the session", plays
+                f"agent runtime {config.runtime!r} builds and can play the session", plays
             )
         )
         return found
 
     @asynccontextmanager
-    async def reach(self, name: str, subject: SubjectConfig, *, base: str) -> AsyncIterator[Target]:
+    async def reach(self, name: str, *, base: str) -> AsyncIterator[Target]:
+        config = self._config
         try:
-            options = _options(subject)
-            definition = _definition(name, options, base)
-        except (GnxError, ValidationError) as error:
+            definition = _definition(name, config, base)
+            stand_in = self._runtimes.stand_in(AGENT_RUNTIME, config.runtime)
+        except (GnxError, IxError, ValidationError) as error:
             raise HarnessError("misconfigured", f"{name}: {error}") from error
-        try:
-            stand_in = self._runtimes.stand_in(AGENT_RUNTIME, options.runtime)
-        except IxError as error:
-            raise HarnessError("misconfigured", f"{name}: {error}") from error
-        does = self._runtimes.capabilities(AGENT_RUNTIME, options.runtime, options.runtime_options)
+        does = self._runtimes.capabilities(AGENT_RUNTIME, config.runtime, config.runtime_options)
         workdir = Path(tempfile.mkdtemp(prefix="ix-trial-"))
         try:
-            _seed(workdir, options, base, None if does is None else does.skills_dir)
-            if options.setup:
-                limit = _duration(options.setup_timeout, "setup_timeout")
-                await _setup(self._launcher, options.setup, workdir, limit)
+            _seed(workdir, config, base, None if does is None else does.skills_dir)
+            if config.setup:
+                await _setup(self._launcher, config.setup, workdir, config.setup_timeout)
             session = Session(
                 name=name,
-                runtime=options.runtime,
+                config=config,
                 definition=definition,
                 workdir=workdir,
-                options=options,
                 base=base,
                 simulated=stand_in,
                 runtimes=self._runtimes,
@@ -805,23 +856,25 @@ class AgentSessionSubject:
             shutil.rmtree(workdir, ignore_errors=True)
 
 
-def _collected(workdir: Path, names: Sequence[str] | None, limit: int) -> dict[str, Any]:
-    """``files``: the files ``names`` the agent left in its working directory, as text; one
-    that is not there, is not a file or lies outside the directory is left out, as not
-    written. ``files_too_large``: each it wrote that is larger than ``limit`` bytes, which
-    is not kept, so that a sensor reading it says so rather than reading it as missing."""
+def _collected(
+    workdir: Path, names: Sequence[str], limit: int
+) -> tuple[dict[str, str], tuple[str, ...]]:
+    """The files ``names`` the agent left in its working directory, as text; one that is not
+    there, is not a file or lies outside the directory is left out, as not written. And each it
+    wrote that is larger than ``limit`` bytes, which is not kept, so that a sensor reading it
+    says so rather than reading it as missing."""
     found: dict[str, str] = {}
     large: list[str] = []
     root = workdir.resolve()
-    for name in names or ():
-        file = (workdir / str(name)).resolve()
+    for name in names:
+        file = (workdir / name).resolve()
         if not file.is_relative_to(root) or not file.is_file():
             continue
         if file.stat().st_size > limit:
-            large.append(str(name))
+            large.append(name)
             continue
-        found[str(name)] = file.read_text(encoding="utf-8", errors="replace")
-    return {"files": found, "files_too_large": large}
+        found[name] = file.read_text(encoding="utf-8", errors="replace")
+    return found, tuple(large)
 
 
 def _trace(rounds: Sequence[Round]) -> list[dict[str, Any]]:
@@ -839,50 +892,79 @@ def _trace(rounds: Sequence[Round]) -> list[dict[str, Any]]:
     ]
 
 
+class PromptConfig(Config):
+    """The ``prompt`` probe's options."""
+
+    prompt: Annotated[str, Prompt()] = Field(
+        description="the text put to the agent or the model; a probe file's body"
+    )
+    collect: tuple[str, ...] = Field(
+        default=(),
+        description="files of an agent session's working directory, read back after the session "
+        "and kept in the record for sensors to grade; a model call writes none",
+    )
+    collect_limit: int = Field(
+        default=1_000_000,
+        description="the largest file collected, in bytes; a larger one is not kept, and a sensor "
+        "that reads it gives no reading rather than a failing one",
+    )
+    feedback: Feedback | None = Field(
+        default=None,
+        description="for a test-feedback loop: {function_name, test_cases}, the tests whose "
+        "failures the agent is shown",
+    )
+    mock_response: Annotated[str | None, Prompt()] = Field(
+        default=None,
+        description="what a stand-in runtime (mock) replies to this probe; any other runtime "
+        "ignores it",
+    )
+    timeout: Duration = Field(
+        default=600.0,
+        description="how long one session (every round of it), or one call, may take before the "
+        "trial is the subject's failure (overran)",
+    )
+
+
 class PromptProbe:
     """Puts the probe's prompt to what the subject opened (an agent session, a model call),
     by its ``respondent`` handle, and leaves behind what that left: ``response`` and
     ``usage`` (see :meth:`Session.answer`, and the model call's). The probe's ``timeout``
     bounds the whole of it."""
 
-    def __init__(self, sessions: Sessions) -> None:
+    def __init__(self, config: PromptConfig, sessions: Sessions) -> None:
+        self._config = config
         self._sessions = sessions
 
-    def budget_s(self, options: Mapping[str, Any]) -> float | None:
-        return _limit(options) + BACKSTOP_S
+    def budget_s(self) -> float:
+        return self._config.timeout + BACKSTOP_S
 
-    def stand_in(self, options: Mapping[str, Any]) -> StoodIn:
+    def stand_in(self) -> StoodIn:
         """The probe as it is: a stand-in replies with its ``mock_response``."""
-        if options.get("mock_response") is not None:
-            return StoodIn(options=options)
         note = "no mock_response, so the mock runtime replies with an echo of the prompt"
-        return StoodIn(options=options, notes=(note,))
+        return StoodIn(notes=(note,) if self._config.mock_response is None else ())
 
-    async def apply(
-        self, options: Mapping[str, Any], target: Target, *, seed: int
-    ) -> Mapping[str, Mapping[str, Any]]:
+    async def apply(self, target: Target, *, seed: int) -> Mapping[str, Facet]:
+        config = self._config
         respondent = self._sessions[str(target.facets[RESPONDENT])]
-        limit = _limit(options)
-        deadline = asyncio.timeout(limit)
+        deadline = asyncio.timeout(config.timeout)
         try:
             async with deadline:
-                return await respondent.answer(str(options["prompt"]), options)
+                return await respondent.answer(
+                    Asked(
+                        prompt=config.prompt,
+                        canned=config.mock_response,
+                        feedback=config.feedback,
+                        collect=config.collect,
+                        collect_limit=config.collect_limit,
+                    )
+                )
         except TimeoutError as error:
             if not deadline.expired():
                 raise _owned(error) from error
-            raise SubjectError("overran", f"it ran past its time limit of {limit:g}s") from error
+            message = f"it ran past its time limit of {config.timeout:g}s"
+            raise SubjectError("overran", message) from error
         except Exception as error:
             raise _owned(error) from error
-
-
-def _limit(options: Mapping[str, Any]) -> float:
-    """How long one session (every round of it), or one call, may take: the probe's
-    ``timeout``. Raises :class:`HarnessError` (``option``) for one a cell filled with what
-    is not a duration."""
-    try:
-        return duration_of(options, "timeout")
-    except ValueError as error:
-        raise HarnessError("option", str(error)) from error
 
 
 async def released(runtime: object) -> None:

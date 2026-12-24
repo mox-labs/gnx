@@ -21,7 +21,7 @@ from cosmic_ray.mutating import mutate_code
 from cosmic_ray.plugins import get_operator
 from ix.composition import Root
 from ix.composition.settings import IxSettings
-from ix.extension import MUTANT_SOURCE, MutantSource
+from ix.extension import GENRE, MUTANT_SOURCE, MutantSource
 
 import ix_cosmic_ray
 from ix_cosmic_ray import TYPE_URL, build, register
@@ -156,7 +156,7 @@ def _suite(tmp_path: Path) -> Path:
         "genre": "mutation-score",
         "subjects": {
             "suite": {
-                "kind": "test-suite",
+                "type": "test-suite",
                 "root": "../tree",
                 "command": [
                     sys.executable,
@@ -183,7 +183,7 @@ def test_ix_samples_with_it_and_runs_what_it_made(tmp_path: Path) -> None:
     cosmic-ray's, recorded with cosmic-ray's version, and a run of it kills what the tests
     assert."""
     registry = matrix.default_registry(
-        points={*matrix.MATRIX_POINTS, *ix.extension.POINTS.values(), MUTANT_SOURCE}
+        points={*matrix.MATRIX_POINTS, *ix.extension.POINTS.values(), GENRE, MUTANT_SOURCE}
     )
     assert (MUTANT_SOURCE, TYPE_URL) in registry
     settings = matrix.Config[IxSettings](client=IxSettings(), matrix=matrix.MatrixConfig())

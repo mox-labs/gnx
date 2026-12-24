@@ -25,8 +25,9 @@ import re
 import shlex
 import shutil
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Annotated
 
+from gnx.config import Config
 from pydantic import Field
 
 from ix.adapters._out.fuzz.campaigns import (
@@ -38,13 +39,21 @@ from ix.adapters._out.fuzz.campaigns import (
     record,
     scratch,
 )
-from ix.adapters._out.options import Duration, Options
 from ix.adapters._out.processes import run_to_end, startable
-from ix.extension import Counterexample, HarnessError, Requirement
+from ix.extension import (
+    Campaign,
+    Command,
+    Counterexample,
+    Duration,
+    Files,
+    HarnessError,
+    LeftOut,
+    Requirement,
+    Within,
+    placeholders,
+)
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
-
     from ix.extension import Launcher, Target
 
 #: Where the inputs that broke a target are kept, in ``cwd``.
@@ -57,17 +66,37 @@ _SUMMARY = re.compile(r"^SUMMARY: (.+)$", re.MULTILINE)
 _EXCEPTION = re.compile(r"=== Uncaught Python exception: ===\s*\n(.+)")
 
 
-class FuzzTargetConfig(Options):
+class FuzzTargetConfig(Config):
     """The ``fuzz-target`` probe's options."""
 
-    #: The target, as it is started: the built program, or ``[.venv/bin/python, fuzz_x.py]``.
-    command: tuple[str, ...] = Field(min_length=1)
-    cwd: str = "."
-    #: A folder of inputs each campaign starts from; none when left out.
-    corpus: str | None = None
-    #: How many inputs one campaign tries.
-    runs: int = Field(default=100_000, ge=1)
-    timeout: Duration = 600.0
+    command: Annotated[Command, Within("cwd")] = Field(
+        description="the target and its arguments: [./fuzz_parse], [.venv/bin/python, "
+        "fuzz_x.py]; the program, and each file an argument names, relative to cwd, are digested "
+        "as what was tested. For cargo-fuzz, the binary `cargo fuzz build` leaves. ix adds a "
+        "corpus, -seed, -runs, -artifact_prefix and -print_final_stats"
+    )
+    cwd: str = Field(
+        default=".",
+        description="the directory the command's files are relative to, itself relative to the "
+        "experiment; an input that breaks the target is kept there, under .ix/artifacts",
+    )
+    corpus: Annotated[str | None, Files(), LeftOut("each campaign starts from no input")] = Field(
+        default=None,
+        description="a folder of inputs each campaign starts from, relative to the experiment; "
+        "copied, and never written",
+    )
+    runs: int = Field(
+        default=100_000,
+        ge=1,
+        description="the campaign's effort: how many inputs it tries. Counted and not timed on "
+        "purpose: a campaign limited by time (-max_total_time in command) tries more on a faster "
+        "machine",
+    )
+    timeout: Duration = Field(
+        default=600.0,
+        description="how long the campaign may take, the replay of what it finds included; one "
+        "that runs past it was not carried out (timeout)",
+    )
 
     def on(self, given: Path, *flags: str) -> list[str]:
         """The command on ``given``, a corpus or one input, with each file it names from
@@ -83,14 +112,15 @@ class FuzzTargetProbe:
     """One libFuzzer run: see the module docstring. A :class:`~ix.extension.Preflight`: the
     target can be started here, and its seed corpus is there."""
 
-    def __init__(self, launcher: Launcher) -> None:
+    def __init__(self, config: FuzzTargetConfig, launcher: Launcher) -> None:
+        self._config = config
         self._launcher = launcher
 
-    def requirements(self, options: Mapping[str, Any], *, base: str) -> list[Requirement]:
-        config = FuzzTargetConfig.model_validate(options)
+    def requirements(self, *, base: str) -> list[Requirement]:
+        config = self._config
         found = startable(config.command[0], base=base, cwd=config.cwd)
         needs = [] if found is None else [found]
-        if config.corpus is not None:
+        if config.corpus is not None and not placeholders(config.corpus):
             there = Path(base, config.corpus).is_dir()
             needs.append(
                 Requirement(
@@ -105,19 +135,15 @@ class FuzzTargetProbe:
             )
         return needs
 
-    def budget_s(self, options: Mapping[str, Any]) -> float | None:
-        return FuzzTargetConfig.model_validate(options).timeout + BACKSTOP_S
+    def budget_s(self) -> float:
+        return self._config.timeout + BACKSTOP_S
 
-    async def apply(
-        self, options: Mapping[str, Any], target: Target, *, seed: int
-    ) -> Mapping[str, Mapping[str, Any]]:
-        config = FuzzTargetConfig.model_validate(options)
-        async with limited(config.timeout):
-            return await self._campaign(config, campaign_seed(seed))
+    async def apply(self, target: Target, *, seed: int) -> dict[str, Campaign]:
+        async with limited(self._config.timeout):
+            return await self._campaign(campaign_seed(seed))
 
-    async def _campaign(
-        self, config: FuzzTargetConfig, seed: int
-    ) -> Mapping[str, Mapping[str, Any]]:
+    async def _campaign(self, seed: int) -> dict[str, Campaign]:
+        config = self._config
         with scratch(seed) as (own, env):
             corpus, broke = own / "corpus", own / "broke"
             broke.mkdir()

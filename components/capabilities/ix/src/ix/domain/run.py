@@ -108,7 +108,7 @@ class Interaction(Stored):
     duration_ns: int
     #: What the probe left behind, by the facet it offers (``load``, ``response``).
     observations: dict[str, dict[str, Any]] = {}
-    #: What each sensor that watched the subject during the probe saw, by sensor kind.
+    #: What each sensor that watched the subject during the probe saw, by its type URL.
     watched: dict[str, dict[str, Any]] = {}
     #: Set when the trial could not be carried out. A failed trial is a row, never a gap.
     failure: Failure | None = None
@@ -127,7 +127,7 @@ class Reading(Stored):
     seq: int
     subject: str
     role: str
-    #: The type URL of the sensor's kind.
+    #: The sensor's type URL.
     sensor: str
     metric: str
     shape: Shape
@@ -254,7 +254,7 @@ class RunManifest(Stored):
 class Target(Stored):
     """What reaching a subject yields: how to address it. Descriptors, never live handles.
 
-    ``facets`` holds what the subject's kind offers (``url``, ``pid``, ``headers``, or the
+    ``facets`` holds what the subject offers (``url``, ``pid``, ``headers``, or the
     handle of an agent session). ``simulated`` is true when a stand-in answers for the
     subject (a mock runtime): the trial then measures the harness, never the subject.
     """

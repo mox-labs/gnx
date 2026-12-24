@@ -1,7 +1,7 @@
 """Validation: every problem with an experiment, found in one pass, nothing run.
 
 :func:`parse` turns a file's data into an :class:`Experiment` or the problems that stop it.
-:func:`check` holds a loaded experiment against its genre, the kinds it names and its
+:func:`check` holds a loaded experiment against its genre, the types it names and its
 probes. Both report everything they find; neither raises on a wrong experiment.
 
 One rule here is not a genre's to relax: **a model-judged metric never decides.** Whether a
@@ -23,27 +23,28 @@ from pydantic import ValidationError
 
 from ix.domain import schema
 from ix.domain.analysis import ANALYSES, MIN_BLOCKS, analysis_unsupported, observes
+from ix.domain.config import NOTE_PREFIX, Prompt, marked
 from ix.domain.design import (
     assign_roles,
-    kind_uses,
-    missing_adapters,
+    entries,
+    in_use,
     resolve,
     select_sensors,
+    unknown_types,
 )
 from ix.domain.experiment import ESTIMATORS, STATISTICS, Experiment, default_estimator
 from ix.domain.genre import CONTROL
 from ix.domain.intervals import MEDIAN_MIN
-from ix.domain.kind import NOTE_PREFIX, binding_names
 from ix.domain.placeholders import escapes, placeholders
 from ix.domain.problem import Validation, from_validation_error, problem
 
 if TYPE_CHECKING:
     from gnx.problems import Problem
 
-    from ix.domain.design import Design, Instruments, KindUse
+    from ix.domain.design import Design, Entry, Instruments
     from ix.domain.experiment import Guardrail, Margin, MetricRef, ProbeSet, Threshold
     from ix.domain.genre import Genre, Genres
-    from ix.domain.kind import Kinds, Metric
+    from ix.domain.types import AdapterType, Metric, Types
 
 _MUST_SET_FIX = {
     "rationale": "rationale: <why you expect it, in a sentence>",
@@ -83,6 +84,8 @@ class Checked:
     warnings: tuple[Problem, ...]
     genre: Genre | None
     design: Design | None
+    #: Every entry of a known type, its options read as each of its trials will have them.
+    entries: tuple[Entry, ...] = ()
 
     @property
     def valid(self) -> bool:
@@ -248,40 +251,37 @@ def _guardrail_forms(experiment: Experiment, genre: Genre) -> list[Problem]:
     ]
 
 
-def _fit(experiment: Experiment, kinds: Kinds, probes: ProbeSet | None) -> list[Problem]:
-    """A probe kind must be offered what it needs by every subject's kind."""
+def _fit(experiment: Experiment, types: Types, probes: ProbeSet | None) -> list[Problem]:
+    """A probe must be offered what it needs by every subject."""
     if probes is None:
         return []
     problems: list[Problem] = []
     inline = bool(experiment.probes)
     reported: set[tuple[str, str]] = set()
     for index, probe in enumerate(probes.probes):
-        probe_kind = kinds.get("probe", probe.type)
-        if probe_kind is None:
+        applied = types.get("probe", probe.type)
+        if applied is None:
             continue
+        needs = set(applied.spec.needs)
         for name, subject in experiment.subjects.items():
-            subject_kind = kinds.get("subject", subject.type)
-            if subject_kind is None:
+            reached = types.get("subject", subject.type)
+            if reached is None:
                 continue
-            lacking = sorted(set(probe_kind.needs) - set(subject_kind.offers))
+            lacking = sorted(needs - set(reached.spec.offers))
             if not lacking or (probe.type, name) in reported:
                 continue
             reported.add((probe.type, name))
-            fitting = [
-                schema.short(kind.name)
-                for kind in kinds.of("subject")
-                if set(probe_kind.needs) <= set(kind.offers)
-            ]
+            fitting = [one.label for one in types.of("subject") if needs <= set(one.spec.offers)]
+            offered = ", ".join(reached.spec.offers) or "nothing"
             problems.append(
                 problem(
                     f"probes.{index}.type" if inline else "probes",
-                    kind="kind_unfit",
-                    message=f"probe kind {probe.type} needs {', '.join(lacking)} and subject "
-                    f"{name} (kind {subject.type}) offers "
-                    f"{', '.join(subject_kind.offers) or 'nothing'}",
-                    fix=f"apply {probe.type} to a subject of kind "
-                    f"{' or '.join(fitting) or '(none installed)'}, or use a probe kind that "
-                    f"needs only {', '.join(subject_kind.offers) or 'nothing'}",
+                    kind="type_unfit",
+                    message=f"probe {probe.type} needs {', '.join(lacking)} and subject {name} "
+                    f"({subject.type}) offers {offered}",
+                    fix=f"apply {probe.type} to a subject of type "
+                    f"{' or '.join(fitting) or '(none installed)'}, or use a probe that needs "
+                    f"only {offered}",
                     allowed=fitting,
                     got=subject.type,
                 )
@@ -724,63 +724,72 @@ def _unfilled(path: str, value: Any, filled: Collection[str], whose: str) -> lis
     return warnings
 
 
+def _services(options: Mapping[str, Any]) -> tuple[str, ...] | None:
+    """The services an environment's options name: the keys of a ``services`` mapping or the
+    items of a list; None when they name none, so which services come up is known only once
+    they are up (a compose file's every service)."""
+    named = options.get("services")
+    return tuple(map(str, named)) if isinstance(named, Mapping | list | tuple) and named else None
+
+
 def _placeholders(
-    experiment: Experiment, kinds: Kinds, probes: ProbeSet | None
+    experiment: Experiment, types: Types, probes: ProbeSet | None
 ) -> tuple[list[Problem], list[Problem]]:
     """Each ``{name}`` must be bound to what a trial fills it with. A subject's options are
-    filled with the cell's levels: a factor, or a placeholder the option's kind says the
-    adapter fills itself (``binds``). A probe's options, inline or from a file, are filled
-    with the cell's levels, the options of the subject it is applied to and the facets that
-    subject offers: a factor, an option every subject sets, or a facet every subject's kind
-    offers. A facet that is also an option of the kind (a process's ``url``) is offered only
-    when the option is set, so it binds only as that option. Both are also filled with what
-    the environment binds each service with (``{db.url}``).
+    filled with the cell's levels: a factor, or a placeholder the option's adapter fills
+    itself (:class:`~ix.domain.config.Prompt`). A probe's options, inline or from a file, are
+    filled with the cell's levels, the options of the subject it is applied to and the facets
+    that subject offers: a factor, an option every subject sets, or a facet every subject
+    offers. A facet that is also an option of the subject's (a process's ``url``) is offered
+    only when the option is set, so it binds only as that option. Both are also filled with
+    what the environment binds each service with (``{db.url}``).
 
-    The problems, and the warnings: in an option its kind declares prompt text (``text``),
-    a name nothing fills is sent as written, and is a warning. A name a probe's option
-    takes from some subjects and not others is a problem there too, doubled or not: the
-    subjects would be put different prompts. Nothing fills a sensor's options, so each
-    ``{name}`` in a sensor's prompt text (a judge's ``rubric``) is sent as written, and is
-    a warning. Nothing fills an environment's options either, nor a sensor's other options,
-    nor un-doubles an escape in them: a ``{name}`` there that a trial fills elsewhere, and
-    every ``{{name}}``, is sent as written, and is a warning."""
+    The problems, and the warnings: in prompt text, a name nothing fills is sent as written,
+    and is a warning. A name a probe's option takes from some subjects and not others is a
+    problem there too, doubled or not: the subjects would be put different prompts. Nothing
+    fills a sensor's options, so each ``{name}`` in a sensor's prompt text (a judge's
+    ``rubric``) is sent as written, and is a warning. Nothing fills an environment's options
+    either, nor a sensor's other options, nor un-doubles an escape in them: a ``{name}`` there
+    that a trial fills elsewhere, and every ``{{name}}``, is sent as written, and is a
+    warning."""
+
+    def prompt(of: AdapterType[Any] | None, key: str) -> Prompt | None:
+        field = None if of is None else of.config.model_fields.get(key)
+        return None if field is None else marked(field, Prompt)
+
     factors = sorted(experiment.factors)
     environment = experiment.environment
-    declared = kinds.get("environment", environment.type)
-    services = binding_names(declared, environment.options)
+    brought_up = types.get("environment", environment.type)
+    keys = () if brought_up is None else brought_up.spec.service_keys
+    services = _services(environment.options) if keys else ()
 
     def served(bound: Sequence[str], value: Any) -> list[str]:
         """``bound`` and what the environment binds its services with: each service its
         options name, or, for one that names none (a compose file's every service), any
-        ``<service>.<key>`` with one of its kind's ``service_keys``, checked once it is up."""
-        found = {*bound, *(services or ())}
-        if services is None and declared is not None:
-            found |= {
-                name
-                for name in placeholders(value)
-                if "." in name and name.rpartition(".")[2] in declared.service_keys
-            }
-        return sorted(found)
+        ``<service>.<key>`` with one of its ``service_keys``, checked once it is up."""
+        named = {f"{service}.{key}" for service in services or () for key in keys}
+        if services is None:
+            named = {n for n in placeholders(value) if "." in n and n.rpartition(".")[2] in keys}
+        return sorted({*bound, *named})
 
     problems: list[Problem] = []
     warnings: list[Problem] = []
     shared: list[set[str]] = []
     for name, subject in experiment.subjects.items():
-        kind = kinds.get("subject", subject.type)
-        facets = set(kind.offers) - set(kind.options) if kind else set()
+        of = types.get("subject", subject.type)
+        facets = set(of.spec.offers) - set(of.options) if of else set()
         shared.append(set(subject.options) | facets)
         for key, value in subject.options.items():
             if key.startswith(NOTE_PREFIX):
                 continue
-            option = kind.options.get(key) if kind else None
-            binds = served(sorted({*factors, *(option.binds if option else ())}), value)
+            text = prompt(of, key)
             found, cautions = _unbound(
                 f"subjects.{name}.{key}",
                 value,
-                binds,
+                served([*factors, *(text.fills if text else ())], value),
                 "declare factors: {{{name}: [...]}}, or name a service the environment binds "
                 "({{<service>.url}})",
-                text=option is not None and option.text,
+                text=text is not None,
             )
             problems += found
             warnings += cautions
@@ -788,29 +797,27 @@ def _placeholders(
     somewhere = set(factors) | (set.union(*shared) if shared else set())
     inline = bool(experiment.probes)
     for index, probe in enumerate(probes.probes if probes else ()):
-        probe_kind = kinds.get("probe", probe.type)
+        applied = types.get("probe", probe.type)
         for key, value in probe.options.items():
-            option = probe_kind.options.get(key) if probe_kind else None
             found, cautions = _unbound(
                 f"probes.{index if inline else probe.id}.{key}",
                 value,
                 served(bound, value),
                 "declare factors: {{{name}: [...]}}, set {name!r} on every subject, or name a "
                 "service the environment binds ({{<service>.url}})",
-                text=option is not None and option.text,
+                text=prompt(applied, key) is not None,
                 filled_somewhere=somewhere,
             )
             problems += found
             warnings += cautions
-    filled = {*somewhere, *(services or ())}
+    filled = {*somewhere, *(f"{service}.{key}" for service in services or () for key in keys)}
     for key, value in environment.options.items():
         if not key.startswith(NOTE_PREFIX):
             warnings += _unfilled(f"environment.{key}", value, filled, "an environment's")
     for index, sensor in enumerate(experiment.sensors):
-        sensor_kind = kinds.get("sensor", sensor.type)
+        reading = types.get("sensor", sensor.type)
         for key, value in sensor.options.items():
-            option = sensor_kind.options.get(key) if sensor_kind else None
-            if option is None or not option.text:
+            if prompt(reading, key) is None:
                 if not key.startswith(NOTE_PREFIX):
                     warnings += _unfilled(f"sensors.{index}.{key}", value, filled, "a sensor's")
                 continue
@@ -826,7 +833,7 @@ def _placeholders(
 
 
 def _probes(
-    experiment: Experiment, probes: ProbeSet | None, kinds: Kinds, instruments: Instruments
+    experiment: Experiment, probes: ProbeSet | None, types: Types, instruments: Instruments
 ) -> list[Problem]:
     if probes is None:
         return []  # the source could not be read; its own problem says why
@@ -854,14 +861,14 @@ def _probes(
         {
             key
             for sensor in instruments.sensors
-            if (kind := kinds.get("sensor", sensor.type)) is not None
-            for key in kind.truth
+            if (reading := types.get("sensor", sensor.type)) is not None
+            for key in reading.spec.truth
         }
     )
     inline = bool(experiment.probes)
     for index, probe in enumerate(probes.probes):
-        declared = kinds.get("probe", probe.type)
-        options = declared.options if declared is not None else {}
+        applied = types.get("probe", probe.type)
+        options = applied.options if applied is not None else ()
         for key in probe.truth:
             if key in read or key.startswith(NOTE_PREFIX):
                 continue
@@ -885,7 +892,7 @@ def _probes(
 
 
 def _misplaced_option(path: str, key: str, value: Any, *, inline: bool) -> Problem:
-    """A truth key no sensor reads that is an option of the probe's kind: written where the
+    """A truth key no sensor reads that is an option of the probe's: written where the
     probe reads truth, so the probe never sees it."""
     shown = json.dumps(value) if isinstance(value, str) else "..."
     if inline:
@@ -893,12 +900,12 @@ def _misplaced_option(path: str, key: str, value: Any, *, inline: bool) -> Probl
     else:
         where = (
             f"write it under `options:` in the probe file's frontmatter (`options: {{{key}: "
-            f"{shown}}}`); every other frontmatter key but id, kind and options is truth"
+            f"{shown}}}`); every other frontmatter key but id, type and options is truth"
         )
     return problem(
         path,
         kind="truth_unclaimed",
-        message=f"{key!r} is an option of the probe's kind, written where the probe reads "
+        message=f"{key!r} is an option of the probe's type, written where the probe reads "
         "truth: no sensor reads it there and the probe never sees it",
         fix=where,
         got=key,
@@ -937,48 +944,22 @@ def _parity(experiment: Experiment, control: str | None) -> list[Problem]:
     return warnings
 
 
-def _unimplemented(where: str, kind: str, kinds: Kinds) -> Problem:
-    """The warning for a kind in use that has no adapter here, or one that cannot be built."""
-    named = f"{schema.family_of(kind) or 'kind'} kind {schema.short(kind)}"
-    unable = "the experiment can be checked, planned and registered, and `ix run` would refuse it"
-    broken = kinds.unbuildable.get(kind)
-    if broken is not None:
-        return problem(
-            where,
-            kind="kind_unimplemented",
-            message=f"the adapter for {named} cannot be built here ({broken}): {unable}",
-            fix="fix or uninstall the extension that registered it; `ix kinds` lists every "
-            "adapter that cannot be built, with why",
-            got=schema.short(kind),
-        )
-    elsewhere = (
-        f"; an extension failed to load and may be the one that registers it "
-        f"({'; '.join(kinds.quarantined)}): `matrix catalog` shows why"
-        if kinds.quarantined
-        else ""
-    )
-    return problem(
-        where,
-        kind="kind_unimplemented",
-        message=f"this ix has no adapter for {named}: {unable}",
-        fix="use a kind `ix kinds` marks runnable, or run it where an adapter for "
-        f"{schema.short(kind)} is installed{elsewhere}",
-        got=schema.short(kind),
-    )
-
-
-def _unrunnable(
-    experiment: Experiment,
-    design: Design,
-    probes: ProbeSet,
-    adapters: frozenset[str],
-    kinds: Kinds,
-) -> list[Problem]:
-    """A warning for each kind in use with no adapter here, or one that cannot be built, and
-    for an analysis this ix does not have."""
+def _unrunnable(design: Design, entries: Sequence[Entry], types: Types) -> list[Problem]:
+    """A warning for each type in use whose adapter cannot be built here, and for an analysis
+    this ix does not have."""
     warnings = [
-        _unimplemented(where, kind, kinds)
-        for where, kind in missing_adapters(experiment, design, probes, adapters)
+        problem(
+            where,
+            kind="adapter_unbuildable",
+            message=f"the adapter for {schema.short(name)} cannot be built here "
+            f"({types.unusable[name]}): the experiment can be checked, planned and registered, "
+            "and `ix run` would refuse it",
+            fix="fix or uninstall the extension that registered it; `ix types` lists every "
+            "adapter that cannot be used here, with why",
+            got=schema.short(name),
+        )
+        for name, where in in_use(entries).items()
+        if name in types.unusable
     ]
     unsupported = analysis_unsupported(design.analysis)
     if unsupported is not None:
@@ -995,9 +976,9 @@ def _unrunnable(
     return warnings
 
 
-def _refused(experiment: Experiment, genres: Genres, kinds: Kinds) -> list[Problem]:
-    """A warning for each genre file and kind file that was refused, but the genre the
-    experiment names (a problem already says why)."""
+def _refused(experiment: Experiment, genres: Genres, types: Types) -> list[Problem]:
+    """A warning for each genre file that was refused, but the genre the experiment names (a
+    problem already says why), and for each extension that did not load."""
     used = schema.url("genre", experiment.genre)
     warnings = [
         problem(
@@ -1014,13 +995,11 @@ def _refused(experiment: Experiment, genres: Genres, kinds: Kinds) -> list[Probl
     warnings += [
         problem(
             "",
-            kind="kind_rejected",
-            message=f"kind file {name} was refused ({len(refused)} problem(s)) and is not among "
-            "the kinds",
-            fix="`ix kinds` shows why",
-            source=refused[0].source,
+            kind="extension_refused",
+            message=f"extension {said} did not load, so what it registers is not here",
+            fix="fix or uninstall it; `matrix catalog` lists each with why",
         )
-        for name, refused in kinds.rejected.items()
+        for said in types.quarantined
     ]
     return warnings
 
@@ -1028,34 +1007,29 @@ def _refused(experiment: Experiment, genres: Genres, kinds: Kinds) -> list[Probl
 def _in_flight(
     experiment: Experiment,
     genre: Genre | None,
-    uses: Sequence[KindUse],
+    entries: Sequence[Entry],
     instruments: Instruments,
-    kinds: Kinds,
 ) -> tuple[list[Problem], list[Problem]]:
-    """Whether the trials may overlap at the width written: a problem naming every kind in
+    """Whether the trials may overlap at the width written: a problem naming every type in
     use whose ``overlap`` is ``forbidden``, every deciding metric that is ``contended`` and
     a genre that forbids overlap; and a warning naming each contended metric only
     reported."""
     width = experiment.trials_in_flight
     if width <= 1:
         return [], []
-    used: dict[str, str] = {}
-    for use in uses:
-        used.setdefault(use.kind.name, use.path)
-    for selected in instruments.sensors:
-        used.setdefault(selected.type, "sensors")
+    used = {entry.of.name: entry for entry in reversed(entries)}
     blocking = [
         (
             (
-                f"{declared.family} kind {declared.label} ({used[name]})"
-                if declared.family != "sensor"
-                else f"sensor {declared.label}"
+                f"sensor {of.label}"
+                if of.port == "sensor"
+                else f"{of.port} {of.label} ({entry.where})"
             )
             + " forbids overlap",
-            declared.label,
+            of.label,
         )
-        for name in used
-        if (declared := kinds.kinds.get(name)) is not None and declared.overlap == "forbidden"
+        for entry in reversed(used.values())
+        if (of := entry.of).spec.overlap == "forbidden"
     ]
     deciding = [("primary", experiment.primary.metric)] if experiment.primary else []
     deciding += [
@@ -1080,8 +1054,8 @@ def _in_flight(
                 "what is measured: " + "; ".join(said for said, _ in blocking),
                 fix="trials_in_flight: 1 (blocked by "
                 + ", ".join(dict.fromkeys(name for _, name in blocking))
-                + "); or use only kinds that allow overlap, decide on uncontended metrics, "
-                "in a genre that allows it (`ix kinds` gives each kind's overlap)",
+                + "); or use only types that allow overlap, decide on uncontended metrics, "
+                "in a genre that allows it (`ix types` gives each one's overlap)",
                 got=width,
             )
         )
@@ -1103,18 +1077,10 @@ def _in_flight(
     return problems, warnings
 
 
-def check(
-    experiment: Experiment,
-    genres: Genres,
-    kinds: Kinds,
-    probes: ProbeSet | None,
-    *,
-    adapters: frozenset[str] | None = None,
-) -> Checked:
+def check(experiment: Experiment, genres: Genres, types: Types, probes: ProbeSet | None) -> Checked:
     """Every problem with a loaded experiment. ``probes`` is None when they could not be
-    read (the caller reports why). ``adapters`` is the kinds (type URLs) a run could carry
-    out here; a kind in use that is not among them is a warning, since the experiment is
-    still a valid declaration."""
+    read (the caller reports why). A type in use whose adapter cannot be built here is a
+    warning, since the experiment is still a valid declaration."""
     genre, problems = _genre(experiment, genres)
     control: str | None = None
     roles_fit = False
@@ -1124,35 +1090,37 @@ def check(
         problems += role_problems
         problems += _against_genre(experiment, genre)
 
-    uses, kind_problems = kind_uses(experiment, kinds, probes)
-    problems += kind_problems
-    problems += _fit(experiment, kinds, probes)
-    instruments = select_sensors(experiment, kinds, probes)
+    problems += unknown_types(experiment, types, probes)
+    instruments = select_sensors(experiment, types, probes)
+    found = entries(experiment, types, probes, instruments.sensors)
+    problems += [one for entry in found for one in entry.problems if entry.where != "sensors"]
+    problems += _fit(experiment, types, probes)
     problems += instruments.problems
-    overlapping, contended = _in_flight(experiment, genre, uses, instruments, kinds)
+    overlapping, contended = _in_flight(experiment, genre, found, instruments)
     problems += overlapping
     problems += _decision(experiment, genre, instruments, probes)
-    unbound, unfilled = _placeholders(experiment, kinds, probes)
+    unbound, unfilled = _placeholders(experiment, types, probes)
     problems += unbound
-    problems += _probes(experiment, probes, kinds, instruments)
+    problems += _probes(experiment, probes, types, instruments)
 
     design = (
-        resolve(experiment, genre, kinds, probes, instruments=instruments)
+        resolve(experiment, genre, types, instruments, found)
         if genre is not None and roles_fit
         else None
     )
     warnings = _parity(experiment, control if genre and genre.role(CONTROL) else None)
     # Said of a valid experiment only: an invalid one cannot run for reasons already given.
-    if not problems and design is not None and probes is not None and adapters is not None:
-        warnings += _unrunnable(experiment, design, probes, adapters, kinds)
+    if not problems and design is not None:
+        warnings += _unrunnable(design, found, types)
     warnings += unfilled
     warnings += contended
-    warnings += _refused(experiment, genres, kinds)
+    warnings += _refused(experiment, genres, types)
     return Checked(
         problems=tuple(problems),
         warnings=tuple(warnings),
         genre=genre,
         design=design if not problems else None,
+        entries=found,
     )
 
 

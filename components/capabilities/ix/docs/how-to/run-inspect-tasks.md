@@ -143,5 +143,5 @@ scored and not lost.
 - **Spans stay in Inspect's process**, so an `evaluator` that reads them (`ToolCorrectness`,
   `TrajectoryMatch`) is refused on an `inspect` subject. `tool-usage` reads the calls instead.
 
-Next: [kinds](../reference/kinds.md) for every option, [evaluating an agent](evaluate-an-agent.md) for
+Next: [types](../reference/types.md) for every option, [evaluating an agent](evaluate-an-agent.md) for
 an agent that is not an Inspect task, and `ix --skill -r inspect`.
