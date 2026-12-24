@@ -36,8 +36,12 @@ EXAMPLE_DIGESTS = {
     "examples/delay-server/slower.yaml": (
         "57c1630a6e6405dc2c28ad79f7007b0156197963589f86bcaa91f2b8534bf455"
     ),
+    "examples/fuzz-function": "332d5d5bb4cc0ce625c3fc7b4341cacbceaf7d0a1acbd5401c45456bb8aeacab",
     "examples/harness-integrity": (
         "29513f7473033df3edb9483cc4d5436f49f8807c4624a71c43dc7af38becf836"
+    ),
+    "examples/inspect-solvers": (
+        "76d070bf2af6f82ba668dfb96139083d86c0393f7e95a549d1086c0177e8c9f7"
     ),
     "examples/proxy-streaming": (
         "a0bec4fc751de2091854cf079cd6204e9f2b680e27fd5f32c60f2edab97afb70"
@@ -57,6 +61,9 @@ GENRE_EXAMPLE_DIGESTS = {
     "characterize": "770279a7e335ec7807d38da4a76daac280e20bcfbd583c382874181cfcb07cd7",
     "regress": "fd2e8b29a9f0057c3cb0152ef691a5026ad4f5fccafcc74e43d56973976db5f0",
     "check": "36a7793c9aca0e734c3aee4bc3201e82abee050dd4d392875f997f5fe9fc1bb2",
+    "mutation-score": "ea2ec175ba3bbc34ce01f2bdd6aaa50f944f74654b83363dbed26cc10ae3b57d",
+    "mutation-regress": "e38c7c956e7991bc43ab3e01329787323b281a7f61022b4eeedd1ef818de0069",
+    "fuzz": "6e52c790e100924d894c06fe653c3188d6ac56449411153f6bc019a83a82715f",
 }
 
 #: The registered form of examples/delay-server/slower.yaml, whole: every key the form
@@ -107,7 +114,7 @@ def test_each_example_plans_to_its_pinned_digest(example: str) -> None:
     assert ix.plan(PACKAGE / example).digest == EXAMPLE_DIGESTS[example]
 
 
-@pytest.mark.parametrize("genre", sorted(GENRE_EXAMPLE_DIGESTS))
+@pytest.mark.parametrize("genre", sorted(EXAMPLES))
 def test_each_genres_skill_example_plans_to_its_pinned_digest(genre: str, tmp_path: Path) -> None:
     (tmp_path / "experiment.yaml").write_text(EXAMPLES[genre])
     assert ix.plan(tmp_path).digest == GENRE_EXAMPLE_DIGESTS[genre]
