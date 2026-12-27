@@ -6,4 +6,8 @@
 # matches no finding fails too, and is removed. Accept only what has no fix inside the declared
 # ranges, and say what would fix it. CONTRIBUTING.md, "Known vulnerabilities", has the rule.
 #
-# No vulnerability is accepted at present.
+[[accept]]
+id = "GHSA-rr9w-vmjp-9cg9"
+package = "pillow"
+reason = "No fixed release: the advisory covers every version to 13.0.0, the latest. The flaw is in ImageMath, which nothing we lock but Pillow itself calls. Pillow comes only with recon's documents extra, through pdfplumber and python-pptx. A Pillow release past 13.0.0 that fixes it removes this entry."
+expires = 2027-01-26
