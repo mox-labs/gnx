@@ -157,7 +157,7 @@ def register(registry):
 ENTRY_POINT = """\
 # One line per point the extension registers at, named <its top-level package>.<point>:
 # a session loads only what declares its points.
-[project.entry-points."matrix.extensions"]
+[project.entry-points."gnx.extensions"]
 "acme.component" = "acme.matrix_extension:register"
 """
 
@@ -270,8 +270,10 @@ def _install(version: str) -> str:
 
 {_fence("bash", commands)}
 
-matrix is part of `{DISTRIBUTION}`, with every runtime it ships (`claude-sdk`, `pydantic-ai`,
-`hardline`) and its OpenTelemetry export. There are no extras."""
+matrix is part of `{DISTRIBUTION}`, with the `pydantic-ai`, `hardline` and `mock` runtimes and
+its OpenTelemetry export. The `claude-sdk` runtime needs one extra, `{DISTRIBUTION}[claude]`
+(`uv tool install "{DISTRIBUTION}[claude]"`, or `uvx --from "{DISTRIBUTION}[claude]" matrix ...`):
+without it `matrix check` fails a config that names the runtime, and its `fix` is that line."""
 
 
 def _first_run() -> str:
@@ -957,7 +959,7 @@ component becomes a type that config can name.
 
 ## Write and register a component
 
-Declare an entry point in the `matrix.extensions` group in the package's `pyproject.toml`:
+Declare an entry point in the `gnx.extensions` group in the package's `pyproject.toml`:
 
 {_fence("toml", ENTRY_POINT)}
 
@@ -991,10 +993,10 @@ type, config}}` entry whose `type` is its type URL) and run `matrix check`.
 
 {_fence("bash", LIBRARY)}
 
-`import matrix` then works as in the examples. Each runtime's package (the Claude Agent SDK,
-pydantic-ai, hardline) and the OpenTelemetry SDK with its OTLP/HTTP exporter are installed
-with it and imported only when what uses them is built (hardline's types also when a registry
-that reads payload types loads).
+`import matrix` then works as in the examples. pydantic-ai, hardline and the OpenTelemetry SDK
+with its OTLP/HTTP exporter are installed with it and imported only when what uses them is
+built (hardline's types also when a registry that reads payload types loads). The Claude
+Agent SDK is the `claude` extra: `gnx-sdk[claude]`.
 """
 
 

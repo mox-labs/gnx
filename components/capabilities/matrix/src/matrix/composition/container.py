@@ -533,7 +533,11 @@ def _problems_of(error: MatrixError, where: str, entry: ComponentConfig) -> list
 #: An entry point's name is a point the extension registers at or declares, and its value the
 #: extension's ``register(registry)``: an extension at three points has three entry points,
 #: one ``register``.
-ENTRY_POINT_GROUP = "matrix.extensions"
+ENTRY_POINT_GROUP = "gnx.extensions"
+
+#: The group's name before gnx-sdk 0.1. Nothing registers through it: an extension that still
+#: declares it is reported, unimported, with the line to change.
+RENAMED_FROM = "matrix.extensions"
 
 
 def _registers(point: EntryPoint) -> Callable[[Registry], None]:
@@ -588,7 +592,10 @@ def _refusal(dist: str, points: list[EntryPoint]) -> str | None:
             f"no installed distribution's record lists the file Python imports as "
             f"{package!r}, which {dist}'s {value} is in"
         )
-    return f"{package!r}, which {dist}'s {value} is in, is installed by {', '.join(sorted(found))}"
+    return (
+        f"{package!r}, which {dist}'s {value} is in, is installed by {', '.join(sorted(found))}"
+        + ("" if len(found) == 1 else ": uninstall each of them, then install one of them again")
+    )
 
 
 def _package(point: EntryPoint) -> str:
@@ -655,7 +662,32 @@ def installed_extensions(group: str = ENTRY_POINT_GROUP) -> list[Extension]:
                 points=frozenset(point.name.split(".", 1)[-1] for point in points),
             )
         )
-    return found
+    return found + (_left_behind() if group == ENTRY_POINT_GROUP else [])
+
+
+def _left_behind() -> list[Extension]:
+    """Each distribution that still declares entry points in the group's old name, as an
+    extension refused unimported at the points its entry points name."""
+    try:
+        old = list(entry_points(group=RENAMED_FROM))
+    except Exception:  # noqa: BLE001 - metadata nobody can read shows nothing
+        return []
+    by_dist: dict[str, set[str]] = {}
+    for point in old:
+        dist = (point.dist.name if point.dist is not None else None) or "(no distribution)"
+        by_dist.setdefault(dist, set()).add(point.name.split(".", 1)[-1])
+    return [
+        Extension(
+            name=dist,
+            origin=f"distribution:{normalized(dist)}",
+            register=_refused(
+                f"{dist} registers at the entry-point group {RENAMED_FROM!r}, which is "
+                f"{ENTRY_POINT_GROUP!r} since gnx-sdk 0.1: rename the group in its pyproject.toml"
+            ),
+            points=frozenset(points),
+        )
+        for dist, points in sorted(by_dist.items())
+    ]
 
 
 def load_extensions(registry: Registry, group: str = ENTRY_POINT_GROUP) -> Registry:
@@ -670,7 +702,7 @@ def load_extensions(registry: Registry, group: str = ENTRY_POINT_GROUP) -> Regis
 
 
 def default_registry(*, discover: bool = True, points: Iterable[str] | None = None) -> Registry:
-    """A registry with the ``matrix.extensions`` entry points loaded that declare one of
+    """A registry with the ``gnx.extensions`` entry points loaded that declare one of
     ``points``, the points the session it serves reads (None: every point, and every
     extension): matrix's built-ins among them, when a point is one of matrix's.
 

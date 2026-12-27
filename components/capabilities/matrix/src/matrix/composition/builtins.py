@@ -1,6 +1,6 @@
 """matrix's own extensions, registered through the same entry point as anyone else's.
 
-``pyproject.toml`` declares one ``[project.entry-points."matrix.extensions"]`` line per point
+``pyproject.toml`` declares one ``[project.entry-points."gnx.extensions"]`` line per point
 it registers at, named ``matrix.<point>``, each naming :func:`register`, so
 :func:`~matrix.composition.container.load_extensions` finds the built-ins exactly as it finds a
 third party's: one discovery path, no special case. A runtime's or an observer's
@@ -35,12 +35,13 @@ from matrix.domain.agent import AgentResponse
 from matrix.domain.agent_step import AGENT_RESPONSE, AGENT_STEP, TASK, AgentStep, AgentStepConfig
 from matrix.domain.component import LEDGER
 from matrix.domain.construct import LedgerEntry
-from matrix.domain.errors import missing_dependency
+from matrix.domain.errors import SOURCE, missing_dependency
 from matrix.domain.ids import type_url
 from matrix.domain.model_call import ModelCall
 from matrix.domain.model_step import MODEL_CALL, MODEL_STEP, PROMPT, ModelStep, ModelStepConfig
 from matrix.domain.needs import model_runtime_named
 from matrix.domain.ref import REF, Ref
+from matrix.installed import distribution_of
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -83,9 +84,14 @@ def observer_type_url(name: str) -> str:
 def _claude_sdk(config: ClaudeSdkRuntimeConfig, *, cwd: str | None = None) -> ClaudeSdkRuntime:
     from matrix.adapters._out.runtime.claude_sdk import ClaudeSdkRuntime
 
+    # The `claude` extra of the distribution matrix came from. PyPI's `matrix` is another
+    # project, so matrix installed alone names its own source.
+    name = getattr(distribution_of("matrix"), "name", "matrix")
+    extra = f"matrix[claude] @ {SOURCE}" if name == "matrix" else f"{name}[claude]"
+
     if config.cwd is None and cwd is not None:
         config = config.model_copy(update={"cwd": cwd})
-    return ClaudeSdkRuntime(config, trace_environment=telemetry.trace_environment)
+    return ClaudeSdkRuntime(config, trace_environment=telemetry.trace_environment, extra=extra)
 
 
 def _pydantic_ai(

@@ -16,7 +16,7 @@ owned by the distribution ``recon``:
 - ``recon.transform``: a transform, named in a normalize spec as ``path|$name``: ``build()``
   giving the callable.
 
-recon's built-ins register at them from recon's own ``matrix.extensions`` entry point
+recon's built-ins register at them from recon's own ``gnx.extensions`` entry point
 (:func:`register`), each adapter module through its own ``register(registry)``, as a third
 party's do from theirs: a built-in by a short name (``type: api``, ``$html2text``:
 ``recon.v1.collector.api``, ``recon.v1.transform.html2text``), anyone else's by its full type
@@ -83,7 +83,7 @@ _RECORDS = frozenset({"finite", "unbounded_recon_paced", "unbounded_source_paced
 _EFFECTS = frozenset({"network", "subprocess", "filesystem"})
 
 #: The group a broken extension is reported under: matrix's.
-GROUP = "matrix.extensions"
+GROUP = "gnx.extensions"
 
 #: What matrix records as the origin of an entry registered directly, not from an entry point.
 _DIRECT = "(direct)"
@@ -113,7 +113,7 @@ def short(point: str, url: str) -> str:
 
 
 def register(registry: Registry) -> None:
-    """recon's ``matrix.extensions`` entry point: its points, and its built-ins at them."""
+    """recon's ``gnx.extensions`` entry point: its points, and its built-ins at them."""
     from recon.composition import builtins
 
     for point in POINTS:
@@ -129,7 +129,7 @@ def register(registry: Registry) -> None:
 
 
 def plugins(extensions: Iterable[Register] = (), *, stand_ins: Mapping[str, Any]) -> Plugins:
-    """Everything at recon's points: what every installed ``matrix.extensions`` entry point
+    """Everything at recon's points: what every installed ``gnx.extensions`` entry point
     registers, recon's own among them, then what each of ``extensions`` registers in-process;
     each collector type built with ``stand_ins`` to read what it declares; with each extension
     and entry that failed, and whose each entry is (its distribution, or ``in_process``). An

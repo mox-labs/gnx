@@ -92,7 +92,7 @@ EXIT_NEXT: dict[str, str] = {
 
 #: The repository tag of this release. matrix is not published to a package index: it is
 #: installed from the repository at this tag. The tests hold it to the package's version.
-RELEASE_TAG = "matrix-v0.12.0"
+RELEASE_TAG = "matrix-v0.13.0"
 
 #: Where this release is installed from, as a uv source.
 SOURCE = (
@@ -173,15 +173,26 @@ class ConfigError(MatrixError, ValueError):
     kind: ErrorKind = "config"
 
 
-def missing_dependency(*, needed_by: str, module: str) -> ConfigError:
-    """The error for selecting something whose dependency cannot be imported. matrix depends
-    on every one it imports, so the install is incomplete; ``details`` carries the missing
-    ``module`` so a caller can act without parsing the message.
+def missing_dependency(*, needed_by: str, module: str, extra: str = "") -> ConfigError:
+    """The error for selecting something whose dependency cannot be imported; ``details``
+    carries the missing ``module`` so a caller can act without parsing the message.
+
+    ``extra`` is the requirement that brings it (``gnx-sdk[claude]``) when it comes with an
+    extra, and is in ``details`` too. Without one, matrix depends on the module, so the
+    install is incomplete.
     """
+    if not extra:
+        return ConfigError(
+            f"{needed_by} requires {module!r}, which is not installed",
+            fix=reinstall(),
+            missing=module,
+        )
     return ConfigError(
-        f"{needed_by} requires {module!r}, which is not installed",
-        fix=reinstall(),
+        f"{needed_by} requires {module!r}, which comes with an extra that is not installed",
+        fix=f'install it: uv tool install "{extra}" for an installed tool, uvx --from "{extra}" '
+        f'<command> for one run, or uv add "{extra}" in a project',
         missing=module,
+        extra=extra,
     )
 
 

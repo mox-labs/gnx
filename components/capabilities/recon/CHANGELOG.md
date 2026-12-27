@@ -1,5 +1,20 @@
 # Changelog — recon
 
+## 0.22.0 — 2026-12-18
+
+### Changed
+
+- **Extensions register at `gnx.extensions`.** The entry-point group `matrix.extensions` is
+  renamed, with no alias: an extension written for the old group changes that one line of its
+  `pyproject.toml`.
+- **Document conversion is now the `documents` extra.** markitdown and its format libraries
+  (some 250 MB with onnxruntime, pandas, numpy and lxml) are no longer installed by default.
+  Install `gnx-sdk[documents]` for `response_format: document` and the `$markitdown`
+  transform: web pages, PDF, Word, Excel, PowerPoint and Outlook files as markdown. Without
+  it a table that converts a document fails as a config error whose `fix` is the install
+  line; JSON, XML, text, MCP and SQL are unchanged.
+- Requires matrix 0.13.
+
 ## 0.21.0 — 2026-12-14
 
 ### Changed

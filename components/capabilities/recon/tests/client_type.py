@@ -106,7 +106,7 @@ class TicksCollector:
 
 
 def register(registry: Any) -> None:
-    """What the package's ``matrix.extensions`` entry point would be."""
+    """What the package's ``gnx.extensions`` entry point would be."""
     registry.register(POINTS["collector"], "acme.v1.collector.pages", PagesCollector,
                       config=PagesSettings, summary="a list held in the entry")  # fmt: skip
     registry.register(POINTS["collector"], "acme.v1.collector.ticks", TicksCollector,

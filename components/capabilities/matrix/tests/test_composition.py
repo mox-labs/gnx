@@ -412,7 +412,10 @@ def test_extension_runtime_registers_by_entry_point(monkeypatch: pytest.MonkeyPa
 
             return register
 
-    monkeypatch.setattr("matrix.composition.container.entry_points", lambda group: [_EP()])
+    monkeypatch.setattr(
+        "matrix.composition.container.entry_points",
+        lambda group: [_EP()] if group == "gnx.extensions" else [],
+    )
     installed_as(monkeypatch, [installed])
     container = compose(_config(agent_runtimes={"s": {"type": "acme.v1.agent-runtime.strands"}}))
     assert isinstance(container.agent_runtime("s"), MockAgentRuntime)
@@ -457,8 +460,8 @@ def test_selecting_what_an_incomplete_install_lacks_is_a_config_error_saying_how
     monkeypatch: pytest.MonkeyPatch, module: str, config: dict[str, object]
 ) -> None:
     """Regression: a missing dependency raised a bare ImportError, with no kind and no fix.
-    matrix depends on each one (no extras: owner ruling 2026-10-22), so the fix reinstalls
-    matrix."""
+    matrix depends on hardline, so the fix reinstalls matrix. Changed requirement (ruling
+    2026-12-18): the Claude SDK comes with the `claude` extra, so the fix installs that."""
     monkeypatch.setitem(sys.modules, module, None)
     # The hardline adapter imports hardline when it is itself imported, which another test did.
     monkeypatch.delitem(sys.modules, "matrix.adapters._out.runtime.hardline", raising=False)
@@ -469,9 +472,13 @@ def test_selecting_what_an_incomplete_install_lacks_is_a_config_error_saying_how
     (found,) = error["problems"]
     assert (found["kind"], found["got"]) == ("dependency_missing", module)
     tag = f"matrix-v{version('matrix')}"  # the release the installed matrix is
-    requirement = f'"matrix @ git+https://github.com/mox-labs/gnx@{tag}#subdirectory='
-    assert f"uv add {requirement}" in error["fix"]  # never `pip install matrix`, which is
-    assert "uv tool install --reinstall" in error["fix"]  # another package
+    source = f"@ git+https://github.com/mox-labs/gnx@{tag}#subdirectory="
+    if module == "claude_agent_sdk":
+        assert f'uv add "matrix[claude] {source}' in error["fix"]
+        assert f'uv tool install "matrix[claude] {source}' in error["fix"]
+    else:
+        assert f'uv add "matrix {source}' in error["fix"]  # never `pip install matrix`,
+        assert "uv tool install --reinstall" in error["fix"]  # which is another package
     assert "pip install" not in error["fix"] and found["fix"] == error["fix"]
 
 

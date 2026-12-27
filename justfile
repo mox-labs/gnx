@@ -265,13 +265,16 @@ sdk-build dist="":
     uv --directory components/capabilities run python _sdk/sdk.py compare "$tmp/all"
 
 # The gnx-sdk wheel installed alone into a fresh Python 3.12 venv, from its own declared
-# dependencies, as `uv tool install gnx-sdk` would: each module it installs comes from it and
-# from no other distribution, matrix's registry loads every installed extension without a
-# failure, and each command is driven through the smoke test `capabilities-standalone` drives
-# it through (harness/smoke.sh), every one in a directory and a HOME of its own. With DIST,
-# the wheel is the one there (the release's), not a fresh one.
+# dependencies, as `uv tool install gnx-sdk` would, twice: with no extra, and with `[all]`.
+# Each time, each module it installs comes from it and from no other distribution, matrix's
+# registry loads every installed extension without a failure, and each command is driven
+# through the smoke test `capabilities-standalone` drives it through (harness/smoke.sh), every
+# one in a directory and a HOME of its own. With no extra, what needs one must fail and name
+# it, and everything else must work. Last, a third party's extension that depends on gnx-sdk is
+# installed beside it and must register. With DIST, the wheel is the one there (the
+# release's), not a fresh one.
 #
-# gnx-sdk installed alone from its wheel, then every command driven through a smoke test.
+# gnx-sdk installed alone from its wheel, bare and with every extra, then every command driven through a smoke test.
 sdk-standalone dist="":
     #!/usr/bin/env bash
     set -uo pipefail
@@ -280,22 +283,27 @@ sdk-standalone dist="":
     dist='{{dist}}'
     if [ -z "$dist" ]; then dist="$tmp/dist"; uv build --quiet --directory components/capabilities/_sdk --out-dir "$dist" || exit 1; fi
     wheel=("$dist"/gnx_sdk-*.whl)
-    uv venv --quiet --python 3.12 "$tmp/venv" && uv pip install --quiet --python "$tmp/venv/bin/python" "${wheel[@]}" || exit 1
-    "$tmp/venv/bin/python" -I components/capabilities/_sdk/sdk.py installed || exit 1
     fail=0
     # ix-cosmic-ray's smoke installs pytest into the one venv, so it runs last: no other
     # component's smoke then passes on a dependency gnx-sdk does not declare.
-    smokes="$(compgen -A function smoke_ | grep -vx smoke_ix-cosmic-ray) smoke_ix-cosmic-ray"
-    for smoke in $smokes; do
-      p="${smoke#smoke_}"; work="$tmp/$p"; mkdir -p "$work/home"; ln -s "$tmp/venv" "$work/venv"
-      # Not under `if`: there bash ignores the subshell's `set -e`, and a failed step goes on.
-      ( set -euo pipefail
-        cd "$work"; export HOME="$work/home" PATH="$work/venv/bin:$PATH"
-        "$smoke" ) > "$work/log" 2>&1
-      if [ $? -eq 0 ]; then
-        echo "  $p from gnx-sdk OK"
-      else
-        cat "$work/log"; echo "  $p from gnx-sdk FAIL (above)"; fail=1
-      fi
+    smokes="$(compgen -A function smoke_ | grep -vx smoke_ix-cosmic-ray) smoke_ix-cosmic-ray extension_beside"
+    for extras in "" all; do
+      as="gnx-sdk${extras:+[$extras]}"; root="$tmp/${extras:-bare}"; mkdir -p "$root"
+      uv venv --quiet --python 3.12 "$root/venv" \
+        && uv pip install --quiet --python "$root/venv/bin/python" "gnx-sdk${extras:+[$extras]} @ file://$(cd "$(dirname "${wheel[0]}")" && pwd)/$(basename "${wheel[0]}")" || exit 1
+      "$root/venv/bin/python" -I components/capabilities/_sdk/sdk.py installed || exit 1
+      echo "  $as: $(uv pip list --python "$root/venv/bin/python" 2>/dev/null | tail -n +3 | wc -l | tr -d ' ') packages"
+      for smoke in $smokes; do
+        p="${smoke#smoke_}"; work="$root/$p"; mkdir -p "$work/home"; ln -s "$root/venv" "$work/venv"
+        # Not under `if`: there bash ignores the subshell's `set -e`, and a failed step goes on.
+        ( set -euo pipefail
+          cd "$work"; export HOME="$work/home" PATH="$work/venv/bin:$PATH" SMOKE_EXTRAS="$extras"
+          "$smoke" ) > "$work/log" 2>&1
+        if [ $? -eq 0 ]; then
+          echo "  $p from $as OK"
+        else
+          cat "$work/log"; echo "  $p from $as FAIL (above)"; fail=1
+        fi
+      done
     done
     exit $fail

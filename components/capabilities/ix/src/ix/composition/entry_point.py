@@ -1,4 +1,4 @@
-"""ix's ``matrix.extensions`` entry point: everything ix plugs into matrix's registry.
+"""ix's ``gnx.extensions`` entry point: everything ix plugs into matrix's registry.
 
 ix declares one extension point per family of adapter (:data:`ix.extension.POINTS`), and
 registers its run path's components and row schemas, and the adapters it ships, as a third

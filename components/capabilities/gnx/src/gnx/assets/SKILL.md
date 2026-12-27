@@ -63,6 +63,16 @@ uv tool install gnx-sdk             # install the commands, once the person says
 `uvx gnx-sdk` with nothing after it prints this text. Where a guide writes `gnx <tool> ...`
 or `<tool> ...`, `uvx gnx-sdk <tool> ...` is the same command without an install.
 
+Two capabilities need an extra, and everything else works without one. Put the extra in the
+name: `uvx --from "gnx-sdk[claude]" <tool> ...`, or `uv tool install "gnx-sdk[claude]"`.
+
+| Extra | Needed for |
+|---|---|
+| `gnx-sdk[claude]` | running Claude Code as the agent, in ix and matrix (the `claude-sdk` runtime) |
+| `gnx-sdk[documents]` | recon reading web pages, PDFs and Office files as markdown |
+
+A command that needs a missing extra fails and names it in `fix`.
+
 Install it as a tool, as above. Adding it to a project's own environment (`uv add gnx-sdk`)
 is for using the tools as Python libraries, and it cannot share an environment with the
 unrelated PyPI projects named `matrix`, `ix`, `recon`, `hardline`, `dao` or `gnx`.

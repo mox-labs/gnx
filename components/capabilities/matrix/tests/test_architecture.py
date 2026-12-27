@@ -252,6 +252,6 @@ def test_the_names_the_contract_promises_are_exported() -> None:
     section = text[start : text.index("\n## ", start + 1)]
     named = {
         name.split(".")[0] for name in re.findall(r"^\| `([A-Za-z_.]+)` \|", section, re.M)
-    } - {"matrix"}  # `matrix.extensions`, the entry-point group, is no name
+    } - {"gnx"}  # `gnx.extensions`, the entry-point group, is no name
     assert {"Component", "Context", "Inputs", "Registry", "NEEDS"} <= named, named
     assert named <= set(matrix.__all__), named - set(matrix.__all__)

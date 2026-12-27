@@ -1,7 +1,7 @@
 """What an extension of recon implements, and what it is handed: the whole extension contract.
 
 A package adds to recon by registering at recon's points on matrix's registry, from its own
-``matrix.extensions`` entry point (or in-process, ``recon.open(extensions=[register])``)::
+``gnx.extensions`` entry point (or in-process, ``recon.open(extensions=[register])``)::
 
     from recon.extension import POINTS
 

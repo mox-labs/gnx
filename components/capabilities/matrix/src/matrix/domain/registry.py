@@ -363,8 +363,8 @@ class Registry:
         raise ConfigError(
             f"{self._origin} {does} {point!r}, which its entry points do not declare "
             f"(they declare {', '.join(sorted(self._declared)) or 'none'}): add {line} to its "
-            '[project.entry-points."matrix.extensions"]',
-            fix=f'add {line} to [project.entry-points."matrix.extensions"] in the '
+            '[project.entry-points."gnx.extensions"]',
+            fix=f'add {line} to [project.entry-points."gnx.extensions"] in the '
             f"pyproject.toml that installs {package}: an entry point's name is its extension's "
             "package, a dot, and a point the extension registers at",
         )

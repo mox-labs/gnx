@@ -1,5 +1,5 @@
 """hardline's one registration with matrix: the schema of its own document, ``hardline.v1.call``,
-at matrix's ``payload-type`` point, from hardline's ``matrix.extensions`` entry point. The name
+at matrix's ``payload-type`` point, from hardline's ``gnx.extensions`` entry point. The name
 is in hardline's namespace, so hardline registers it. Nothing of matrix is imported: the
 registry is whatever matrix hands ``register``.
 """

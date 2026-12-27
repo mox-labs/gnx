@@ -78,7 +78,7 @@ tested separately. The registration is JSON.
 Genres and kinds are found through the `ix.genre` and `ix.kind` entry points. An entry point
 names a package of YAML files. ix never calls the entry point, but locating the files
 imports the package, so **that package's `__init__.py` runs**. An adapter registered at
-ix's points through `matrix.extensions` is code by design, and runs when a run uses its
+ix's points through `gnx.extensions` is code by design, and runs when a run uses its
 kind. This is the trust you already gave by installing the package; ix adds nothing to it
 and removes nothing from it. A `genres/` or `kinds/` directory beside an experiment holds
 YAML only and imports nothing.
@@ -292,10 +292,8 @@ finds `components/capabilities/pyproject.toml` as the workspace root, and applie
 as a bare dependency, which is what a package shipping genres or kinds would naturally
 write.
 
-Until a naming decision is made, a package extending ix should depend on it by git URL at
-a release's tag
-(`ix @ git+https://github.com/mox-labs/gnx@ix-v0.11.0#subdirectory=components/capabilities/ix`),
-not by bare name.
+Decided 2026-12-20: a package extending ix depends on `gnx-sdk`, the one distribution on
+PyPI that installs ix, and never on `ix` by name or by git URL beside it.
 
 ### Earlier findings
 

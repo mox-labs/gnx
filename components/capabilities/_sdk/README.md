@@ -19,7 +19,16 @@ uv add gnx-sdk               # the libraries, in a project
 
 Each package keeps its own import name (`import matrix`, `import ix`, ...), so code written
 against a package from a clone of [gnx](https://github.com/mox-labs/gnx) runs unchanged.
-There are no extras: every runtime, collector and telemetry exporter is installed.
+Two parts are extras, because together they are six sevenths of the full install:
+
+| Extra | Brings | Needed for |
+|---|---|---|
+| `gnx-sdk[claude]` | `claude-agent-sdk`, with its Claude Code binary | agent sessions on the `claude-sdk` runtime, in matrix and ix |
+| `gnx-sdk[documents]` | `markitdown` and its format libraries | recon's `response_format: document` and `$markitdown` (web pages, PDF, Office files) |
+| `gnx-sdk[all]` | both | |
+
+Everything else works from `gnx-sdk` alone. A command that needs a missing extra fails with
+the install line as its `fix`.
 
 PyPI has unrelated projects named `matrix`, `ix`, `recon`, `hardline`, `dao` and `gnx`, so
 these packages are never published under their own names. Install gnx-sdk instead of them,

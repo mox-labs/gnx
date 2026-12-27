@@ -1,5 +1,10 @@
 # Changelog — hardline
 
+## 0.4.1 — 2026-12-20
+
+- hardline registers its payload type at `gnx.extensions`, the new name of matrix's
+  `matrix.extensions` group. Nothing else changed; the `hardline.backends` group is as it was.
+
 ## 0.4.0 — 2026-12-14
 
 ### Security

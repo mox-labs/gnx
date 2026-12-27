@@ -209,7 +209,7 @@ def test_the_published_surface_is_pinned() -> None:
     assert TYPE_URL == "ix-cosmic-ray.v1.mutant-source"
     declared = {
         point.name: point.value
-        for point in entry_points(group="matrix.extensions")
+        for point in entry_points(group="gnx.extensions")
         if point.dist is not None and point.dist.name == "ix-cosmic-ray"
     }
     assert declared == {"ix_cosmic_ray.ix.mutant-source": "ix_cosmic_ray.source:register"}

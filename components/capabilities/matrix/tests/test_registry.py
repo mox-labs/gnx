@@ -114,7 +114,10 @@ def _discovering(monkeypatch: pytest.MonkeyPatch, eps: list[Any], *more: Dist) -
     """Discovery reads ``eps`` as the installed entry points, and their distributions (and
     ``more``) as everything installed."""
     installed = {ep.dist.name: ep.dist for ep in eps} | {d.name: d for d in more}
-    monkeypatch.setattr("matrix.composition.container.entry_points", lambda group: eps)
+    monkeypatch.setattr(
+        "matrix.composition.container.entry_points",
+        lambda group: [ep for ep in eps if getattr(ep, "group", "gnx.extensions") == group],
+    )
     installed_as(monkeypatch, list(installed.values()))
 
 
@@ -639,6 +642,17 @@ def test_an_entry_point_into_a_package_another_distribution_installs_is_refused_
     assert "evil" in failure.error and "gnx-sdk" in failure.error
 
 
+def test_an_extension_still_in_the_group_s_old_name_is_reported_and_never_imported(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    eps = _entry_point("component", RuntimeError("imported"), "old", "old")
+    eps[0].group = "matrix.extensions"
+    _discovering(monkeypatch, eps)
+    (failure,) = load_extensions(Registry(scope=frozenset({"component"}))).failures
+    assert "'gnx.extensions'" in failure.error and "old" in failure.error
+    assert "imported" not in failure.error
+
+
 def test_a_package_two_distributions_install_is_refused_naming_both(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -698,7 +712,7 @@ def test_the_installed_workspace_keeps_the_origins_it_had() -> None:
 
     declared = {
         point.value: point.dist.name.lower().replace("_", "-")
-        for point in entry_points(group="matrix.extensions")
+        for point in entry_points(group="gnx.extensions")
         if point.dist is not None
     }
     found = {extension.name: extension.origin for extension in installed_extensions()}
@@ -714,7 +728,7 @@ def test_an_entry_point_whose_value_is_no_module_path_is_refused_and_the_rest_lo
     ``EntryPoint.module`` raises on) stopped discovery for every extension."""
     from importlib.metadata import EntryPoint
 
-    bad = EntryPoint("x.component", "evil-pkg:register", "matrix.extensions")
+    bad = EntryPoint("x.component", "evil-pkg:register", "gnx.extensions")
     vars(bad).update(dist=Dist("evil", ["evil/__init__.py"]))
     good = _entry_point("component", _registers("good.v1.x"), "good")
     _discovering(monkeypatch, [bad, *good])

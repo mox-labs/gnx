@@ -2,8 +2,9 @@
 
 PyPI has unrelated projects named matrix, ix, recon, hardline, dao and gnx, so no member is
 published alone. gnx-sdk ships every member's import package unchanged, with the union of
-their third-party dependencies, scripts and entry points. What it is built from is derived
-from the members' pyproject.toml files, and written here by `write`:
+their third-party dependencies, scripts and entry points. A member's extra is gnx-sdk's extra
+of that name, and `all` is every extra together. What it is built from is derived from the
+members' pyproject.toml files, and written here by `write`:
 
 * pyproject.toml, its metadata and its hatchling build configuration;
 * src/<package>, a symlink to each member's src/<package>, which hatchling follows;
@@ -38,12 +39,13 @@ import re
 import sys
 import tomllib
 import zipfile
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 NAME = "gnx-sdk"
-VERSION = "0.0.2"
+VERSION = "0.1.0"
 DESCRIPTION = (
     "Tools and libraries that make agents more effective and their work inspectable: "
     "every gnx capability in one distribution"
@@ -99,12 +101,12 @@ def member(directory: Path) -> Member:
         and include
         and all(p.startswith(f"src/{package}/") and ".." not in p for p in include)
         and not (directory / "hatch.toml").exists()
-        and not {"optional-dependencies", "gui-scripts", "dynamic"} & set(data["project"])
+        and not {"gui-scripts", "dynamic"} & set(data["project"])
     ):
         sys.exit(
             f"{directory.name}: its wheel is not built as every member's is (one package under "
             "src/, `sources = {src = ''}`, an include list under it, nothing else in "
-            "[tool.hatch.build], no hatch.toml; no extras, gui-scripts or dynamic fields), "
+            "[tool.hatch.build], no hatch.toml; no gui-scripts or dynamic fields), "
             "and the generator knows no other shape"
         )
     return Member(directory, data["project"], package, include)
@@ -134,13 +136,14 @@ def intersect(what: str, stated: list[tuple[str, str]]) -> str:
     return ",".join(str(s) for s in (low, high) if s)
 
 
-def dependencies(found: list[Member]) -> list[str]:
+def requirements(found: list[Member], lines: Callable[[Member], list[str]]) -> list[str]:
+    """The third-party requirements among each member's `lines`, one per name."""
     from packaging.requirements import Requirement
 
     internal = {canonical(m.project["name"]) for m in found}
     stated: dict[str, list[tuple[str, Requirement]]] = {}
     for m in found:
-        for line in m.project.get("dependencies", []):
+        for line in lines(m):
             req = Requirement(line)
             if req.marker or req.url:
                 problems.append(f"{m.project['name']}: {line!r} has a marker or a URL")
@@ -152,6 +155,34 @@ def dependencies(found: list[Member]) -> list[str]:
         spec = intersect(key, [(who, str(r.specifier)) for who, r in reqs])
         merged.append(reqs[0][1].name + (f"[{','.join(extras)}]" if extras else "") + spec)
     return merged
+
+
+def dependencies(found: list[Member]) -> list[str]:
+    return requirements(found, lambda m: m.project.get("dependencies", []))
+
+
+def extras(found: list[Member]) -> dict[str, list[str]]:
+    """Each member's extras under their own names, and `all`, every one of them together."""
+    from packaging.requirements import Requirement
+
+    def stated(m: Member) -> dict[str, list[str]]:
+        declared: dict[str, list[str]] = m.project.get("optional-dependencies", {})
+        return declared
+
+    def of(name: str) -> Callable[[Member], list[str]]:
+        return lambda m: stated(m).get(name, [])
+
+    names = sorted({name for m in found for name in stated(m)})
+    if "all" in names:
+        problems.append("a member declares an extra named 'all', which gnx-sdk makes itself")
+    made = {n: requirements(found, of(n)) for n in names}
+    if made:
+        made["all"] = requirements(found, lambda m: [d for ds in stated(m).values() for d in ds])
+        required = {canonical(Requirement(d).name) for d in dependencies(found)}
+        for line in made["all"]:
+            if canonical(Requirement(line).name) in required:
+                problems.append(f"{line!r} is in an extra and also required by a member")
+    return made
 
 
 def union(where: str, tables: list[tuple[str, dict[str, str]]]) -> dict[str, str]:
@@ -191,6 +222,7 @@ def project(found: list[Member]) -> dict[str, Any]:
         "authors": alike("authors", found),
         "classifiers": sorted({c for _, m in named for c in m.project.get("classifiers", [])}),
         "dependencies": dependencies(found),
+        "optional-dependencies": extras(found),
         "urls": dict(sorted(set.intersection(*urls))) | {"Changelog": CHANGELOG},
         "scripts": union("scripts", [(w, m.project.get("scripts", {})) for w, m in named]),
         "entry-points": {
@@ -231,7 +263,10 @@ def _table(name: str, rows: dict[str, Any]) -> str:
 def pyproject(found: list[Member]) -> str:
     meta = project(found)
     urls, scripts, groups = meta.pop("urls"), meta.pop("scripts"), meta.pop("entry-points")
+    optional = meta.pop("optional-dependencies")
     tables = [_table("project", meta)]
+    if optional:
+        tables.append(_table("project.optional-dependencies", optional))
     if urls:
         tables.append(_table("project.urls", urls))
     if scripts:
@@ -352,9 +387,16 @@ def compare(directory: Path) -> int:
         info = f"{NAME.replace('-', '_')}-{VERSION}.dist-info/METADATA"
         stated = email.message_from_bytes(z.read(info))
     meta = project(found)
-    if {str(Requirement(d)) for d in stated.get_all("Requires-Dist", [])} != {
-        str(Requirement(d)) for d in meta["dependencies"]
-    } or stated["Requires-Python"] != meta["requires-python"]:
+    wanted = {str(Requirement(d)) for d in meta["dependencies"]} | {
+        str(Requirement(f'{d}; extra == "{extra}"'))
+        for extra, lines in meta["optional-dependencies"].items()
+        for d in lines
+    }
+    if (
+        {str(Requirement(d)) for d in stated.get_all("Requires-Dist", [])} != wanted
+        or set(stated.get_all("Provides-Extra", [])) != set(meta["optional-dependencies"])
+        or stated["Requires-Python"] != meta["requires-python"]
+    ):
         problems.append("gnx-sdk's wheel does not require what the members require")
     stop_on_problems(f"{sdk.name} is not the union of the members' wheels")
     print(

@@ -2,6 +2,27 @@
 
 All notable changes to matrix. Versions follow semver; before 1.0 a minor may break.
 
+## 0.13.0 — 2026-12-18
+
+### Changed
+
+- **Extensions register at `gnx.extensions`.** The entry-point group `matrix.extensions` is
+  renamed, with no alias: an extension written for the old group changes that one line of its
+  `pyproject.toml`. Until it does it registers nothing, and `matrix catalog` lists it as
+  `FAILED` with that fix, without importing it.
+- **An extension depends on `gnx-sdk`.** The guide no longer tells an author to depend on
+  `matrix` from its git tag: beside `gnx-sdk` that installs matrix's files twice, and matrix
+  then refuses every extension in them. That refusal now says what to do: uninstall each of
+  the distributions it names, then install one of them again.
+- **The `claude-sdk` runtime's SDK is now the `claude` extra.** `claude-agent-sdk` carries a
+  Claude Code binary of some 320 MB, which a run on the `pydantic-ai`, `hardline` or `mock`
+  runtime never starts, so it is no longer installed by default. Install `gnx-sdk[claude]`
+  to run agents on `claude-sdk`. Without it, a config that names the runtime fails
+  `matrix check`, `plan` and `run` as a `dependency_missing` config error (exit 3) whose
+  `fix` is the install line. This replaces the 2026-10-22 ruling "no extras" for this one
+  dependency; the pydantic-ai runtime, the hardline runtime and telemetry still come with
+  matrix.
+
 ## 0.12.0 — 2026-12-14
 
 ### Security

@@ -176,7 +176,7 @@ class CollectorConformance:
     type_name: ClassVar[str] = ""
 
     def register(self, registry: Any) -> None:
-        """Register the type, as its package's ``matrix.extensions`` entry point does; a
+        """Register the type, as its package's ``gnx.extensions`` entry point does; a
         built-in is registered already."""
         return None
 

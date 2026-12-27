@@ -11,7 +11,7 @@
   The ``hardline`` model runtime calls any model family hardline has a registry row for.
 * **Composition**: ``load_config`` reads the shared config tiers, ``compose`` builds runtimes,
   agents, observers and the store from them, and the registry finds every extension
-  (built-ins too) through the ``matrix.extensions`` entry point. ``plan_config`` says what a
+  (built-ins too) through the ``gnx.extensions`` entry point. ``plan_config`` says what a
   run would do; ``Container.run`` runs the configured components; ``list_runs`` lists the
   runs a store keeps.
 * **Loading**: ``load`` and ``load_each`` read YAML and markdown documents as the pydantic

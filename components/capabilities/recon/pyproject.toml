@@ -1,6 +1,6 @@
 [project]
 name = "recon"
-version = "0.21.0"
+version = "0.22.0"
 description = "Config-driven collection: fetch or run what a mission names, normalize the answers to JSONL, query them with SQL"
 readme = "README.md"
 requires-python = ">=3.12"
@@ -35,11 +35,6 @@ dependencies = [
     # DuckDB imports pytz to return a TIMESTAMP WITH TIME ZONE, and does not declare it.
     "pytz>=2024.1",
     "tenacity>=9.0",
-    # The extras for the converters recon registers (markitdown_converter._CONVERTERS), not
-    # `[all]`: that adds audio, YouTube and Azure ones recon never registers, and from 0.1.6 a
-    # pre-release Azure dependency, which held the resolution at an onnxruntime with no
-    # Python 3.14 wheel.
-    "markitdown[docx,outlook,pdf,pptx,xls,xlsx]>=0.1.7",
     # The library writes through the API alone, a no-op until an application installs an
     # SDK. The `recon` command is such an application: it carries the SDK and the OTLP
     # exporter over http/protobuf, the one protocol it exports over (no gRPC), so the OTEL_*
@@ -57,8 +52,17 @@ dependencies = [
     # The registry recon's extension points are on, and the component contract recon's flow
     # members keep: reached through recon/_matrix.py alone (owner ruling, REQ §2). Bounded to
     # the minor recon is built against: before 1.0 a matrix minor may break.
-    "matrix>=0.12,<0.13",
+    "matrix>=0.13,<0.14",
 ]
+
+[project.optional-dependencies]
+# The `document` converter and the `$markitdown` transform. An extra because it brings some
+# 250 MB (onnxruntime, pandas, numpy, lxml) that a mission reading JSON, XML or text never loads.
+# markitdown's extras are those for the converters recon registers
+# (markitdown_converter._CONVERTERS), not `[all]`: that adds audio, YouTube and Azure ones
+# recon never registers, and from 0.1.6 a pre-release Azure dependency, which held the
+# resolution at an onnxruntime with no Python 3.14 wheel.
+documents = ["markitdown[docx,outlook,pdf,pptx,xls,xlsx]>=0.1.7"]
 
 [project.urls]
 Repository = "https://github.com/mox-labs/gnx"
@@ -76,7 +80,7 @@ recon = "recon.adapters._in.cli:main"
 # recon's extension points (recon.collector, recon.transform) are matrix registry points, and
 # recon's built-ins register at them through matrix's one group, exactly as a third party's do:
 # a callable register(registry), here recon._matrix's.
-[project.entry-points."matrix.extensions"]
+[project.entry-points."gnx.extensions"]
 "recon.recon.collector" = "recon._matrix:register"
 "recon.recon.source" = "recon._matrix:register"
 "recon.recon.converter" = "recon._matrix:register"

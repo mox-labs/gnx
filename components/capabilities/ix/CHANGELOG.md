@@ -1,5 +1,18 @@
 # Changelog — ix
 
+## 0.12.0 — 2026-12-18
+
+### Changed
+
+- **Extensions register at `gnx.extensions`.** The entry-point group `matrix.extensions` is
+  renamed, with no alias: an extension written for the old group changes that one line of its
+  `pyproject.toml`.
+- **An agent session on `claude-sdk` needs `gnx-sdk[claude]`.** matrix 0.13 made the Claude
+  Agent SDK an extra. Without it `ix plan` lists the session under `Runnable: no`, with the
+  install line as the fix. Sessions on `pydantic-ai` and `mock`, model calls, judges and
+  every other kind run from the plain install.
+- Requires matrix 0.13.
+
 ## 0.11.0 — 2026-12-14
 
 What a reader of `ix --skill` and a user of `ix plan` will notice. Four first-time agents

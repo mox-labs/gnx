@@ -43,11 +43,11 @@ dev = [
     "ruff>=0.17.5",
     "mypy>=2.4.1",
     "types-PyYAML",  # gnx + harness parse YAML; strict mypy needs the stubs
-    # The members, each with every dependency it has: no package has extras, so this
-    # group is where the test tools come from.
-    "matrix",
+    # The members, each with every dependency it has, its extras among them: the tests cover
+    # the `claude-sdk` runtime and the document converter.
+    "matrix[claude]",
     "ix",
-    "recon",
+    "recon[documents]",
     "gnx",
     "dao",
     "hardline",

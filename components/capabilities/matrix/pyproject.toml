@@ -1,6 +1,6 @@
 [project]
 name = "matrix"
-version = "0.12.0"
+version = "0.13.0"
 description = "Components wired by kind, a durable record of every run, and agents composed from config"
 readme = "README.md"
 requires-python = ">=3.12"
@@ -21,14 +21,12 @@ classifiers = [
     "Typing :: Typed",
 ]
 
-# Every runtime matrix ships and its telemetry is a dependency: there are no extras (owner ruling 2026-10-22). Each
-# is imported only inside the adapter that uses it, when that adapter is built, so `import matrix` loads none
-# (hardline's types are also imported when a registry that reads payload types loads the built-ins).
+# Every runtime matrix ships and its telemetry is a dependency, but one: the `claude-sdk`
+# runtime's is the `claude` extra below (ruling 2026-12-18, which replaces "no extras" of
+# 2026-10-22 for it alone). Each is imported only inside the adapter that uses it, when that
+# adapter is built, so `import matrix` loads none (hardline's types are also imported when a
+# registry that reads payload types loads the built-ins).
 dependencies = [
-    # >=0.1.51: the first release that strips CLAUDECODE from the CLI's environment itself
-    # (bisected against PyPI wheels), which is what lets the `claude-sdk` runtime leave
-    # os.environ alone.
-    "claude-agent-sdk>=0.1.51",
     # The `hardline` model runtime, bounded to the minor its adapter is written against.
     "hardline>=0.4,<0.5",
     # The library writes through the API: spans and metrics cost nothing until an application
@@ -50,6 +48,13 @@ dependencies = [
     "rich-click>=1.9.9",
 ]
 
+[project.optional-dependencies]
+# The `claude-sdk` agent runtime. An extra because it carries a Claude Code binary of some
+# 320 MB, which a run on the `pydantic-ai` or `mock` runtime never starts.
+# >=0.1.51: the first release that strips CLAUDECODE from the CLI's environment itself
+# (bisected against PyPI wheels), which is what lets the runtime leave os.environ alone.
+claude = ["claude-agent-sdk>=0.1.51"]
+
 [project.urls]
 Repository = "https://github.com/mox-labs/gnx"
 Documentation = "https://mox-labs.github.io/gnx"
@@ -67,7 +72,7 @@ matrix = "matrix.adapters._in.cli:run"
 # name is a point the extension registers at, and its value the extension's
 # register(registry) -> None: one line per point, so discovery loads an extension only for a
 # session that reads one of its points, without importing it to find out.
-[project.entry-points."matrix.extensions"]
+[project.entry-points."gnx.extensions"]
 "matrix.agent-runtime" = "matrix.composition.builtins:register"
 "matrix.model-runtime" = "matrix.composition.builtins:register"
 "matrix.component" = "matrix.composition.builtins:register"

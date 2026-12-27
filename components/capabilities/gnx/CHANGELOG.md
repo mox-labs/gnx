@@ -1,5 +1,12 @@
 # Changelog — gnx
 
+## 0.3.1 — 2026-12-18
+
+### Changed
+
+- The front door (`gnx --skill`, `gnx-sdk`) names the two extras, `gnx-sdk[claude]` and
+  `gnx-sdk[documents]`, and what each is needed for.
+
 ## 0.3.0 — 2026-12-14
 
 ### Changed

@@ -3,6 +3,28 @@
 One entry per release of `gnx-sdk`. An entry names the version of each package the release
 holds; what changed in a package is in that package's own changelog, under that version.
 
+## 0.1.0 — 2026-12-20
+
+A lighter install: 90 packages and about 146 MB, where 0.0.2 installed 117 and about 706 MB.
+
+- Two parts are now extras. `gnx-sdk[claude]` brings the Claude Agent SDK, for agent sessions
+  on the `claude-sdk` runtime in matrix and ix. `gnx-sdk[documents]` brings markitdown, for
+  recon reading web pages, PDFs and Office files. `gnx-sdk[all]` brings both, and is what
+  0.0.2 installed.
+- Everything else works from `gnx-sdk` alone: every guide, every first example, dao,
+  hardline, matrix and ix on the `pydantic-ai`, `hardline` and `mock` runtimes, recon's
+  collectors and SQL. A command that needs a missing extra fails and gives the install line
+  as its `fix`.
+- **Extensions.** A package that adds a collector, a sensor, a runtime or any other extension
+  depends on `gnx-sdk` and registers at the `gnx.extensions` entry-point group, renamed from
+  `matrix.extensions` with no alias. Before 1.0 a minor release of `gnx-sdk` may break the
+  extension contracts and a patch release does not, so an extension bounds it `>=0.1,<0.2`.
+  This release is 0.1.0 for that reason.
+- **Upgrading from 0.0.2:** install `gnx-sdk[all]` to keep what you had.
+
+Holds matrix 0.13.0, hardline 0.4.1, ix 0.12.0, ix-cosmic-ray 0.2.2, recon 0.22.0, dao 0.2.0,
+gnx 0.3.1.
+
 ## 0.0.2 — 2026-12-14
 
 Agent onboarding, and a security fix in hardline and matrix.

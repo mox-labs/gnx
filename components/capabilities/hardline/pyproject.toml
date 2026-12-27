@@ -1,6 +1,6 @@
 [project]
 name = "hardline"
-version = "0.4.0"
+version = "0.4.1"
 description = "Model runtime — one port for every model family: messages in, text or a validated object out, tagged with the family that answered"
 readme = "README.md"
 requires-python = ">=3.12"
@@ -47,7 +47,7 @@ hardline = "hardline.adapters._in.cli:main"
 # matrix reads this group. hardline registers the schema of its own document, `hardline.v1.call`,
 # at matrix's payload-type point, and imports nothing of matrix; with no matrix installed,
 # nothing reads it.
-[project.entry-points."matrix.extensions"]
+[project.entry-points."gnx.extensions"]
 "hardline.payload-type" = "hardline._matrix:register"
 
 # Every backend registers here, hardline's own included, and is discovered at composition
