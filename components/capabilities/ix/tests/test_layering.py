@@ -34,8 +34,9 @@ import subprocess
 import sys
 from pathlib import Path
 
-import matrix
 import pytest
+from gnx.registry import Registry
+from ix_fakes import shipped_types
 
 try:
     from _testing.layers import Plant, check, copy_tree, load, plant, plants
@@ -57,6 +58,7 @@ PURE_STDLIB = frozenset(
         "contextlib",
         "dataclasses",
         "difflib",
+        "functools",
         "hashlib",
         "itertools",
         "json",
@@ -75,6 +77,9 @@ LAYER_STDLIB = {"domain": frozenset(), "application": frozenset({"asyncio"})}
 #: Third-party packages an inner layer may import: pydantic, and its core, whose
 #: ``PydanticCustomError`` is how a validator names the shape of what it refused.
 THIRD_PARTY = frozenset({"pydantic", "pydantic_core"})
+
+#: What gnx gives an inner layer: the one problem record and error base every component shares.
+KERNEL = frozenset({"gnx.config", "gnx.errors", "gnx.problems"})
 
 #: ix packages an inner layer may import, by layer.
 INNER = {"domain": ("ix.domain",), "application": ("ix.domain", "ix.application")}
@@ -105,7 +110,7 @@ def _violations(file: Path, layer: str) -> set[str]:
         if root == "ix":
             if not _within(module, INNER[layer]):
                 bad.add(module)
-        elif root not in PURE_STDLIB | THIRD_PARTY | LAYER_STDLIB[layer]:
+        elif module not in KERNEL and root not in PURE_STDLIB | THIRD_PARTY | LAYER_STDLIB[layer]:
             bad.add(root)
     for node in ast.walk(ast.parse(file.read_text(encoding="utf-8"))):
         if (
@@ -139,12 +144,13 @@ def test_the_scan_catches_what_it_claims(tmp_path: Path) -> None:
     file.write_text(
         "from typing import TYPE_CHECKING\n"
         "import json, hashlib, re\n"
+        "import gnx.problems, gnx.registry\n"
         "import yaml\n"
         "import click\n"
         "from rich.console import Console\n"
         "from pathlib import Path\n"
         "import subprocess, datetime, time, random, uuid, zipfile, os, asyncio\n"
-        "from ix.adapters._out.matrix_documents import GenreFiles\n"
+        "from ix.adapters._out.documents import GenreFiles\n"
         "from ix.composition import root\n"
         "from ix.application.experiments import examine\n"
         "from ix.domain.schema import Record\n"
@@ -153,8 +159,8 @@ def test_the_scan_catches_what_it_claims(tmp_path: Path) -> None:
         "text = open('x').read()\n"
     )
     assert _violations(file, "domain") == {
-        "yaml", "click", "rich", "pathlib", "subprocess", "datetime", "time", "random",
-        "uuid", "zipfile", "os", "asyncio", "ix.adapters._out.matrix_documents",
+        "gnx", "yaml", "click", "rich", "pathlib", "subprocess", "datetime", "time", "random",
+        "uuid", "zipfile", "os", "asyncio", "ix.adapters._out.documents",
         "ix.composition", "ix.application.experiments", "matrix", "open()",
     }  # fmt: skip
     in_application = _violations(file, "application")
@@ -171,7 +177,7 @@ def test_only_composition_wires_outbound_adapters() -> None:
         if any(_within(module, ("ix.adapters._out",)) for module in _imports(file))
     }
     outside = {name for name in importers if not name.startswith("adapters/_out/")}
-    assert outside == {"composition/__init__.py", "composition/entry_point.py"}
+    assert outside == {"composition/__init__.py", "composition/adapters.py"}
 
 
 def test_outbound_adapters_know_neither_use_cases_nor_the_command_line() -> None:
@@ -241,14 +247,12 @@ def test_only_composition_names_a_store() -> None:
     assert {file.relative_to(SRC).as_posix() for file in _files() if stores & names(file)} == set()
 
 
-#: The registry's API: every public method of matrix's ``Registry``, read from the class so a
+#: The registry's API: every public method of gnx's ``Registry``, read from the class so a
 #: verb added there is scanned here, less the two it shares with objects ix holds in plenty
-#: (``json.load``, ``matrix.load``, a store's ``load`` and ``describe``).
+#: (``json.load``, a store's ``load``, a session's ``close``).
 REGISTRY_VERBS = frozenset(
-    name
-    for name, member in vars(matrix.Registry).items()
-    if callable(member) and not name.startswith("_")
-) - {"load", "describe"}
+    name for name, member in vars(Registry).items() if callable(member) and not name.startswith("_")
+) - {"load", "close"}
 
 
 def _ix_own(receiver: ast.expr) -> bool:
@@ -275,9 +279,9 @@ def _registers(file: Path) -> bool:
 
 
 def test_only_composition_calls_the_registry() -> None:
-    """The registry will move; ix calls it from ``ix.composition`` alone, so the move is one
+    """The registry may be replaced; ix calls it from ``ix.composition`` alone, so the move is one
     change in one place. An adapter hands over what it builds and never registers it."""
-    assert {"register", "register_payload", "add_point", "create", "entries"} <= REGISTRY_VERBS
+    assert {"register", "add_point", "create", "entries", "failures"} <= REGISTRY_VERBS
     calling = {file.relative_to(SRC).as_posix() for file in _files() if _registers(file)}
     assert calling and all(path.startswith("composition/") for path in calling), calling
 
@@ -290,7 +294,7 @@ def test_only_composition_calls_the_registry() -> None:
         'self._r.create("ix.v1.sensor", "acme.v1.probe")',
         'extensions.add_point("acme.v1.point")',
         'found = catalog.entries("ix.v1.sensor")',
-        'registry.register_payload("acme.v1.kind", Model)',
+        'registry.register("payload-type", "acme.v1.kind", Model)',
     ],
 )
 def test_a_registry_call_is_found_whatever_the_receiver_is_called(
@@ -358,11 +362,11 @@ class TestLibrarySurface:
         # Changed requirement (ruling Q5, long runs): a run started detached is followed and
         # stopped through the library as the command does, with the status it returns.
         functions = {"load", "validate", "resolve", "plan", "register", "deviations", "run",
-                     "start", "status", "events", "stop", "report", "runs", "genres", "kinds",
+                     "start", "status", "events", "stop", "report", "runs", "genres", "types",
                      "skill", "error_document", "configure_telemetry"}  # fmt: skip
-        documents = {"Validation", "Problem", "Design", "Plan", "Registered", "Deviations",
-                     "Report", "Status", "Runs", "Genres", "Kinds"}  # fmt: skip
-        authored = {"Experiment", "Genre", "Kind"}
+        documents = {"Validation", "Design", "Plan", "Registered", "Deviations",
+                     "Report", "Status", "Runs", "Genres", "Types"}  # fmt: skip
+        authored = {"Experiment", "Genre"}
         errors = {"IxError", "ConfigError", "NotFoundError", "InvalidExperimentError",
                   "RegistrationConflictError", "UnregisteredError", "UsageError"}  # fmt: skip
         # Changed requirement: the exit table's "what to do next" column (EXIT_NEXT) is
@@ -373,19 +377,23 @@ class TestLibrarySurface:
         # module of functions, ix.mutants (sample, map, read), which returns JSON-ready documents.
         namespaces = {"mutants"}
         assert set(ix.__all__) == functions | documents | authored | errors | tables | namespaces
-        assert len(ix.__all__) <= 46
+        assert len(ix.__all__) <= 45
         assert set(ix.mutants.__all__) == {"sample", "map", "read"}
 
     def test_no_declared_name_is_shadowed_by_a_subpackage(self) -> None:
         """Importing ``ix.<sub>`` binds ``<sub>`` on ``ix``; a function of the same name
         would be replaced by the module the first time anything imported it."""
+        # ``genres/`` holds data files alone, read as files: nothing imports it, and it holds
+        # nothing to import.
+        assert {path.suffix for path in (SRC / "genres").iterdir()} == {".yaml"}
         modules = {path.stem for path in SRC.iterdir() if path.is_dir() or path.suffix == ".py"}
+        modules -= {"genres"}
         # A declared module (ix.mutants) is the module itself, so it shadows nothing.
         declared_modules = {name for name in ix.__all__ if inspect.ismodule(getattr(ix, name))}
         assert declared_modules == {"mutants"}
         assert not ((set(ix.__all__) - declared_modules) & modules)
-        ix.skill()  # reads the genre and kind packages
-        for name in ("genres", "kinds", "plan", "validate", "register", "deviations", "run",
+        ix.skill()  # reads the genre files
+        for name in ("genres", "types", "plan", "validate", "register", "deviations", "run",
                      "start", "status", "events", "stop", "report", "runs"):  # fmt: skip
             assert callable(getattr(ix, name)), name
 
@@ -403,19 +411,20 @@ def test_importing_ix_loads_no_host_and_wires_nothing() -> None:
     assert result.stdout.strip() == "[]"
 
 
-def test_the_domain_names_no_genre_and_no_kind() -> None:
-    """A new genre or kind is a data file and no edit to the core: no domain module holds a
-    built-in's name in a string it acts on (docstrings aside)."""
-    builtin = SRC / "builtin"
-    genres = {file.stem for file in (builtin / "genres").glob("*.yaml")}
-    kinds = {file.stem.split(".", 1)[1] for file in (builtin / "kinds").glob("*.yaml")}
+def test_the_domain_names_no_genre_and_no_type() -> None:
+    """A new genre is a data file and a new type a registration, and neither an edit to the core:
+    no domain module holds a built-in's name in a string it acts on (docstrings aside)."""
+    genres = {file.stem for file in (SRC / "genres").glob("*.yaml")}
+    types = {one.label for one in shipped_types().types.values()}
     assert genres >= {"evaluate", "compare", "characterize", "regress"}
-    assert kinds >= {"http-load", "function-test", "inspect-task", "compose", "judge"}
-    # Words that are also plain English or a family name stay out of the scan; so does
-    # "command", an option type the domain holds before any kind, and "check", the word for
-    # what an A/A pass, a preflight and a genre do.
-    names = (genres | kinds) - {"none", "process", "prompt", "usage", "memory", "timing",
-                                "outcome", "command", "check"}  # fmt: skip
+    assert types >= {"http-load", "function-test", "inspect-sample", "compose", "judge"}
+    # Words that are also plain English or a port's name stay out of the scan; so does
+    # "command", the form of an option, "check", the word for
+    # what an A/A pass, a preflight and a genre do, and "counterexample" and "property", the
+    # words for what a search finds and what it breaks.
+    names = (genres | types) - {"none", "process", "prompt", "usage", "memory", "timing",
+                                "outcome", "command", "check", "counterexample",
+                                "property"}  # fmt: skip
     for file in _files("domain"):
         tree = ast.parse(file.read_text(encoding="utf-8"))
         docstrings = {
@@ -483,7 +492,7 @@ def test_every_type_reachable_from_a_public_result_is_exported_from_ix_domain() 
                 walk(field.annotation)
 
     for name in ("Report", "Plan", "Registered", "Deviations", "Validation", "Experiment",
-                 "Genre", "Kind", "Design", "Runs", "Status"):  # fmt: skip
+                 "Genre", "Design", "Runs", "Status"):  # fmt: skip
         walk(getattr(ix, name))
     reachable = {model.__name__ for model in seen} - set(ix.__all__)
     assert {"Interval", "Decision", "SubjectConfig", "Sensitivity"} <= reachable  # the walk works
@@ -519,7 +528,7 @@ def tree(tmp_path: Path) -> Path:
 def test_every_module_is_in_a_layer_and_every_dependency_points_inward() -> None:
     """``layers.json``: no module goes unjudged, and the reach of the layers
     the tests above do not cover is held too: the driven adapters, the matrix adapters, the
-    OpenTelemetry adapter, the matrix components, the built-in data packages."""
+    OpenTelemetry adapter, the matrix components."""
     report = check(MAP, PACKAGE)
     assert report.errors == []
     assert report.findings == []

@@ -129,7 +129,7 @@ lab/<name>/
   probes/*.md         # one probe per file: frontmatter is truth, the body is the prompt
 ```
 
-`ix --skill -r experiment` and `ix --skill -r kinds` teach the file: every key, each kind and
+`ix --skill -r experiment` and `ix --skill -r types` teach the file: every key, each type and
 its options, each sensor and the metrics it provides. A probe's frontmatter is its truth, the reference data a sensor
 measures against; a key no sensor in use reads is refused by `ix validate`, so a typo does
 not pass silently.

@@ -59,12 +59,13 @@ import socket
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from pydantic import BaseModel, ConfigDict
+from gnx.config import Config
+from gnx.errors import ConfigError, NotFoundError
 from pydantic_core import PydanticSerializationError, to_jsonable_python
 
 from matrix.domain.component import LEDGER
 from matrix.domain.construct import Construct
-from matrix.domain.errors import ConfigError, ContractError, NotFoundError, StoreError
+from matrix.domain.errors import ContractError, StoreError
 
 if TYPE_CHECKING:
     from matrix.domain.executor import Run
@@ -78,10 +79,8 @@ TORN = ".torn"
 logger = logging.getLogger("matrix.store")
 
 
-class JsonlStoreConfig(BaseModel):
+class JsonlStoreConfig(Config):
     """``matrix.store`` for ``type: jsonl``."""
-
-    model_config = ConfigDict(frozen=True, extra="forbid")
 
     #: The directory runs are kept under; relative to the working directory.
     root: str = ".matrix/runs"

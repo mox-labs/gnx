@@ -16,6 +16,8 @@ from typing import TYPE_CHECKING, Any
 import hardline
 import httpx2
 import pytest
+from gnx.errors import ConfigError
+from gnx.registry import Extension, Registry
 from hardline import CALL_TYPE_URL, BackendError, CallRecord
 from hardline._matrix import register as register_call
 from hardline.adapters._out.mock import MockBackend
@@ -25,21 +27,19 @@ from opentelemetry.sdk.metrics.export import InMemoryMetricReader
 from opentelemetry.sdk.trace import TracerProvider
 from pydantic import BaseModel
 
+import matrix
 from matrix import (
     MODEL_CALL,
     MODEL_STEP,
     PROMPT,
     SESSION,
     AgentDefinition,
-    ConfigError,
     Executor,
-    Extension,
     MatrixConfig,
     ModelRequest,
     ModelRuntimeError,
     ModelStep,
     ModelStepConfig,
-    Registry,
     RunError,
     Session,
     TokenUsage,
@@ -59,6 +59,7 @@ from matrix.adapters._out.runtime.hardline import (
 from matrix.adapters._out.runtime.pydantic_ai import PydanticAiRuntime, PydanticAiRuntimeConfig
 from matrix.composition.builtins import HardlineModelRuntimeConfig, model_runtime_type_url
 from matrix.domain.agent import BoundAgent
+from matrix.domain.points import payload_schemas
 from matrix.domain.session import CURRENT_SESSIONS
 
 if TYPE_CHECKING:
@@ -222,7 +223,7 @@ def test_check_refuses_what_a_call_could_not_carry() -> None:
     runtime = _runtime()
     with pytest.raises(ConfigError, match="no-such-model") as unknown:
         runtime.check("no-such-model")
-    assert unknown.value.exit_code == 3 and "q" in (unknown.value.fix or "")
+    assert matrix.exit_code(unknown.value) == 3 and "q" in (unknown.value.fix or "")
     runtime.check(None)  # the registry has a default
     runtime.check("h", uses=frozenset({"tools"}))
     runtime.check("h", uses=frozenset({"output"}))
@@ -328,7 +329,7 @@ async def test_a_failed_call_is_a_session_row_with_what_each_attempt_cost() -> N
         model_runtimes={"m": runtime},
         schemas={rating: Review},
     )
-    schemas: dict[str, type[BaseModel]] = {**_registry().payload_schemas(), rating: Review}
+    schemas: dict[str, type[BaseModel]] = {**payload_schemas(_registry()), rating: Review}
     with pytest.raises(RunError) as e:
         await Executor().run(wire({"rate": step}, inputs=[PROMPT], schemas=schemas), {PROMPT: "x"})
     (session,) = e.value.run.rows(SESSION)
@@ -345,16 +346,16 @@ def test_it_registers_its_runtime_and_the_schemas_of_what_it_records() -> None:
     registered by the package whose namespace it is in: hardline's record by hardline."""
     registry = _registry()
     entry = registry.entry("model-runtime", TYPE_URL)
-    assert (entry.drives, entry.stand_in, entry.config) == (
+    assert (entry.drives, matrix.stands_in(entry), entry.config) == (
         ("hardline",),
         False,
         HardlineModelRuntimeConfig,
     )
-    schemas = registry.payload_schemas()
+    schemas = payload_schemas(registry)
     assert (schemas[CALL_TYPE_URL], schemas[FAILED_CALL_TYPE_URL]) == (CallRecord, FailedCall)
     origins = [registry.entry("payload-type", url).origin for url in schemas if "hardline" in url]
     assert origins == ["hardline", "matrix"]
-    assert registry.failures == []
+    assert registry.failures() == ()
 
 
 def test_hardline_s_warnings_are_in_the_plan(tmp_path: Path) -> None:
@@ -403,7 +404,7 @@ def test_a_registry_in_the_runtime_s_config_that_hardline_refuses_is_a_problem_a
         compose(config, registry=_registry())
     paths = {p.path for p in raised.value.problems}
     assert "matrix.model_runtimes.h.models.models.m.family" in paths
-    assert raised.value.exit_code == 3
+    assert matrix.exit_code(raised.value) == 3
 
 
 def _reply(request: httpx2.Request) -> httpx2.Response:

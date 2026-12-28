@@ -1,9 +1,11 @@
 """Installed metadata faked in the two shapes the members ship in: each package its own
 distribution (``matrix``, ``ix``, ...), or every one in a single wheel, ``gnx-sdk``.
 
-A :class:`Dist` is what matrix's ownership lookup (``matrix.installed``) reads of a
-distribution: its name and version, and the files its RECORD lists. :func:`versions_as` fakes,
-from the same list, the two reads a package's own version lookup makes. A test that reads a
+A :class:`Dist` is what gnx's ownership lookup (:mod:`gnx.installed`) reads of a
+distribution: its name and version, and the files its RECORD lists; :func:`extension_points`
+are the entry points one declares, and :func:`discovering` makes them all that is installed.
+:func:`versions_as` fakes, from the same list, the two reads a package's own version lookup
+makes. A test that reads a
 version at import reloads the module under :func:`installed_as`, and :func:`reloaded`
 reloads it again once the real metadata is back.
 """
@@ -14,7 +16,7 @@ import importlib
 from contextlib import contextmanager
 from importlib.metadata import Distribution, PackageNotFoundError
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -58,7 +60,7 @@ def one_wheel(*packages: str) -> list[Dist]:
 
 
 def fakes(dists: list[Dist]) -> dict[str, object]:
-    """What to set on ``matrix.installed`` for its lookup to read ``dists`` as all that is
+    """What to set on ``gnx.installed`` for its lookup to read ``dists`` as all that is
     installed, and to find each package where the first of them to hold it puts it: under its
     root when its record lists the package, else in the source directory its ``.pth`` names
     (:func:`editable`)."""
@@ -77,12 +79,51 @@ def fakes(dists: list[Dist]) -> dict[str, object]:
 
 
 def installed_as(monkeypatch: pytest.MonkeyPatch, dists: list[Dist]) -> None:
-    """matrix's ownership lookup, for every caller in this process, reads ``dists``
+    """gnx's ownership lookup, for every caller in this process, reads ``dists``
     (:func:`fakes`)."""
-    import matrix.installed
+    import gnx.installed
 
     for name, value in fakes(dists).items():
-        monkeypatch.setattr(matrix.installed, name, value)
+        monkeypatch.setattr(gnx.installed, name, value)
+
+
+def extension_points(
+    points: Any, register: Any, dist: str | Dist = "pkg", module: str | None = None
+) -> list[Any]:
+    """The entry points of ``dist``'s extension, whose ``register`` is in ``module`` (named
+    as ``dist`` by default): one per point it declares, each named ``<package>.<point>`` and
+    naming ``<module>:register``, as its pyproject.toml would. A distribution given by name
+    installs that package, as a wheel would."""
+    module = module or (dist if isinstance(dist, str) else dist.name).replace("-", "_")
+    d = dist if isinstance(dist, Dist) else Dist(dist, [f"{module}/__init__.py"])
+
+    class _EP:
+        value = f"{module}:register"
+
+        def load(self) -> Any:
+            if isinstance(register, Exception):
+                raise register
+            return register
+
+    found = []
+    for point in [points] if isinstance(points, str) else points:
+        ep = _EP()
+        ep.name = f"{module.split('.')[0]}.{point}"  # type: ignore[attr-defined]
+        ep.module = module  # type: ignore[attr-defined]
+        ep.dist = d  # type: ignore[attr-defined]
+        found.append(ep)
+    return found
+
+
+def discovering(monkeypatch: pytest.MonkeyPatch, eps: list[Any], *more: Dist) -> None:
+    """Discovery reads ``eps`` as the installed entry points, and their distributions (and
+    ``more``) as everything installed."""
+    installed = {ep.dist.name: ep.dist for ep in eps} | {d.name: d for d in more}
+    monkeypatch.setattr(
+        "gnx.extensions.entry_points",
+        lambda group: [ep for ep in eps if getattr(ep, "group", "gnx.extensions") == group],
+    )
+    installed_as(monkeypatch, list(installed.values()))
 
 
 @contextmanager

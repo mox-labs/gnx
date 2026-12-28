@@ -11,6 +11,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any, TypedDict
 
 import pytest
+from gnx.errors import ConfigError
 
 import matrix
 from matrix import AgentDefinition
@@ -250,7 +251,9 @@ class TestPermissionMode:
         )
 
     def test_unknown_mode_fails_through_the_registry_naming_the_legal_set(self) -> None:
-        from matrix import ConfigError, agent_runtime_type_url, default_registry
+        from gnx.errors import ConfigError
+
+        from matrix import agent_runtime_type_url, default_registry
 
         with pytest.raises(ConfigError) as exc:
             default_registry(discover=False).create(
@@ -534,7 +537,7 @@ def test_what_the_runtime_cannot_play_is_refused_where_it_is_configured(
 ) -> None:
     """The config schema is the declaration of what a session can be given: an option
     outside it fails at composition, at its key, never inside the SDK after the CLI started."""
-    with pytest.raises(matrix.ConfigError) as e:
+    with pytest.raises(ConfigError) as e:
         _create(options)
     assert any(p.path.startswith(f"r.{path}") for p in e.value.problems), e.value.problems
     assert "matrix describe" in (e.value.fix or "")
@@ -550,7 +553,7 @@ def test_skills_an_agent_s_tools_leave_no_way_to_use_are_refused_at_binding(
     fake_sdk: _Captured,
 ) -> None:
     runtime = _runtime(skills=["review"])
-    with pytest.raises(matrix.ConfigError, match="only through the Skill tool") as e:
+    with pytest.raises(ConfigError, match="only through the Skill tool") as e:
         matrix.BoundAgent(_defn(tools=("Read",)), runtime)
     assert "add Skill" in (e.value.fix or "")
     matrix.BoundAgent(_defn(tools=("Read", "Skill")), runtime)
@@ -574,7 +577,7 @@ def test_an_option_the_installed_sdk_lacks_is_refused_at_binding(
         ],
     )
     monkeypatch.setattr(sdk, "ClaudeAgentOptions", older)
-    with pytest.raises(matrix.ConfigError, match="has no skills") as e:
+    with pytest.raises(ConfigError, match="has no skills") as e:
         matrix.BoundAgent(_defn(), _runtime(skills=["review"]))
     assert "upgrade" in (e.value.fix or "")
     matrix.BoundAgent(_defn(), _runtime())

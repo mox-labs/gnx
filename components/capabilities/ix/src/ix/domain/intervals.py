@@ -35,6 +35,8 @@ The methods, and why each:
   intervals (Newcombe 1998, method 10; generalised as the method of variance estimates
   recovery by Zou and Donner 2008). It is used for two pooled counts, whose units do not
   pair.
+* :func:`clean_limit`: the upper confidence limit on a chance after nothing was seen in ``n``
+  tries, one-sided: the exact (Clopper-Pearson) limit at 0 of ``n``.
 """
 
 from __future__ import annotations
@@ -58,6 +60,22 @@ MEDIAN_MIN = 6
 _NORMAL = NormalDist()
 
 type Ends = tuple[float, float]
+
+
+#: The level of :func:`clean_limit`: its one-sided limit is wrong at most this often.
+CLEAN_LEVEL = 0.05
+
+
+def clean_limit(n: int) -> float:
+    """The one-sided 95% upper confidence limit on the chance ``p`` that one try finds
+    something, after ``n`` independent tries with the same ``p`` found nothing.
+
+    ``n`` tries all find nothing with probability ``(1 - p) ** n``, which falls as ``p`` grows.
+    The limit is the ``p`` at which that is :data:`CLEAN_LEVEL`: ``1 - 0.05 ** (1 / n)``. Any
+    larger ``p`` would have given ``n`` clean tries in a row less than one time in twenty. It is
+    a statement about ``p``, not the probability that the next try finds something, and it needs
+    the tries to be independent. 1 for no tries at all: nothing is ruled out."""
+    return 1.0 if n < 1 else -math.expm1(math.log(CLEAN_LEVEL) / n)
 
 
 # --- distributions -----------------------------------------------------------------------

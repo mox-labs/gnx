@@ -10,14 +10,13 @@ from typing import TYPE_CHECKING
 
 import pytest
 from _testing.installed import Dist, installed_as
+from gnx.errors import ConfigError, NotFoundError
 
+import matrix
 from matrix import (
     AgentDefinition,
     BoundAgent,
-    ConfigError,
     MatrixConfig,
-    NotFoundError,
-    Registry,
     compose,
     default_registry,
 )
@@ -26,6 +25,8 @@ from matrix.adapters._out.runtime.mock import MockAgentRuntime
 if TYPE_CHECKING:
     from collections.abc import Mapping
     from pathlib import Path
+
+    from gnx.registry import Registry
 
 
 def _agents_dir(tmp_path: Path) -> Path:
@@ -413,7 +414,7 @@ def test_extension_runtime_registers_by_entry_point(monkeypatch: pytest.MonkeyPa
             return register
 
     monkeypatch.setattr(
-        "matrix.composition.container.entry_points",
+        "gnx.extensions.entry_points",
         lambda group: [_EP()] if group == "gnx.extensions" else [],
     )
     installed_as(monkeypatch, [installed])
@@ -467,7 +468,7 @@ def test_selecting_what_an_incomplete_install_lacks_is_a_config_error_saying_how
     monkeypatch.delitem(sys.modules, "matrix.adapters._out.runtime.hardline", raising=False)
     with pytest.raises(ConfigError) as raised:
         compose(_config(**config))
-    error = raised.value.payload()["error"]
+    error = matrix.error_envelope(raised.value)["error"]
     assert error["kind"] == "config"
     (found,) = error["problems"]
     assert (found["kind"], found["got"]) == ("dependency_missing", module)

@@ -1,8 +1,8 @@
-# Adding a collector type, a source kind, a converter or a transform
+# Adding a collector type, a source kind, a converter, a transform or a deliverer
 
-Each is an extension, registered at one of recon's points on matrix's registry. recon's own built-ins register the same way, from recon's `gnx.extensions` entry point (`recon._matrix:register`), so a package you install alongside recon is wired exactly as `api` or `$html2text` are, without editing recon; and code using recon registers its own in-process, at the same points, with `recon.open(extensions=[register])`.
+Each is an extension, registered at one of recon's points on gnx's registry. recon's own built-ins register the same way, from recon's `gnx.extensions` entry point (`recon._registry:register`), so a package you install alongside recon is wired exactly as `api` or `$html2text` are, without editing recon; and code using recon registers its own in-process, at the same points, with `recon.open(extensions=[register])`.
 
-Everything an extension names is in `recon.extension`, the published contract; import nothing else of recon.
+Everything an extension names of recon is in `recon.extension`, the published contract; import nothing else of recon. What every component shares is gnx's: a type's config derives from `gnx.config.Config`, and what `check` finds is a list of `gnx.problems.Problem`.
 
 | Point (`POINTS[...]`) | A config names it | An entry is |
 |---|---|---|
@@ -10,8 +10,9 @@ Everything an extension names is in `recon.extension`, the published contract; i
 | `recon.source` (`"source"`) | a catalog source's `type:` (`api`, `local`, `file`, `mcp`, or a type URL) | `build()` giving a `SourceKind`; its `config` the schema of the kind's own keys |
 | `recon.converter` (`"converter"`) | a body's `converter=` (`json`, `xml`, `lines`, `document`), or its media type | `build()` giving a `Converter` |
 | `recon.transform` (`"transform"`) | `path\|$name`: a built-in by its short name (`$html2text`), any other by its type URL (`$acme.v1.transform.domain`) | `build()` giving a callable: value in, value out |
+| `recon.deliverer` (`"deliverer"`) | a subscription's `deliver: {type: ...}`: a built-in by its short name (`command`, `webhook`), any other by its type URL (`acme.v1.deliverer.queue`) | `build(**needs)` giving a `Deliverer`; its `config` the schema of its own keys there |
 
-matrix's rules hold: a type URL is `<namespace>.v<N>.<name>`, kebab-case segments; one registered twice is refused, naming both; an extension that fails to load is quarantined whole, every entry it registered with it, and the others load. `recon types --json` lists what is registered, whose each is, each type's and kind's config schema, and each converter's media types; `recon status --json` lists anything that failed to load.
+The registry's rules hold: a type URL is `<namespace>.v<N>.<name>`, kebab-case segments; one registered twice is refused, naming both; an extension that fails to load is quarantined whole, every entry it registered with it, and the others load. `recon types --json` lists what is registered, whose each is, each type's, kind's and deliverer's config schema, and each converter's media types; `recon status --json` lists anything that failed to load.
 
 ## A collector type
 
@@ -21,15 +22,13 @@ A type talks to its source, and gives recon what it got as **items**. recon does
 # my_package/recon_sqlite.py
 import sqlite3
 
-from pydantic import BaseModel, ConfigDict
+from gnx.config import Config
 
 from recon.extension import POINTS, PlainKind, Record, source_needed
 
 
-class SqliteSettings(BaseModel):
+class SqliteSettings(Config):
     """The keys a sqlite collector takes beyond recon's own."""
-
-    model_config = ConfigDict(frozen=True, extra="forbid")
 
     sql: str
     timeout_s: float = 5.0
@@ -196,6 +195,65 @@ A transform receives whatever the path resolved to (often `None` when a field is
 
 A transform that reads files the records name says so by taking a keyword-only `roots`: recon passes the directories the mission declares (its own and each `local` source's), and the transform reads only under them, as `$markitdown` does. recon binds `roots` to every transform that takes it; none is named. A transform may also take a keyword-only `base`, the directory a relative path in a record is relative to: recon binds a `local` source's directory for the records of a run against it.
 
+## A deliverer
+
+A deliverer gives a row a subscription has not acked to one kind of receiver: a program, a URL, a queue, a chat service. recon does the rest, for every deliverer the same way: which rows, their text cleaned and cut, how long an attempt may take, giving a failed row again, setting one aside after its last attempt, and the cursor. Yours does none of it.
+
+```python
+# my_package/recon_queue.py
+from gnx.config import Config
+
+from recon.extension import POINTS, Delivered, Uses
+
+
+class QueueConfig(Config):
+    """The keys a queue deliverer takes in deliver:, beyond recon's own."""
+
+    directory: str
+
+
+class QueueDeliverer:
+    """Drops each delivery into a directory, a file each, for another program to take."""
+
+    def __init__(self, *, project):
+        self._project = project
+
+    def uses(self, settings):
+        return Uses()
+
+    def deliver(self, delivery, settings, *, timeout_s):
+        directory = self._project / settings.directory
+        directory.mkdir(parents=True, exist_ok=True)
+        (directory / f"{delivery.id}.json").write_text(delivery.model_dump_json(by_alias=True))
+        return Delivered(True)
+
+
+def register(registry):
+    registry.register(
+        POINTS["deliverer"],
+        "acme.v1.deliverer.queue",
+        QueueDeliverer,
+        config=QueueConfig,
+        needs={"project"},
+        summary="a file for each delivery, in a directory",
+    )
+```
+
+```yaml
+subscriptions:
+  - name: new-mail
+    output: inbox
+    deliver: {type: acme.v1.deliverer.queue, directory: queue, fields: [subject]}
+```
+
+Its entry point is `"my_package.recon.deliverer" = "my_package.recon_queue:register"`, as a collector type's is.
+
+- **Building.** `build(**needs)`, for each delivery of a subscription that names it, with exactly the needs its registration names (`recon.extension.DELIVERER_NEEDS`): `project` (the person's project root), `clock`, `credentials` (its `resolve("env:NAME" | "file:PATH", "<your key>")` gives the value held now, or None for a variable not set), `post` (one HTTP POST to `https` or this machine: no redirect followed, bounded in time and in what it reads of the reply; `post_refusal(url)` says in your config's validator what it would refuse) and `program_env` (the environment to start a program with, holding no credential of recon's). Building must be pure, as a collector type's.
+- **`config`** is required, and must refuse unknown keys; a type with no key of its own registers an empty `Config`. It may not take a key `deliver:` has for every deliverer (`type`, `fields`, `max_per_tick`, `attempts`, `deadline`, `timeout`, `max_chars`). The plan validates against it, each problem at its path, shows each value with its field's `description` as the note, and quotes no value in a problem, since a credential may stand where its reference belongs. Say what to write instead as `fix` in a `PydanticCustomError`'s context.
+- **`uses(settings)`** is pure, and says what delivering under a config uses of the host: `Uses(programs={"<key>": [program, *args]}, env={"NAME": "<key>"})`. The plan warns of a program a schedule would fetch unpinned, and of a variable not set or that a tick will not have; and `credentials` refuses a variable it does not name.
+- **`deliver(delivery, settings, *, timeout_s)`** gives one `Delivery` (`recon.v1.delivery`: `delivery.document()` is its JSON data) once, and returns `Delivered(True)`, or `Delivered(False, why)`. What it raises is a failed attempt too. Return within `timeout_s`, and leave nothing running past it: recon does not stop yours. The same delivery may come again with the same `id`: pass the `id` on, so the receiver can drop it.
+- **A row is a stranger's text.** Pass `delivery.key` and `delivery.fields` as data: never into a shell, a query, a URL or a prompt. Keep what you were given to sign with or log in with out of `why`, which is stored.
+
 ## When a plugin is broken
 
-A plugin that raises on import, registers the wrong kind of object, names a need recon does not supply, has a `config` that lets unknown keys through, reuses a name another package registered, or whose build raises, is reported (in `recon status`, in `survey --dry-run` warnings, and on stderr) and left out. Every other extension still loads. A config that uses the broken type gets a plan problem that says it is installed but failed to load, with the error. When two packages register the same type URL, its namespace's owner keeps it (matrix's rule); recon's own converters keep their media types.
+A plugin that raises on import, registers a `config` that lets unknown keys through or the wrong kind of object, names a need recon does not supply, has (for a deliverer) no `config` or one that takes recon's own keys, reuses a name another package registered, or whose build raises, is reported (in `recon status`, in `survey --dry-run` warnings, and on stderr) and left out. Every other extension still loads. A config that uses the broken type or deliverer gets a plan problem that says it is installed but failed to load, with the error. When two packages register the same type URL, its namespace's owner keeps it (the registry's rule); recon's own converters keep their media types.

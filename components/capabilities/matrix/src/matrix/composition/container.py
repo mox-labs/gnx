@@ -2,7 +2,7 @@
 
 The only place that joins domain concepts to concrete adapters. :func:`compose` builds, in
 order, and reports **every** problem it meets as one ConfigError, each a
-:class:`~matrix.domain.problems.Problem` with its key path:
+:class:`~gnx.problems.Problem` with its key path:
 
 1. **observers**, each ``matrix.observers`` entry resolved through the registry, and the
    ``otel`` observer when the standard ``OTEL_*`` variables ask for export;
@@ -39,9 +39,14 @@ import hashlib
 import json
 import secrets
 from datetime import UTC, datetime
-from importlib.metadata import distributions, entry_points
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
+
+from gnx.errors import ConfigError, GnxError, NotFoundError, invalid
+from gnx.extensions import load_extensions
+from gnx.files import default_loader
+from gnx.problems import problem, sourced
+from gnx.registry import Extension, Registry
 
 from matrix.adapters._in.signals import cancel_on_signals
 from matrix.composition import telemetry
@@ -56,38 +61,29 @@ from matrix.composition.builtins import (
     store_type_url,
 )
 from matrix.composition.builtins import register as register_builtins
-from matrix.composition.config import default_loader
 from matrix.domain.agent import AgentDefinition, BoundAgent
 from matrix.domain.agent_step import AGENT_RESPONSE, AGENT_STEP
 from matrix.domain.component import Wiring, wire
 from matrix.domain.config import ComponentConfig, Config, MatrixConfig, RuntimeConfig
-from matrix.domain.errors import (
-    CompilationError,
-    ConfigError,
-    MatrixError,
-    NotFoundError,
-    invalid,
-)
+from matrix.domain.errors import CompilationError
 from matrix.domain.executor import Executor, Limits, Reuse
 from matrix.domain.model_step import MODEL_CALL, MODEL_STEP
 from matrix.domain.needs import NEEDS, ModelRuntimes, model_runtime_named
 from matrix.domain.optional import SupportsResolved, SupportsWarnings
+from matrix.domain.points import MATRIX_POINTS, declare_points, payload_schemas
 from matrix.domain.ports._out.construct_store import location_of
-from matrix.domain.problems import problem, sourced
-from matrix.domain.registry import MATRIX_POINTS, Extension, Registry, normalized
-from matrix.installed import installers
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
-    from importlib.metadata import EntryPoint
+    from collections.abc import Iterable, Iterator, Mapping, Sequence
+
+    from gnx.config import Loader
+    from gnx.problems import Problem
 
     from matrix.domain.executor import Run
-    from matrix.domain.loading import Loader
     from matrix.domain.observer import Observer
     from matrix.domain.ports._out.agent_runtime import AgentRuntime
     from matrix.domain.ports._out.construct_store import ConstructStore
     from matrix.domain.ports._out.model_runtime import ModelRuntime
-    from matrix.domain.problems import Problem
 
 
 class Container:
@@ -229,7 +225,7 @@ class Container:
             **self._context,
             "agents": dict(self._agents),
             "model_runtimes": self._model_runtimes,
-            "schemas": self._registry.payload_schemas(),
+            "schemas": payload_schemas(self._registry),
             "cwd": self._context.get("cwd"),
         }
 
@@ -285,13 +281,13 @@ class Container:
                     where=f"{where}.config",
                 )
                 prints[entry.name] = self._fingerprint(entry)
-            except MatrixError as e:
+            except GnxError as e:
                 problems += _problems_of(e, where, entry)
         try:
             wiring = wire(
                 built,
                 inputs=kinds,
-                schemas=self._registry.payload_schemas(),
+                schemas=payload_schemas(self._registry),
                 fingerprints=prints,
             )
             if not problems:
@@ -510,214 +506,53 @@ def _reply_clashes(
     return found
 
 
-def _problems_of(error: MatrixError, where: str, entry: ComponentConfig) -> list[Problem]:
+def _problems_of(error: GnxError, where: str, entry: ComponentConfig) -> list[Problem]:
     """``error`` from building one component entry, as problems under ``where``."""
     if error.problems:
         return list(error.problems)
+    fix = _fix_of(error)
     if error.kind == "not_found" and error.details.get("type_url") == entry.type:
         return [
             problem(
                 f"{where}.type",
                 "name_unknown",
                 error.message,
-                fix=error.fix
+                fix=fix
                 or "name a registered component; `matrix catalog --point component` lists them",
                 got=entry.type,
             )
         ]
     kind = "name_unknown" if error.kind == "not_found" else "invalid_value"
-    return [problem(f"{where}.config", kind, error.message, fix=error.fix)]
+    return [problem(f"{where}.config", kind, error.message, fix=fix)]
 
 
-#: The entry point group every extension, matrix's own built-ins included, registers through.
-#: An entry point's name is a point the extension registers at or declares, and its value the
-#: extension's ``register(registry)``: an extension at three points has three entry points,
-#: one ``register``.
-ENTRY_POINT_GROUP = "gnx.extensions"
-
-#: The group's name before gnx-sdk 0.1. Nothing registers through it: an extension that still
-#: declares it is reported, unimported, with the line to change.
-RENAMED_FROM = "matrix.extensions"
-
-
-def _registers(point: EntryPoint) -> Callable[[Registry], None]:
-    """``point``'s ``register``, imported only when it is called, so that an import that
-    fails quarantines that one extension."""
-
-    def register(registry: Registry) -> None:
-        found = point.load()
-        if not callable(found):
-            raise TypeError(f"{point.value} is not callable; expected register(registry)")
-        found(registry)
-
-    return register
-
-
-def _refused(why: str) -> Callable[[Registry], None]:
-    """A ``register`` that raises ``why``, for an extension refused unimported."""
-
-    def register(registry: Registry) -> None:
-        raise ConfigError(
-            why,
-            fix="name each entry point <package>.<point>, after the top-level package its "
-            "value is in, and install that package from the one distribution that declares it",
-        )
-
-    return register
-
-
-def _refusal(dist: str, points: list[EntryPoint]) -> str | None:
-    """Why the extension ``dist`` declares at ``points`` (one ``register``) is refused; None
-    when its entry points are named after its ``register``'s top-level package and ``dist``
-    alone installs that package (:mod:`~matrix.installed`)."""
-    value = points[0].value
-    package = _package(points[0])
-    named = sorted({point.name.split(".", 1)[0] for point in points if "." in point.name})
-    if named != [package] or any("." not in point.name for point in points):
-        names = ", ".join(sorted(point.name for point in points))
-        return (
-            f"{dist}'s entry points {names} must be named {package}.<point>, after {value}'s "
-            "package"
-        )
-    if package != package.lower():
-        return (
-            f"{dist}'s {value} is in the package {package!r}: a package's origin is its name "
-            f"in lowercase, which is another package's ({package.lower()!r})"
-        )
-    found = installers(package)
-    if found == {dist}:
-        return None
-    if not found:
-        return (
-            f"no installed distribution's record lists the file Python imports as "
-            f"{package!r}, which {dist}'s {value} is in"
-        )
-    return (
-        f"{package!r}, which {dist}'s {value} is in, is installed by {', '.join(sorted(found))}"
-        + ("" if len(found) == 1 else ": uninstall each of them, then install one of them again")
-    )
-
-
-def _package(point: EntryPoint) -> str:
-    """The top-level package ``point``'s value names, read as text: a value that is no module
-    path is refused like any other, not raised on."""
-    return point.value.partition(":")[0].split(".", 1)[0].strip()
-
-
-def _readable(group: str, refused: list[Extension]) -> list[EntryPoint]:
-    """The ``group`` entry points of each distribution whose entry points can be read, the
-    first of a name on the path as ``entry_points`` takes them; each that cannot is added to
-    ``refused``, as an extension that raises why."""
-    points: list[EntryPoint] = []
-    seen: set[str] = set()
-    for dist in distributions():
-        name = "(no distribution)"
-        try:
-            name = dist.name or name
-            if normalized(name) not in seen:
-                points += dist.entry_points.select(group=group)
-        except Exception as error:  # noqa: BLE001 - one distribution's metadata stops no other
-            why = f"{name}'s entry points cannot be read: {type(error).__name__}: {error}"
-            origin = f"distribution:{normalized(name)}"
-            refused.append(
-                Extension(name=name, origin=origin, register=_refused(why), points=frozenset())
-            )
-        seen.add(normalized(name))
-    return points
-
-
-def installed_extensions(group: str = ENTRY_POINT_GROUP) -> list[Extension]:
-    """Every extension installed at the ``group`` entry point, with the points it declares,
-    read from the installed metadata: nothing is imported. The entry points of one
-    distribution that name one ``register`` are one extension.
-
-    An entry point's name is its ``register``'s top-level package, a dot, and a point
-    (``ix_cosmic_ray.ix.mutant-source``), and the extension's origin is that package, by its
-    normalized name. An extension whose entry points are named otherwise, or whose package is
-    not installed by the declaring distribution alone (:mod:`~matrix.installed`), is refused
-    without being imported, under an origin that names its distribution: its ``register``
-    raises why, which quarantines it."""
-    declared: dict[tuple[str, str], list[EntryPoint]] = {}
-    found: list[Extension] = []
-    try:
-        points = list(entry_points(group=group))
-    except Exception:  # noqa: BLE001 - some distribution's entry points cannot be read
-        points = _readable(group, found)
-    for point in points:
-        dist = (point.dist.name if point.dist is not None else None) or "(no distribution)"
-        declared.setdefault((dist, point.value), []).append(point)
-    for (dist, value), points in declared.items():
-        try:
-            why = _refusal(dist, points)
-        except Exception as error:  # noqa: BLE001 - one distribution's metadata stops no other
-            why = f"{dist}'s {value} could not be checked: {type(error).__name__}: {error}"
-        found.append(
-            Extension(
-                name=value,
-                # A refused extension is named for its distribution, apart from any package.
-                origin=f"distribution:{normalized(dist)}"
-                if why
-                else normalized(_package(points[0])),
-                register=_refused(why) if why else _registers(points[0]),
-                points=frozenset(point.name.split(".", 1)[-1] for point in points),
-            )
-        )
-    return found + (_left_behind() if group == ENTRY_POINT_GROUP else [])
-
-
-def _left_behind() -> list[Extension]:
-    """Each distribution that still declares entry points in the group's old name, as an
-    extension refused unimported at the points its entry points name."""
-    try:
-        old = list(entry_points(group=RENAMED_FROM))
-    except Exception:  # noqa: BLE001 - metadata nobody can read shows nothing
-        return []
-    by_dist: dict[str, set[str]] = {}
-    for point in old:
-        dist = (point.dist.name if point.dist is not None else None) or "(no distribution)"
-        by_dist.setdefault(dist, set()).add(point.name.split(".", 1)[-1])
-    return [
-        Extension(
-            name=dist,
-            origin=f"distribution:{normalized(dist)}",
-            register=_refused(
-                f"{dist} registers at the entry-point group {RENAMED_FROM!r}, which is "
-                f"{ENTRY_POINT_GROUP!r} since gnx-sdk 0.1: rename the group in its pyproject.toml"
-            ),
-            points=frozenset(points),
-        )
-        for dist, points in sorted(by_dist.items())
-    ]
-
-
-def load_extensions(registry: Registry, group: str = ENTRY_POINT_GROUP) -> Registry:
-    """Load into ``registry`` every extension installed at the ``group`` entry point that
-    declares a point of its :attr:`~matrix.domain.registry.Registry.scope` (every one, when it
-    has none). An extension that declares none of them is not imported."""
-    found = installed_extensions(group)
-    scope = registry.scope
-    if scope is not None:
-        found = [extension for extension in found if (extension.points or frozenset()) & scope]
-    return registry.load(found)
+def _fix_of(error: GnxError) -> str | None:
+    """How to put ``error`` right in a composition: composition supplies matrix's needs, so a
+    need nobody handed over is the host's own."""
+    missing = error.details.get("needs")
+    if missing:
+        return f"the host hands over {', '.join(missing)}, with compose(context=...)"
+    return error.fix
 
 
 def default_registry(*, discover: bool = True, points: Iterable[str] | None = None) -> Registry:
-    """A registry with the ``gnx.extensions`` entry points loaded that declare one of
-    ``points``, the points the session it serves reads (None: every point, and every
+    """A registry with matrix's points declared and the installed extensions loaded that declare
+    one of ``points``, the points the session it serves reads (None: every point, and every
     extension): matrix's built-ins among them, when a point is one of matrix's.
 
-    ``discover=False`` loads only matrix's built-ins, for tests and hermetic callers.
+    ``discover=False`` loads only matrix's built-ins, for tests and hermetic callers. The
+    registry is open: code that composes in process registers its own before it hands the
+    registry to :func:`compose`, which closes it.
     """
-    registry = Registry(scope=None if points is None else frozenset(points))
-    if discover:
-        return load_extensions(registry)
-    builtins = Extension(
+    # matrix's points come first: an extension that sorts before matrix cannot declare one.
+    own = Extension(
         name="matrix.composition.builtins:register",
         origin="matrix",
-        register=register_builtins,
-        points=frozenset(MATRIX_POINTS),
+        register=declare_points if discover else register_builtins,
     )
-    return registry.load([builtins])
+    schema_help = "see `matrix describe {type_url}` for its config schema"
+    registry = Registry(scope=points, schema_help=schema_help).load([own])
+    return load_extensions(registry) if discover else registry
 
 
 class _Problems:
@@ -727,16 +562,14 @@ class _Problems:
         self.found: list[Problem] = []
         self.complete = True
 
-    def add(
-        self, error: MatrixError, where: str, *, got: Any = None, kind: str | None = None
-    ) -> None:
+    def add(self, error: GnxError, where: str, *, got: Any = None, kind: str | None = None) -> None:
         if error.problems:  # one problem read by several parts is said once
             self.found += [p for p in error.problems if p not in self.found]
             return
         if "missing" in error.details:  # selected, but a dependency of it is not installed
             kind, got = "dependency_missing", error.details.get("missing")
         kind = kind or ("name_unknown" if error.kind == "not_found" else "invalid_value")
-        self.found.append(problem(where, kind, error.message, fix=error.fix, got=got))
+        self.found.append(problem(where, kind, error.message, fix=_fix_of(error), got=got))
 
 
 def build_runtimes(
@@ -774,7 +607,7 @@ def build_runtimes(
             continue
         try:
             built[name] = registry.create(point, url, spec.options(), needs=needs, where=at)
-        except MatrixError as e:
+        except GnxError as e:
             found.add(e, at)
     if problems is None and found.found:
         raise invalid(f"the {point}s cannot be built", found.found)
@@ -800,13 +633,13 @@ def build_observers(
             observers.append(
                 registry.create("observer", url, options, where=f"{source}.observers.{i}")
             )
-        except MatrixError as e:
+        except GnxError as e:
             found.add(e, f"{source}.observers.{i}", got=name)
     otel = observer_type_url("otel")
     if telemetry.requested() is not None and otel not in named and ("observer", otel) in registry:
         try:
             observers.append(registry.create("observer", otel))
-        except MatrixError as e:
+        except GnxError as e:
             found.add(e, f"{source}.observers")
     if problems is None and found.found:
         raise invalid("the observers cannot be built", found.found)
@@ -848,7 +681,7 @@ def build_store(
         return None
     try:
         store: ConstructStore = registry.create("store", url, matrix.store.options(), where=where)
-    except MatrixError as e:
+    except GnxError as e:
         problems.add(e, where)
         return None
     return store
@@ -964,7 +797,7 @@ def bind_agents(
                 drives=_drives(registry, AGENT_RUNTIME, url),
                 through_model_runtime=_through_model_runtime(registry, url),
             )
-        except MatrixError as e:
+        except GnxError as e:
             found.add(e, where)
         except ValueError as e:  # pydantic's ValidationError
             found.found.append(problem(where, "invalid_value", str(e)))
@@ -987,10 +820,11 @@ def compose(
 
     ``base_dir`` anchors relative ``definitions`` directories that ``load_config`` did not
     already resolve. ``definitions`` adds definitions the caller holds to those the
-    configured directories hold. ``context`` is what the host hands the extensions that
-    declare they need it: ``cwd``, and needs of the host's own. ``source`` is the key every
-    problem's path starts with. ``loader`` reads the definition directories (default: the
-    file source).
+    configured directories hold. ``registry`` (default: :func:`default_registry`'s) is closed
+    here, so nothing is registered in it after something was built from it. ``context`` is what
+    the host hands the extensions that declare they need it: ``cwd``, and needs of the host's
+    own. ``source`` is the key every problem's path starts with. ``loader`` reads the
+    definition directories (default: the file source).
 
     Raises ConfigError listing every problem; ``complete`` is False when a problem kept a
     check from being made (an agent whose agent runtime could not be built). A ``context``
@@ -998,7 +832,7 @@ def compose(
     """
     full = config if isinstance(config, Config) else Config[Any](matrix=config, client=None)
     matrix = full.matrix
-    reg = registry if registry is not None else default_registry(points=MATRIX_POINTS)
+    reg = (registry if registry is not None else default_registry(points=MATRIX_POINTS)).close()
     root = Path(base_dir) if base_dir is not None else Path.cwd()
     problems = _Problems()
     given = dict(context or {})
@@ -1036,7 +870,7 @@ def compose(
     unread = False
     try:
         loaded = load_definitions(directories, loader=loader)
-    except MatrixError as e:
+    except GnxError as e:
         unread = True
         if e.problems:
             problems.found += _definition_problems(e.problems, f"{source}.definitions", directories)

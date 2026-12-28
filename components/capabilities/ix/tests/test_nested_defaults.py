@@ -2,11 +2,11 @@
 runtime decides: each declared, shown by the plan, frozen by registration, and handed to the
 adapter, as every other default is (review D1, completed; design record §29).
 
-A mapping option is declared further in one of two shapes: ``fields`` for fixed keys (an
-agent session's ``loop``), ``entries`` for keys the author names (a ``process``
-environment's ``services``). ``default_by`` gives a default that follows the value of an
-option beside it (``http-load``'s ``concurrency`` follows ``load_model``; a loop's
-``prompt``, its ``strategy``). Also here: a collected file too large to keep is no reading,
+A mapping option is read as a model of its own: one with fixed keys (an agent session's
+``loop``), or one for each key the author names (a ``process`` environment's ``services``).
+:class:`~ix.domain.config.DefaultBy` gives a default that follows the value of an option beside
+it (``http-load``'s ``concurrency`` follows ``load_model``; a loop's ``prompt``, its
+``strategy``). Also here: a collected file too large to keep is no reading,
 never a failing one.
 """
 
@@ -17,22 +17,22 @@ import copy
 from typing import TYPE_CHECKING, Any
 
 import pytest
-from ix_fakes import carried, experiment, fake_registry
+from ix_fakes import experiment, fake_registry, made, moved, stand_for
+from pydantic import create_model
 
-from ix.adapters._out.agent_sensors import FunctionTestSensor
-from ix.adapters._out.matrix_agents import _collected
+from ix.adapters._out.environments import ServiceConfig
+from ix.adapters._out.matrix_agents import LoopConfig, _collected
 from ix.adapters._out.matrix_process import MatrixLauncher
 from ix.application.experiments import Vocabulary, examine, find_deviations, register
 from ix.composition import Root
-from ix.domain.kind import merged
+from ix.domain.config import DefaultBy, Duration, marked, merged
+from ix.domain.facets import Response
 from ix.domain.run import Interaction
-from ix.extension import POINTS
 
 if TYPE_CHECKING:
     from pathlib import Path
 
     from ix.domain.design import Design
-    from ix.domain.experiment import EnvironmentConfig
     from ix.domain.run import Bindings
     from ix.extension import Scope
 
@@ -56,7 +56,7 @@ def _sourced(design: Design) -> dict[str, tuple[Any, str]]:
 def _with_services(compare_data: dict[str, Any], **service: Any) -> dict[str, Any]:
     data = copy.deepcopy(compare_data)
     data["environment"] = {
-        "kind": "process",
+        "type": "process",
         "services": {"upstream": {"command": ["./upstream"], **service}},
     }
     return data
@@ -68,15 +68,16 @@ def _looped(evaluate_data: dict[str, Any], **loop: Any) -> dict[str, Any]:
     return data
 
 
-class TestAMappingDeclaredFieldByField:
-    def test_a_loops_defaults_are_its_kinds_and_its_prompt_follows_its_strategy(
-        self, evaluate_data: dict[str, Any], vocabulary: Vocabulary, builtin_kinds: Any
+class TestAMappingWithKeysOfItsOwn:
+    def test_a_loops_defaults_are_its_models_and_its_prompt_follows_its_strategy(
+        self, evaluate_data: dict[str, Any], vocabulary: Vocabulary
     ) -> None:
         design = _design(_looped(evaluate_data, strategy="self-review"), vocabulary)
         loop = design.defaults["subjects.catalog"]["loop"]
         assert isinstance(loop, dict) and isinstance(loop["prompt"], str)
-        session = builtin_kinds.get("subject", "agent-session")
-        prompts = session.options["loop"].fields["prompt"].default_by.values
+        follows = marked(LoopConfig.model_fields["prompt"], DefaultBy)
+        assert follows is not None
+        prompts = follows.values
         assert loop == {
             "rounds": 3,
             "until": "SOLUTION_VERIFIED",
@@ -85,15 +86,15 @@ class TestAMappingDeclaredFieldByField:
         }
         assert "{response}" in loop["prompt"] and "{until}" in loop["prompt"]
         sourced = _sourced(design)
-        assert sourced["subjects.catalog.loop.rounds"] == (3, "kind")
-        assert sourced["subjects.catalog.loop.prompt"] == (prompts["self-review"], "kind")
+        assert sourced["subjects.catalog.loop.rounds"] == (3, "type")
+        assert sourced["subjects.catalog.loop.prompt"] == (prompts["self-review"], "type")
         other = _design(_looped(evaluate_data, strategy="test-feedback", rounds=2), vocabulary)
         tested = other.defaults["subjects.catalog"]["loop"]
         assert isinstance(tested, dict) and isinstance(tested["prompt"], str)
         assert tested["prompt"] == prompts["test-feedback"] and "{failures}" in tested["prompt"]
         assert "rounds" not in tested  # written: 2
 
-    def test_what_a_loop_writes_is_held_to_its_fields(
+    def test_what_a_loop_writes_is_held_to_its_model(
         self, evaluate_data: dict[str, Any], vocabulary: Vocabulary
     ) -> None:
         found = _problems(_looped(evaluate_data, strategy="self-review", roundz=2), vocabulary)
@@ -112,12 +113,12 @@ class TestAMappingOfNamedEntries:
         assert design.defaults["environment"] == {
             "services": {"upstream": {"cwd": ".", "startup_timeout": "30s"}}
         }
-        assert _sourced(design)["environment.services.upstream.startup_timeout"] == ("30s", "kind")
+        assert _sourced(design)["environment.services.upstream.startup_timeout"] == ("30s", "type")
         assert design.options("environment", {"services": {"upstream": {"cwd": "bin"}}}) == {
             "services": {"upstream": {"cwd": "bin", "startup_timeout": "30s"}}
         }
 
-    def test_each_service_is_held_to_its_declaration(
+    def test_each_service_is_held_to_its_model(
         self, compare_data: dict[str, Any], vocabulary: Vocabulary
     ) -> None:
         data = _with_services(compare_data, startup_timeout="soon")
@@ -133,39 +134,17 @@ class TestAMappingOfNamedEntries:
         registered = register(
             examine(data, vocabulary), vocabulary, None, location="r", now="", version=""
         ).registration
-        process = vocabulary.kinds.kinds["ix.v1.environment.process"]
-        services = process.options["services"]
-        assert services.entries is not None
-        entries = services.entries.model_copy(
-            update={
-                "fields": {
-                    **services.entries.fields,
-                    "startup_timeout": services.entries.fields["startup_timeout"].model_copy(
-                        update={"default": "90s"}
-                    ),
-                }
-            }
+        service: Any = create_model(
+            "Service", __base__=ServiceConfig, startup_timeout=(Duration, 90.0)
         )
-        later = process.model_copy(
-            update={
-                "options": {
-                    **process.options,
-                    "services": services.model_copy(update={"entries": entries}),
-                }
-            }
-        )
-        moved = Vocabulary(
+        later = Vocabulary(
             genres=vocabulary.genres,
-            kinds=vocabulary.kinds.model_copy(
-                update={"kinds": {**vocabulary.kinds.kinds, process.name: later}}
+            types=moved(
+                vocabulary.types, "ix.v1.environment.process", services=(dict[str, service], ...)
             ),
         )
-        found = {
-            d.field: (d.registered, d.current)
-            for d in find_deviations(
-                examine(copy.deepcopy(data), moved), moved, registered
-            ).deviations
-        }
+        deviations = find_deviations(examine(copy.deepcopy(data), later), later, registered)
+        found = {d.field: (d.registered, d.current) for d in deviations.deviations}
         assert found["design.defaults.environment.services.upstream.startup_timeout"] == (
             "30s",
             "90s",
@@ -175,23 +154,24 @@ class TestAMappingOfNamedEntries:
 class _Services:
     """A process environment that records what it is brought up with, and starts nothing."""
 
-    given: list[dict[str, Any]] = []
+    given: list[Any] = []
 
-    async def up(self, environment: EnvironmentConfig, *, base: str, scope: Scope) -> Bindings:
-        _Services.given.append(dict(environment.options))
+    def __init__(self, config: Any) -> None:
+        _Services.given.append(config)
+
+    async def up(self, *, base: str, scope: Scope) -> Bindings:
         return {}
 
 
 def test_the_environment_is_given_each_services_defaults(write_experiment: Write) -> None:
-    _Services.given.clear()
     data = experiment()
-    data["environment"] = {"kind": "process", "services": {"up": {"command": ["./up"]}}}
+    data["environment"] = {"type": "process", "services": {"up": {"command": ["./up"]}}}
     registry = fake_registry()
-    registry.register(POINTS["environment"], "ix.v1.environment.process", _Services)
+    stand_for(registry, "environment", "process", _Services)
     report = Root(registry=registry).run(write_experiment(data), exploratory=True)
     assert report.status == "completed", report.errors
-    (given,) = _Services.given
-    assert given["services"]["up"] == {"command": ["./up"], "cwd": ".", "startup_timeout": "30s"}
+    service = _Services.given[-1].services["up"]
+    assert (service.command, service.cwd, service.startup_timeout) == (("./up",), ".", 30.0)
 
 
 class TestADefaultThatFollowsAnotherOption:
@@ -204,7 +184,7 @@ class TestADefaultThatFollowsAnotherOption:
         del closed["probes"][0]["rate"]
         design = _design(closed, vocabulary)
         assert design.defaults["probes.download"]["concurrency"] == 1
-        assert _sourced(design)["probes.download.concurrency"] == (1, "kind")
+        assert _sourced(design)["probes.download.concurrency"] == (1, "type")
 
     def test_it_must_be_written_when_a_cell_fills_what_it_follows(
         self, compare_data: dict[str, Any], vocabulary: Vocabulary
@@ -237,7 +217,7 @@ class TestAFileTooLargeToKeep:
         (tmp_path / "small.py").write_text("x = 1\n")
         (tmp_path / "large.py").write_text("x" * 100)
         found = _collected(tmp_path, ["small.py", "large.py", "absent.py"], limit=50)
-        assert found == {"files": {"small.py": "x = 1\n"}, "files_too_large": ["large.py"]}
+        assert found == ({"small.py": "x = 1\n"}, ("large.py",))
 
     def test_a_sensor_reading_it_gives_no_reading_not_a_failing_one(self) -> None:
         interaction = Interaction(
@@ -247,13 +227,13 @@ class TestAFileTooLargeToKeep:
             probe="ask",
             started_ns=0,
             duration_ns=1,
-            observations={"response": {"files": {}, "files_too_large": ["solution.py"]}},
+            observations={"response": Response(files_too_large=("solution.py",)).document()},
         )
-        sensor = FunctionTestSensor(MatrixLauncher())
+        options = {"file": "solution.py"}
+        sensor = made("sensor", "function-test", options, launcher=MatrixLauncher())
         truth = {"function_name": "f", "test_cases": [{"input": 1, "expected": 1}]}
-        options = carried("sensor", "function-test", {"file": "solution.py"})
         with pytest.raises(ValueError, match="larger than the probe's collect_limit"):
-            asyncio.run(sensor.sense(interaction, truth=truth, options=options))
+            asyncio.run(sensor.sense(interaction, truth=truth))
 
 
 def test_a_deep_merge_keeps_what_is_written() -> None:

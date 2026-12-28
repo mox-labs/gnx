@@ -17,7 +17,7 @@ followed:
 - `run` returns a mapping of kind to one row, or to a list of rows. It may return nothing.
 
 What a row is depends on whether its kind has a **payload type**, a pydantic model
-registered for the kind (`registry.register_payload`, below):
+registered for the kind (at the `payload-type` point, below):
 
 | the kind | a row reaches `run` as | read a field |
 |---|---|---|
@@ -88,7 +88,8 @@ packages = ["src/acme"]
 `acme/src/acme/matrix_ext.py`:
 
 ```python
-from pydantic import BaseModel, ConfigDict
+from gnx.config import Config
+from pydantic import BaseModel
 
 
 class Review(BaseModel):
@@ -98,9 +99,7 @@ class Review(BaseModel):
     score: int
 
 
-class ScorerConfig(BaseModel):
-    model_config = ConfigDict(extra="forbid")  # an unknown key is refused, by its path
-
+class ScorerConfig(Config):  # an unknown key is refused, by its path
     threshold: int = 200
 
 
@@ -138,7 +137,8 @@ def register(registry):
         stability="experimental",
     )
     registry.register("component", "acme.v1.tally", Tally, summary="Counts long diffs")
-    registry.register_payload("acme.v1.review", Review)  # rows of this kind are Review instances
+    # Rows of this kind are Review instances.
+    registry.register("payload-type", "acme.v1.review", Review)
 ```
 
 `matrix.yaml` and `diffs.jsonl`, one JSON row a line:
@@ -163,10 +163,10 @@ Install the package into the environment matrix runs in, then run it:
 ```bash
 uv pip install -e ./acme           # into the venv that has matrix
 # or, for the matrix command installed as a uv tool:
-uv tool install --with-editable ./acme "git+https://github.com/mox-labs/gnx@matrix-v0.13.0#subdirectory=components/capabilities/matrix"
+uv tool install --with-editable ./acme "git+https://github.com/mox-labs/gnx@matrix-v0.14.0#subdirectory=components/capabilities/matrix"
 # or, from a clone of gnx (C=gnx/components/capabilities):
-uv pip install $C/matrix $C/hardline -e ./acme                    # a venv
-uv tool install $C/matrix --with $C/hardline --with-editable ./acme
+uv pip install $C/matrix $C/hardline $C/gnx -e ./acme             # a venv
+uv tool install $C/matrix --with $C/hardline --with $C/gnx --with-editable ./acme
 
 matrix catalog --point component   # the extension loaded
 matrix plan
@@ -748,38 +748,39 @@ class TestMyStore(ConstructStoreConformance):
         return MyStore()
 ```
 
-[The registry](reference/api.md#the-registry) in the API reference has every point, the
-needs a build may declare, and the loading rules.
+[The registry](reference/api.md#the-registry) in the API reference has every point and what it
+holds an entry to; [gnx's reference](../../gnx/docs/reference/library.md#the-registry) has how an
+extension is found and loaded.
 
 ## Loading documents as your own types
 
 ```python
 from typing import Annotated
 
-from pydantic import BaseModel, Field
+from gnx.config import BesideFile, Config
+from gnx.files import load, load_each
+from pydantic import Field
 
-import matrix
 
-
-class Probe(BaseModel):
+class Probe(Config):
     id: str
     prompt: str = Field("", alias="body")  # a markdown file's text arrives as `body`
 
 
-class Experiment(BaseModel):
+class Experiment(Config):
     name: str
-    probes: Annotated[str, matrix.BesideFile()]  # a relative path is read from beside the file
+    probes: Annotated[str, BesideFile()]  # a relative path is read from beside the file
 
 
-experiment = matrix.load(Experiment, "lab/experiment.yaml")
-probes = matrix.load_each(Probe, experiment.probes, key="id", name_from_file=True)
+experiment = load(Experiment, "lab/experiment.yaml")
+probes = load_each(Probe, experiment.probes, key="id", name_from_file=True)
 ```
 
 A YAML file is its mapping; a markdown file is its frontmatter with its text under `body`; a
 folder is one document per file, in name order, a name defined twice refused. Every problem
-in every file arrives at once, as `matrix.Problem` records (`path`, `kind`, `message`, `fix`,
-`allowed`, `got`, `source`) in one `ConfigError`. `load_config` reads the config tiers the
-same way.
+in every file arrives at once, as `gnx.problems.Problem` records (`path`, `kind`, `message`, `fix`,
+`allowed`, `got`, `source`) in one `ConfigError`. `matrix.load_config` reads the config tiers the
+same way. [gnx's reference](../../gnx/docs/reference/library.md#typed-configuration) has the rest.
 
 ## The `matrix` command
 

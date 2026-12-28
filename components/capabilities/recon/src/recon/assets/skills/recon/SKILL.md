@@ -14,8 +14,8 @@ Use recon when records from APIs, shell commands, files in a folder, web pages o
 Do not use recon:
 
 - to read one page, one file or one API response once: read it directly.
-- for a page that renders its content with JavaScript: recon does one HTTP GET and never runs the page's scripts, so the content is not in what comes back.
-- to write to a remote system: recon only reads.
+- for a page that renders its content with JavaScript: recon does one HTTP GET and never runs its scripts, so the content does not come back.
+- to write to a remote system: it reads, and posts what changed.
 
 ## Prerequisites
 

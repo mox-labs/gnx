@@ -2,7 +2,7 @@
 # A survivor that behaves as the original may be marked, under options:
 #   equivalent: "<why it cannot be told from the original>"
 # which moves the probe set's digest: amend the registration with the reason.
-kind: mutant
+type: mutant
 options:
   file: "recon/src/recon/core/application/items.py"
   start: [284, 58]

@@ -32,8 +32,8 @@ the install line as its `fix`.
 
 PyPI has unrelated projects named `matrix`, `ix`, `recon`, `hardline`, `dao` and `gnx`, so
 these packages are never published under their own names. Install gnx-sdk instead of them,
-never beside them: two distributions that install the same module are refused by matrix's
-registry.
+never beside them: the extensions of a module two distributions install are refused by
+gnx's registry.
 
 ## How it is made
 
@@ -60,7 +60,7 @@ repository root:
 | `just sdk-write` | write the files above from the members |
 | `just sdk-check` | fail when they differ from what `sdk.py` writes (part of `just check`) |
 | `just sdk-build [DIR]` | gnx-sdk's wheel holds exactly the members' files, byte for byte, and their entry points, and requires what they require (part of `just ci`) |
-| `just sdk-standalone [DIR]` | gnx-sdk's wheel installed alone into a fresh venv, its modules from it alone, matrix's registry loaded without a failure, and every command through the smoke test `capabilities-standalone` uses (part of `just ci`) |
+| `just sdk-standalone [DIR]` | gnx-sdk's wheel installed alone into a fresh venv, its modules from it alone, every installed extension loaded in the registry without a failure, and every command through the smoke test `capabilities-standalone` uses (part of `just ci`) |
 
 With `DIR`, the last two check the gnx-sdk wheel already built there, as the release does.
 

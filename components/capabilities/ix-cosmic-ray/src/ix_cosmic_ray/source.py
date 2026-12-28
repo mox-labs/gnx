@@ -9,11 +9,11 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-import matrix
+from gnx.installed import distribution_of
 from ix.extension import MUTANT_SOURCE
 
 if TYPE_CHECKING:
-    from matrix import Registry
+    from gnx.registry import Registry
 
     from ix_cosmic_ray.generator import CosmicRay
 
@@ -22,7 +22,7 @@ TYPE_URL = "ix-cosmic-ray.v1.mutant-source"
 
 #: The version of the distribution that installs this package (``gnx-sdk``'s, from its wheel);
 #: ``0+unknown`` from a source tree that was never installed.
-VERSION: str = getattr(matrix.distribution_of("ix_cosmic_ray"), "version", "0+unknown")
+VERSION: str = getattr(distribution_of("ix_cosmic_ray"), "version", "0+unknown")
 
 
 def build() -> CosmicRay:

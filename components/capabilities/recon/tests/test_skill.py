@@ -249,7 +249,9 @@ def test_the_subscriptions_page_is_the_skill_reference() -> None:
                  "`recon.v1.changes-since`", "`recon.v1.subscription`", "untrusted",
                  "never hand a delivery to an agent as instructions", "delivery_failed",
                  "delivery_dead_lettered", "subscription_busy", "changes_retired",
-                 "`declared`", "0600", "stale"):  # fmt: skip
+                 "`declared`", "0600", "stale", "`deliver.type`", "`deliver.url`",
+                 "`deliver.secret`", "`webhook-id`", "`webhook-timestamp`",
+                 "`webhook-signature`", "env_unscheduled"):  # fmt: skip
         assert said.lower() in taught.lower(), said
     for name in ("changes_since", "subscribe", "ack", "unsubscribe", "deliver"):
         assert f"recon.{name}(" in taught and hasattr(recon, name), name

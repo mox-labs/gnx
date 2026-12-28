@@ -2,6 +2,44 @@
 
 All notable changes to matrix. Versions follow semver; before 1.0 a minor may break.
 
+## 0.14.0 — 2026-12-24
+
+What matrix shared with every component is gnx's now, and matrix re-exports none of it.
+
+### Changed
+
+- **Import the registry, type URLs, documents and errors from gnx.**
+
+  | was | is |
+  |---|---|
+  | `matrix.Registry`, `Entry`, `Extension`, `Failure` | `gnx.registry` |
+  | `matrix.load_extensions`, `matrix.distribution_of` | `gnx.extensions`, `gnx.installed` |
+  | `matrix.type_url`, `check_type_url`, `parse_type_url`, `is_type_url`, `TypeUrl` | `gnx.type_urls` |
+  | `matrix.load`, `load_each` | `gnx.files` |
+  | `matrix.Loader`, `Document`, `DocumentSource`, `BesideFile`, `Accumulate` | `gnx.config` |
+  | `matrix.Problem`, `ConfigError`, `NotFoundError` | `gnx.problems`, `gnx.errors` |
+  | `matrix.testing.DocumentSourceConformance` | `gnx.testing` |
+
+- **`except matrix.MatrixError` no longer catches a config problem.** `MatrixError` is the base of
+  matrix's own failures (a command, a component, a run, its store, a runtime); a refused config or
+  an unknown name is gnx's `ConfigError` or `NotFoundError`. `except gnx.errors.GnxError` catches
+  all of them.
+- **`matrix.exit_code(error)` and `matrix.error_envelope(error)`** replace the `exit_code` property
+  and `payload()` method: an error gnx raises has them too.
+- **A runtime declares itself with `declares=RuntimeSpec(stand_in=...)`**, in place of
+  `register(..., stand_in=True)`; `matrix.stands_in(entry)` reads it.
+- **An agent runtime's config type says what its sessions do**, in a `capabilities()` method
+  (`SupportsCapabilities`), in place of `register(..., capabilities=...)`;
+  `matrix.agent_capabilities(entry, config)` replaces `Entry.capabilities(config)`.
+- **A kind's schema is registered at the `payload-type` point like anything else**:
+  `registry.register("payload-type", kind, Model)`, in place of `register_payload`.
+- **`Registry()` holds none of matrix's points.** `default_registry()` declares them, before any
+  extension loads, so none can take one by loading first.
+- **`compose` closes the registry it is given.** Register in it first.
+- `Entry.describe()` is gone: nothing used it, and `describe_extension` is what `matrix describe`
+  prints.
+- matrix no longer depends on PyYAML; it depends on gnx 0.4 and hardline 0.5.
+
 ## 0.13.0 — 2026-12-18
 
 ### Changed

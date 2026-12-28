@@ -2,8 +2,9 @@
 
 A port says what every implementation must do. What only some do is an optional member, and
 each is a protocol of its own, checked with ``isinstance`` where it is read, so a type checker
-sees it and nothing is found by its name. These three are read on runtimes of either kind;
-an optional member of one port alone is declared in that port's module.
+sees it and nothing is found by its name. The first three are read on runtimes of either kind,
+the last on an agent runtime's config; an optional member of one port alone is declared in that
+port's module.
 
 **The rule.** A member may be optional only when its absence has a stated meaning that
 changes nothing another part computes: no warnings shown, a fingerprint of the config alone,
@@ -16,7 +17,9 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 
 if TYPE_CHECKING:
-    from matrix.domain.problems import Problem
+    from gnx.problems import Problem
+
+    from matrix.domain.agent import AgentCapabilities
 
 
 @runtime_checkable
@@ -46,3 +49,12 @@ class SupportsAclose(Protocol):
     once they are done. The extension stays usable after it. Without it: nothing to close."""
 
     async def aclose(self) -> None: ...
+
+
+@runtime_checkable
+class SupportsCapabilities(Protocol):
+    """Kept by an agent runtime's config type: what its sessions do under that config. A caller
+    asks it before anything is built (:func:`~matrix.domain.points.agent_capabilities`).
+    Without it: the runtime says nothing, and a caller assumes nothing."""
+
+    def capabilities(self) -> AgentCapabilities: ...

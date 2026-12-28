@@ -26,12 +26,13 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 import yaml
+from gnx.problems import Problem
 
 from recon.adapters._out.capture_files import FilesystemCaptureLog
 from recon.adapters._out.mission_layout import STATE, mission_dir
 from recon.adapters._out.private_files import make_dirs, open_file, write_file
 from recon.core.domain.capture import CAPTURE_LOG_NAME
-from recon.core.domain.errors import ConfigError, NotFoundError, Problem, ReconError
+from recon.core.domain.errors import ConfigError, NotFoundError, ReconError
 from recon.core.domain.missions import ConfigFile, Exposed, Template
 
 if TYPE_CHECKING:
@@ -100,7 +101,10 @@ class MissionFiles:
             data = yaml.safe_load(text)
         except yaml.YAMLError as exc:
             problem = Problem(
-                "", " ".join(str(exc).split()), kind="yaml_syntax", fix="correct the YAML syntax"
+                path="",
+                message=" ".join(str(exc).split()),
+                kind="yaml_syntax",
+                fix="correct the YAML syntax",
             )
             raise ConfigError(
                 f"{path}: not valid YAML",

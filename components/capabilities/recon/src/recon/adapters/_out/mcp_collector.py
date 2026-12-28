@@ -59,12 +59,13 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Literal, TypeVar
 from urllib.parse import urlsplit
 
-from pydantic import BaseModel, ConfigDict
+from gnx.config import Config
+from gnx.problems import Problem
 
 from recon.core.domain.capture import credential_values
 from recon.core.domain.collector import Body, Requirement, source_needed
 from recon.core.domain.credentials import NOT_A_REFERENCE, REFERENCE_FIX, env_name, reference
-from recon.core.domain.errors import CollectionError, ErrorKind, NoRecordsError, Problem
+from recon.core.domain.errors import CollectionError, ErrorKind, NoRecordsError
 from recon.core.domain.http import REDACTED as REPORTED_REDACTED
 from recon.core.domain.http import reported_url
 from recon.core.domain.substitution import find_unresolved, substitute
@@ -93,12 +94,10 @@ _MAX_ARGUMENT_PROBLEMS = 5
 _CLOSE_SECONDS = 10.0
 
 
-class McpSourceSettings(BaseModel):
+class McpSourceSettings(Config):
     """An ``mcp`` source's own keys: a stdio server's ``command``, ``args`` and ``env``, or a
     remote's credential, ``token`` or ``headers_helper`` (the remote's ``url`` is the shared
     one)."""
-
-    model_config = ConfigDict(frozen=True, extra="forbid")
 
     command: str | None = None
     args: list[str] = []
@@ -107,12 +106,10 @@ class McpSourceSettings(BaseModel):
     headers_helper: str | None = None
 
 
-class McpSettings(BaseModel):
+class McpSettings(Config):
     """An ``mcp`` collector's own keys: the ``tool`` to call with its ``arguments``, or the
     ``resource`` to read; ``vars`` for their placeholders; ``result``, which part of a tool's
     answer holds the records."""
-
-    model_config = ConfigDict(frozen=True, extra="forbid")
 
     tool: str | None = None
     arguments: dict[str, Any] = {}
@@ -780,8 +777,9 @@ def _check(run: Run) -> list[Problem]:
     if settings.tool is None and settings.resource is None:
         problems.append(
             Problem(
-                "tool",
-                "an mcp collector needs tool: (a tool to call) or resource: (a URI to read)",
+                path="tool",
+                message="an mcp collector needs tool: (a tool to call) or resource: (a URI to "
+                "read)",
                 kind="missing_key",
                 fix="tool: search (and its arguments:), or resource: docs://index",
             )
@@ -789,8 +787,9 @@ def _check(run: Run) -> list[Problem]:
     elif settings.tool is not None and settings.resource is not None:
         problems.append(
             Problem(
-                "resource",
-                "an mcp collector calls a tool or reads a resource, not both",
+                path="resource",
+                message="an mcp collector calls a tool or reads a resource, not both",
+                kind="invalid_value",
                 fix="keep tool: or resource:, and give the other its own collector",
                 got=settings.resource,
             )
@@ -800,8 +799,8 @@ def _check(run: Run) -> list[Problem]:
             if key in settings.model_fields_set:
                 problems.append(
                     Problem(
-                        key,
-                        f"{key}: is for a tool call; this collector reads a resource",
+                        path=key,
+                        message=f"{key}: is for a tool call; this collector reads a resource",
                         kind="unknown_key",
                         fix=f"remove {key}:, or call a tool with tool:",
                     )
@@ -810,8 +809,8 @@ def _check(run: Run) -> list[Problem]:
         if value and (unresolved := _placeholders(value, settings.vars)):
             problems.append(
                 Problem(
-                    key,
-                    f"unresolved placeholder(s) {unresolved}",
+                    path=key,
+                    message=f"unresolved placeholder(s) {unresolved}",
                     kind="unresolved",
                     fix=f"set {unresolved} under vars:",
                 )
@@ -831,8 +830,8 @@ def _check_source(source: SourceEntry) -> list[Problem]:
     if settings.command is None and not source.url:
         problems.append(
             Problem(
-                "command",
-                "an mcp source names its server: command: (a stdio server recon starts) or "
+                path="command",
+                message="an mcp source names its server: command: (a stdio server recon starts) or "
                 "url: (a remote one)",
                 kind="missing_key",
                 fix="command: npx (with args:), or url: https://example.com/mcp",
@@ -841,8 +840,10 @@ def _check_source(source: SourceEntry) -> list[Problem]:
     elif settings.command is not None and source.url:
         problems.append(
             Problem(
-                "url",
-                "an mcp source is a stdio server (command:) or a remote one (url:), not both",
+                path="url",
+                message="an mcp source is a stdio server (command:) or a remote one (url:), not "
+                "both",
+                kind="invalid_value",
                 fix="keep command: or url:, and give the other its own source",
                 got=source.url,
             )
@@ -858,8 +859,9 @@ def _check_source(source: SourceEntry) -> list[Problem]:
         if scheme not in ("http", "https"):
             problems.append(
                 Problem(
-                    "url",
-                    f"a remote mcp source's url is http or https, not {scheme or 'a path'}",
+                    path="url",
+                    message=f"a remote mcp source's url is http or https, not {scheme or 'a path'}",
+                    kind="invalid_value",
                     fix="url: https://example.com/mcp (for a server recon starts, use command:)",
                     got=source.url,
                 )
@@ -872,8 +874,9 @@ def _check_source(source: SourceEntry) -> list[Problem]:
         if settings.token is not None and settings.headers_helper is not None:
             problems.append(
                 Problem(
-                    "headers_helper",
-                    "an mcp source takes token: or headers_helper:, not both",
+                    path="headers_helper",
+                    message="an mcp source takes token: or headers_helper:, not both",
+                    kind="invalid_value",
                     fix="keep one; headers_helper: may print an Authorization header itself",
                 )
             )
@@ -888,14 +891,16 @@ def _check_source(source: SourceEntry) -> list[Problem]:
                 )  # fmt: skip
             )
     if settings.token is not None and reference(settings.token) is None:
-        problems.append(Problem("token", NOT_A_REFERENCE, fix=REFERENCE_FIX))
+        problems.append(
+            Problem(path="token", message=NOT_A_REFERENCE, kind="invalid_value", fix=REFERENCE_FIX)
+        )
     return problems
 
 
 def _not_for(key: str, what: str, instead: str) -> Problem:
     return Problem(
-        key,
-        f"{what} does not take {key}:",
+        path=key,
+        message=f"{what} does not take {key}:",
         kind="unknown_key",
         fix=f"remove {key}: ({instead})",
     )

@@ -28,8 +28,8 @@ from ix.domain.analysis import CHECK_LEVEL, Analysis, analyze
 from ix.domain.design import Design, RoleAssignment
 from ix.domain.experiment import Margin, MetricRef, Threshold
 from ix.domain.genre import AnalysisRef
-from ix.domain.kind import Metric
 from ix.domain.run import Interaction, Reading, Trial
+from ix.domain.types import Metric
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -61,10 +61,10 @@ def _design(
     direction: Literal["higher", "lower"] = "higher",
 ) -> Design:
     roles = (
-        (RoleAssignment(subject="a", role="control", kind="k"),)
-        + (RoleAssignment(subject="b", role="variant", kind="k"),)
+        (RoleAssignment(subject="a", role="control", type="k"),)
+        + (RoleAssignment(subject="b", role="variant", type="k"),)
         if compare
-        else (RoleAssignment(subject="a", role="subject", kind="k"),)
+        else (RoleAssignment(subject="a", role="subject", type="k"),)
     )
     statistic = {"scalar": "value", "boolean": "value", "count": "rate"}[shape]
     return Design(

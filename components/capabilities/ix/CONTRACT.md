@@ -14,45 +14,56 @@ said in the changelog.
 
 ## The extension contract, `ix.extension`
 
-**Stability: public.** The module's name is provisional until the owner picks one (ruling
+**Stability: public.** The module's name is provisional until the steward picks one (ruling
 Q3). `JudgeModels` and `SpanReader` have one built-in user each and may change without a
 deprecation until a second arrives; so may the mutant-source point and `MutantSources`, until a
-second source registers there. Pinned by `tests/test_extension.py`.
+second source registers there, and the facet `inspect_scores`, which one probe leaves. Pinned by `tests/test_extension.py`,
+`tests/test_types.py` and `tests/test_adapter_config.py`.
 
 **The decision it hides.** How ix builds, wires and drives an adapter: the registry, the
-composition root, the run loop, the store. An adapter author writes against this module alone,
-as ix's own adapters do, and never imports an `ix.adapters` module.
+composition root, the run loop, the store. An adapter author writes against this module,
+`gnx.config.Config` and pydantic, as ix's own adapters do, and never imports an `ix.adapters` module.
 
 **Members.**
 
 | Name | What |
 |------|------|
-| `POINTS` | the extension point of each family: `ix.subject`, `ix.probe`, `ix.sensor`, `ix.environment` |
+| `POINTS` | the extension point of each port: `ix.subject`, `ix.probe`, `ix.sensor`, `ix.environment` |
 | `PORTS` | the port each point holds a registration to: `Subject`, `Probe`, `Sensor`, `Environment` |
-| `LAUNCHER`, `RUNTIMES`, `SESSIONS`, `JUDGE_MODELS`, `MUTANT_SOURCES` | the needs, each a keyword the adapter's factory takes |
+| `SubjectSpec`, `ProbeSpec`, `SensorSpec`, `EnvironmentSpec`, `Metric`, `Confusion` | what a registration `declares`, by port: its own section below |
+| `Prompt`, `Files`, `Within`, `DefaultBy`, `DefaultFrom`, `LeftOut`, `Choices` | metadata of an option, in its field's `Annotated`: the section on options below |
+| `Duration`, `Seconds`, `Rate` (read as `Arrivals`), `Command`, `Text`, `misfit` | the types an option's text is read as, and how a rule about several options refuses one |
+| `GENRE` | the point of a genre: an entry gives the YAML file that declares it |
+| `LAUNCHER`, `RUNTIMES`, `SESSIONS`, `JUDGE_MODELS`, `MUTANT_SOURCES` | the needs, each a keyword argument the adapter is built with, after its config |
 | `Launcher` | given for `launcher`: `start(argv, **options)` a child in a group of its own, `stop(process, *, grace_s=5.0)` the whole group |
 | `Runtimes` | given for `runtimes`: matrix's runtimes at `AGENT_RUNTIME` or `MODEL_RUNTIME` (`Point`): `build`, `stand_in`, `takes`, `drives`, `capabilities` |
-| `Sessions`, `Respondent` | given for `sessions`: `open(respondent) -> handle`, `close(handle)`, `[handle]`; a respondent is `simulated` and `answer(prompt, options)` |
+| `Sessions`, `Respondent` | given for `sessions`: `open(respondent) -> handle`, `close(handle)`, `[handle]`; a respondent is `simulated` and `answer(asked)`, `Asked` being the prompt, the canned reply, the `Feedback` tests and the files to collect |
 | `JudgeModels` | given for `judge_models`: `model(runtime, model, config)`, a pydantic-ai `Model` over a matrix model runtime |
 | `MutantSources` | given for `mutant_sources`: `names()` of the sources installed, `source(name)` built, `drives(name)` with versions |
 | `MUTANT_SOURCE`, `MutantSource`, `Mutation`, `Mutations`, `Unmade` | the mutant-source point, its port and its records: its own section below |
 | optional roles | `Preflight` (`requirements`), `Review` (`review`), `StandIn` (`stand_in`), `ModelCalls` (`model_calls`), `SpanReader` (`reads_spans`), `Liveness` (`lost`); for a scope, `Traced`, `Recorded` and its `Attribution` |
-| records and errors | `Target`, `Interaction`, `Bindings`, `Measured`, `Sensed`, `Requirement`, `Surroundings`, `StoodIn`, `Problem`, the entry configs, `SelectedSensor`; `SubjectError`, `HarnessError`, `TrialError` |
-| helpers | `seconds`, `duration_of`, `arrivals`, `placeholders`, `problem` |
+| `Facet`, `FACETS`, `Load`, `Distribution`, `Output`, `Response`, `Usage`, `Campaign`, `Counterexample`, `InspectScores`, `InspectScore` | the base of a facet, those ix publishes, and their records: the section below |
+| records and errors | `Target`, `Interaction`, `Bindings`, `Measured`, `Sensed`, `Requirement`, `Surroundings` and its `Beside`, `StoodIn`; `SubjectError`, `HarnessError`, `TrialError` |
+| helpers | `placeholders`; `problem`, which makes a `gnx.problems.Problem` of one of ix's kinds |
+
+**An adapter is built with its config** (none where it takes no option), so no member of a port is
+given an option. An environment and a sensor are built once for a run, a subject and a probe for
+each trial. A probe's and a sensor's paths (`Files`, and a directory another option is `Within`) are
+resolved against the experiment's directory; a subject and an environment are given that directory.
 
 **Defaults.** An adapter that is none of the optional roles has nothing to say there, and the
-run proceeds. A stand-in is given an entry's options as written, since its answer is written
-in their place; a review, a preflight, `model_calls` and every member of the family ports
-are given them as carried out, with each default the kind declares for what is left out,
-inside a mapping the kind declares further too. A probe's and a sensor's options also have
-each `path` option, and each directory a `command` is `within`, resolved against the
-experiment's directory.
+run proceeds. A `StoodIn` holds only what changes: the options written in place of the entry's own,
+those taken away, and a note for each.
 
 **Failure behaviour.**
 
 - A class registered at a point that lacks one of its port's members is refused when it is
   registered; what a factory builds is held to the port when it is built. A need nothing
-  supplies makes the adapter unbuildable: `ix kinds` lists it under `unbuildable`, with why.
+  supplies makes the adapter unbuildable: `ix types` lists it under `unusable`, with why.
+- A registration that declares nothing is refused. One at fault otherwise (an open config, a marker
+  that names no option beside it, a `duration` that is none, a type URL of another port) is listed
+  under `unusable` and names no type.
+- An adapter that raises as it is built is a requirement that does not hold, naming its error.
 - `reach` and `apply` raise `SubjectError` when the subject failed and `HarnessError` when the
   harness or its tool did; anything else is read as the harness's. A sensor that raises gives
   each of its metrics a sensor failure. None of these fails the run.
@@ -60,13 +71,91 @@ experiment's directory.
   the entry (`adapter_failed`), a requirement that does not hold, an entry the work does not
   count.
 
+## The published facets
+
+**Stability: public**; `inspect_scores` provisional until a second probe leaves it. Each is a closed
+record under a versioned schema (`ix.v1.load`, `ix.v1.output`, `ix.v1.response`, `ix.v1.usage`,
+`ix.v1.campaign`, `ix.v1.inspect-scores`): a field is added under the same schema only with a default
+that reads as before, and any other change takes a new one. Pinned by `tests/test_facets.py`,
+`tests/test_fuzz.py` and `tests/test_inspect.py`.
+
+**The decision they hide.** Which tool or runtime left them: what k6's summary, Inspect's log or a
+matrix response looks like.
+
+- **`Load`**: `tool`, `load_model`, `duration_s`, `requests`, `throughput`, `sent`, `failed`,
+  `dropped`, `error_rate`, and two `Distribution`s, `latency_ms` and `ttfb_ms`.
+- **`Output`**: `exit_code`, `stdout`, `stderr`, `truncated`, `duration_s`.
+- **`Response`**: `prompt`, `text`, `stop`, `tool_calls`, `transcript`, `files`, `files_too_large`,
+  `skill_tool`, `refusal`, `value`.
+- **`Usage`**: what ran and answered (`runtime`, `version`, `name`, `model`, `family`, `provider`),
+  its tokens, `cost_usd`, `duration_ms`, `turns`, `tool_calls`, `rounds`, `stop`, `finish_reason`,
+  `request_id`, `simulated`. What the runtime did not report is null.
+- **`Campaign`**: `tool`, `version`, `seed`, `inputs_tried` (None when the tool did not say),
+  `property_held`, `distinct_failures`, `counterexamples`, `notes`. `property_held` is what the
+  counterexamples say: true with none, false when one failed every time it was run again, None when none did.
+- **`Counterexample`**: `key` (what makes two the same failure), `input` as text, `failure`,
+  `repeat` (the command), `repeated`, and `artifact`, the file that holds an input that is bytes.
+- **`InspectScores`**: `sample_digest`; `scorers`, each an `InspectScore` by name (`value`, `unscored`, `answer`,
+  `explanation`, `graded_by`, `self_graded`), and `aggregates`: what the task computes over epochs or
+  its dataset.
+
+**`distinct_failures`** is what each tool tells apart: Schemathesis's own unique failures; for a
+Hypothesis test, the exception and where it was raised; for a libFuzzer target, the frame a
+sanitizer names or the exception raised, and with neither, the input's hash.
+
+**Failure behaviour.** The run holds what a probe returns to the facets its registration offers, each
+by name. One that is missing, was never offered or does not fit is the harness's failure (`facet`),
+and no sensor reads it. A campaign that says the property held does not fit when it tried no input,
+or when its `distinct_failures` is not 0.
+
+## Fuzzing: `fuzz`, its types and its verdict
+
+**Stability: public.** Pinned by `tests/test_fuzz.py`, `tests/test_fuzz_probes.py`,
+`tests/test_types.py` and `tests/test_genre.py`.
+
+**The decision it hides.** How a campaign is kept apart from the next, how a failure is run again, and
+what a clean run shows.
+
+- **`ix.v1.genre.fuzz`**: one subject, a boolean primary, repeats 10 (at least 1), overlap forbidden,
+  `verdict_form: falsify`, analysis `ix.v1.analysis.falsify`.
+- **Outcomes.** `Outcome` gains `falsified` (exit 17) and `not falsified` (exit 0). No other genre
+  gives them, and `fuzz` never gives `holds` or `fails`.
+- **`Finding.searches`**: for each probe, `outcome`, `reason`, `campaigns`, `clean`, `found`, `limit`
+  and `counterexample`. `limit` is `1 - 0.05^(1/n)` for `n` clean campaigns of that probe, and None
+  when the design's `shared` names what they share.
+- **`fresh`** on a subject's or an environment's spec is what `shared` is made from; false when unsaid.
+
+**Failure behaviour.** Each of these is the harness's failure, never a counterexample and never a
+clean campaign: `tool_failed`, `timeout`, `no_inputs`, `campaign_failed`, `not_one_test`,
+`not_a_property`, `replay_failed`.
+
+## Inspect AI: `inspect`, `inspect-sample`, `inspect-score`
+
+**Stability: public, provisional.** Inspect has no published way to load a task by its name, so
+`inspect_side/read_inspect_task.py` calls the function `inspect eval` calls
+(`inspect_ai._eval.loader.load_tasks`) and writes a sample as Inspect writes its log
+(`inspect_ai._util.json.to_json_str_safe`), and a release of Inspect may move either: the plan then
+says the task cannot be loaded. Written against Inspect 0.3.298. Pinned by `tests/test_inspect.py`.
+
+**The decision it hides.** How one sample is run once, and what its log says.
+
+**`sample_digest`** is over the sample as the task holds it: the input with its roles and the content of
+its images, the target, choices, setup and metadata, and the names of its files. What the files hold
+is not in it, since no log says it, and an image given as a URL is there by its address.
+
+**Failure behaviour.** The subject's: `solver_failed`, and `limit` for a sample stopped unscored. The
+harness's: `tool_missing`, `tool_failed`, `timeout`, `task_unread`, `no_sample`, `not_one_sample`,
+`sample_changed`, `sandbox_local`, `sample_failed`, `scorer_failed`, `model_call_failed`. A score
+that is no number, one the model under test gave itself, and one a model gave where the sensor says
+none did, are missing readings with their reason.
+
 ## The mutant-source point, `ix.mutant-source`
 
 **Stability: public, provisional** (ruling R2) until a second source registers there; then it
 grows by addition only. Pinned by `tests/test_mutation.py` and `tests/test_extension.py`.
 
 **The decision it hides.** Which mutants exist: the operators, the language they read, how an
-occurrence is counted. ix owns the point and ships no source (owner ruling HO1 (c′)); a source
+occurrence is counted. ix declares the point and ships no source (ruling HO1 (c′)); a source
 is a package of its own, `ix-cosmic-ray` the first.
 
 **Members** (`ix.extension`).
@@ -95,12 +184,12 @@ A mutant's id is `<file>:<key>`, pinned to the file's digest (`file_digest`).
 chooses, and its absence is refused, naming each. A source that raises refuses the file it
 was given, saying what it raised.
 
-## Mutation testing: `mutation-score`, `mutation-regress` and their kinds
+## Mutation testing: `mutation-score`, `mutation-regress` and their types
 
 **Stability: public** for the names (ruling R3: `mutation-score`, `mutation-regress`,
 `test-suite`, `mutant`, `mutant-kill`, `killed`), stable after the acceptance run and one more
 user. The `mutant` probe's options are the mutant data boundary, **public and provisional**
-until a second generator writes them. Pinned by `tests/test_mutation.py`, `tests/test_kinds.py`
+until a second generator writes them. Pinned by `tests/test_mutation.py`, `tests/test_types.py`
 and `tests/test_genre.py`.
 
 **The decision it hides.** How a mutant is isolated, applied, selected, timed and attributed.
@@ -125,7 +214,7 @@ and `tests/test_genre.py`.
   - `mutant` and `file_digest` are optional, and so is `equivalent`;
   - `budget` defaults to 30m.
 
-  It offers `outcome`.
+  It needs `workspace` and offers `outcome`.
 - **`ix.v1.sensor.mutant-kill`** needs `outcome` and gives the boolean `killed`. Its detail is
   the outcome, whole.
 
@@ -139,7 +228,7 @@ and `tests/test_genre.py`.
 - `imported_from` (module to `copy` or `absent`) and `drifted`;
 - `timeout_s` (one limit per run) and `duration_s`.
 
-**Defaults** are the kinds' declarations, shown in the plan with their origin.
+**Defaults** are the configs' own, shown in the plan with their origin.
 `ix mutants sample` draws 100 from seed 1 with an hour for the baseline, and its document says
 which were given.
 
@@ -212,82 +301,98 @@ moved. Pinned by `tests/test_calibration.py` and `tests/test_analysis.py`.
 - **The named weakness.** Where only one side ever loses, a false `fails` reaches about 4%,
   where 2.5% is stated (design record §32).
 
-## A kind option's default
+## An option, its default and what it waits for
 
-**Stability: stable** (`ix.v1.kind`). Pinned by `tests/test_kind_defaults.py`.
+**Stability: stable** for the rules; **public** for the markers (`ix.extension`). Pinned by
+`tests/test_adapter_config.py`, `tests/test_type_defaults.py` and `tests/test_nested_defaults.py`.
 
-**The decision it hides.** What an entry that leaves an option out is carried out with. The
-declaration holds it, never the adapter, so the plan can show it and a registration can
-freeze it.
+**The decision it hides.** How an entry's options become an adapter's config, and what an entry that
+leaves an option out is carried out with. The config holds the default, never the adapter's code, so
+the plan can show it and a registration can freeze it.
 
-**Members.** `Option.default`: a value of the option's type (and of its `allowed` values),
-on an option that is not required; it holds no placeholder but those an option enclosing it
-`binds`. `Option.default_by` (`DefaultBy`): a default that follows the value of an option
-beside it, `{option, values}`. `Option.default_from`: the options beside it that may name the
-runtime whose own value it is, the first one written deciding, or `subject.<option>` of the
-subjects a probe or a sensor reads. `Option.left_out`: what leaving the option out means, for
-an option whose absence is a behaviour rather than a value (`tools`: every tool the runtime
-offers); the plan lists it from the kind, with no value and that meaning as its note. At most
-one of the four. `Option.fields`: a mapping's
-fixed keys, each declared as an option is; `Option.entries`: what each value of a mapping
-whose keys the author names is. The rules beside an option hold at every level. The design holds what it fills as `defaults`, by entry key (`environment`,
-`subjects.<name>`, `probes.<id>`, `sensors.<kind>`); the plan's provenance lists each, from
-`kind` with the kind's type URL, and each value left to a runtime, from `runtime`, naming it.
+**Members.** An option is a field of a closed pydantic model (`gnx.config.Config`): its type, its
+default and its `description`. What ix needs beyond those is metadata:
 
-**Defaults.** An option with none of the three has no value when it is left out: a feature
-not used. Defaults fill inside a written mapping; what is written wins, key by key.
+- `DefaultBy(option, values)`: a default that follows the value of the option beside it. The field
+  itself has none.
+- `DefaultFrom(options)`: left out, the value is the runtime's own; the options that may name that
+  runtime, the first one written deciding, or `subject.<option>` of the subjects a probe or a sensor
+  reads.
+- `LeftOut(meaning)`: leaving it out is a behaviour rather than a value (`tools`: every tool the
+  runtime offers). The plan lists it from the type, with no value and that meaning as its note.
+- `Choices(meanings)`: an open set, listed in the fix of a missing option and never enforced.
+- `Prompt(fills)`: text sent to a model, and the placeholders the adapter fills in it itself.
+- `Files(upto)`, `Within(directory)`: what is digested as what was tested, and relative to what.
+  `Files("@")` names the file in `task.py@name`. One that is also `Within` a directory may name
+  something else (a URL, a package's task), and is digested where a file is there.
 
-**Failure behaviour.** A kind file whose default does not fit its option, holds a
-placeholder nothing binds, or follows or names an option that is not beside it, is refused
-whole (`kind_invalid`). A written mapping is held to its declaration key by key
-(`option_unknown`, `option_missing`, `option_invalid` at the nested path). An option left out
-whose default follows one a cell fills must be written (`option_missing`). A
-default a later ix declares otherwise is a deviation of every registration that relied on it
-(`design.defaults.<entry>.<option>`), so the run is not gated until the registration is
-amended.
+An option may be read as a model, or as one for each key the author names (`dict[str, Service]`). All
+of this holds inside it, at any depth: its defaults are in the plan, its files are digested, its
+rules wait only for what it holds itself. A config that holds a model any other way (a list of them),
+or one that is open, is refused where it is registered. The design holds what is filled in as `defaults`, by entry key
+(`environment`, `subjects.<name>`, `probes.<id>`, `sensors.<type>`), a time in seconds (`"60s"`); the
+plan's provenance lists each, from `type` with the type URL, and each value left to a runtime, from
+`runtime`, naming it.
 
-## A kind's record, by family
+**How options are read.** Values are held to their types strictly, as JSON data. Options with no
+placeholder left are read whole, the rules about several of them included. Options that hold one only
+a trial fills are read one by one: a name the config does not have, one it needs, and each value
+against its own type, those beside a placeholder in one list or mapping included; what holds one,
+and the rules about several, are checked when the trial starts. `Plan.waits` lists each such entry with its options.
 
-**Stability: stable** (`ix.v1.kind`). Pinned by `tests/test_kinds.py`
-(`test_a_kind_declares_only_what_its_family_has_and_says_which_family_does`,
-`test_a_kind_built_in_code_is_its_familys_record`, `test_an_entry_names_a_kind_of_its_own_family`).
+**Defaults.** An option with no default has no value when it is left out: a feature not used.
+Defaults fill inside a written mapping; what is written wins, key by key.
 
-**The decision it hides.** Which keys a kind of each family has. The family set is closed
-(`KIND_FAMILIES`), so a key one family needs is that family's record's, and no other record
-carries it.
+**Failure behaviour.** `option_unknown`, `option_missing` and `option_invalid`, at the option's path,
+nested or not. A placeholder inside longer text in an option that takes no text is `option_invalid`.
+An option left out whose default follows one a cell fills must be written (`option_missing`). A value
+filled in at a trial that does not fit is the harness's failure (`option`). A default a later ix gives
+otherwise is a deviation of every registration that relied on it
+(`design.defaults.<entry>.<option>`), so the run is not gated until the registration is amended.
 
-**Members.** `ix.Kind`: the union of `SubjectKind`, `ProbeKind`, `SensorKind` and
-`EnvironmentKind` (each in `ix.domain`), discriminated by the family segment of `name`. Every
-record declares `schema`, `name`, `summary`, `options`, `offers`, `needs` and `overlap`;
-`ProbeKind` adds `duration`, `SensorKind` adds `metrics`, `truth` and `confusion`,
-`EnvironmentKind` adds `service_keys`. `Kind.family` is the record's family. `Kinds.get(family,
-name)` and `Kinds.of(family)` return that family's record.
+## What a registration declares, by port
 
-**Defaults.** As each field declares: `overlap` `forbidden`, every list empty, `confusion`
-none. A sensor's `metrics` has no default.
+**Stability: stable** (`ix.v1.types`). Pinned by `tests/test_types.py`.
 
-**Failure behaviour.** A kind file whose `name` names no kind's family is refused
-(`kind_invalid`, at the file). A key the family's record does not have is refused: one another
-family's record has is `kind_invalid` at that key, naming the family; any other is
-`unknown_key`. A sensor with no `metrics` is `missing_key`, one with an empty list or a metric
-named twice `kind_invalid`; so is a probe whose `duration` names an option that is not a
-duration. A record built in code whose `name` names another family is a `ValidationError`.
-`Kinds.get` returns None for a kind of another family, however it is named.
+**The decision it hides.** What ix must know of an adapter without building it. The four ports are
+fixed, so a fact one of them needs is that port's spec's, and no other spec carries it.
+
+**Members.** A registration at `POINTS[port]`: the type URL (`<namespace>.v<N>.<port>.<name>`), the
+adapter, `config=`, `needs=`, `summary=` and `declares=`, the port's spec. Every spec has `overlap`.
+
+| spec | adds |
+|---|---|
+| `SubjectSpec` | `offers` (names), `fresh` |
+| `ProbeSpec` | `needs`, `offers` (`Facet` classes), `duration` |
+| `SensorSpec` | `needs`, `metrics`, `truth`, `confusion` |
+| `EnvironmentSpec` | `fresh`, `service_keys` |
+
+`ix.types()` returns `Types`: `types` by type URL, each an `AdapterType` (`name`, `summary`, `config`,
+`spec`, `port`, `label`, `options`, `required`), `unusable` and `quarantined`. `Types.get(port, name)`
+and `Types.of(port)` return that port's. `ix types --json` prints it, each `config` as a JSON schema
+with every marker under `ix-<marker>`.
+
+**Defaults.** `overlap` is `forbidden`, `fresh` false, every tuple empty, `confusion` none. A sensor's
+`metrics` has no default.
+
+**Failure behaviour.** A spec with a key of another port's, a sensor with no metric or one named twice,
+is a `ValidationError` where it is built. What else is wrong is listed under `unusable` (above).
+`Types.get` returns None for a type of another port, however it is named.
 
 ## The registered design and the plan digest
 
-**Stability: stable** (`ix.v1.registered-design`, version 1). Pinned by
-`tests/test_plan_digest.py`, which holds the digest of every checked-in example and of each
-built-in genre's `--skill` example.
+**Stability: stable** (`ix.v2.registered-design`, version 2). Pinned by
+`tests/test_plan_digest.py`, which holds the digest of each checked-in example but
+`fuzz-api` and of each built-in genre's `--skill` example.
 
 **The decision it hides.** How ix's own records are named. A registration persists for the
 life of an experiment and its `plan_digest` gates every run of it, so both read a form built
 key by key, never a record's field names.
 
 **Members.** `design_form(design)`: `schema`, `experiment`, `genre`, `roles` (`subject`,
-`role`, `kind`), `control`, `primary` (`metric`, `statistic`, `estimator`), `threshold` (`op`,
+`role`, `type`), `control`, `primary` (`metric`, `statistic`, `estimator`), `threshold` (`op`,
 `value`, `unit`), `comparison`, `margin` (`value`, `basis`), `guardrails`, `metrics` (`name`,
-`unit`, `direction`, `shape`, `judged`, `bounds`, `flag`), `sensors` (`kind`, `metrics`,
+`unit`, `direction`, `shape`, `judged`, `bounds`, `flag`), `sensors` (`type`, `metrics`,
 `options`, `origin`, `confusion`), `defaults`, `repeats`, `seed`, `trials_in_flight`,
 `order`, `calibration`, `analysis` (`id`, `params`), `verdict_form`, `report`. The plan
 digest is the sha256 of the canonical JSON of the experiment's operative digest, that form,
@@ -299,7 +404,9 @@ the hypothesis sentences, the provenance, a metric's description, and whether a 
 contended (policy, read where it is used: it fails closed).
 
 **Failure behaviour.** A registration whose `plan_digest` differs is a deviation, and the run
-is ungated, its finding an indication. A release that moves a pinned digest updates the
+is ungated, its finding an indication. A record under another schema major (`ix.v1.registration`,
+which ix 0.12 and earlier wrote) cannot be compared: every command that reads it refuses (`config`),
+saying to register the experiment again. A release that moves a pinned digest updates the
 literal and says in the changelog which registrations to amend.
 
 ## The work a plan counts
@@ -363,7 +470,7 @@ changed experiment is judged.
 ## Long runs: `ix run --detach`, `ix status`, `ix events`, `ix stop`
 
 **Stability: public** (`ix.v1.status`, version 1, and the four commands). Pinned by
-`tests/test_long_runs.py`. Built to the owner's ruling (panel 10-09 §6, reaffirmed as Q5):
+`tests/test_long_runs.py`. Built to the ruling of panel 10-09 §6, reaffirmed as Q5:
 long runs outlast a tool call, and the primary caller is an agent.
 
 **The decision it hides.** How a run outlives the call that started it, and how anything

@@ -7,7 +7,7 @@ change to one of them must keep. `tests/test_hardline_contract.py` pins the surf
 
 hardline imports nothing of matrix and is usable on its own: as a library, and as the `hardline`
 command (`uvx hardline`). It declares one registration at matrix's `payload-type` point, for the
-schema of its own record (`hardline.v1.call`), which only an installed matrix reads. A host that wraps it (matrix's model runtime, through its own adapter)
+schema of its own record (`hardline.v1.call`), which only a matrix session reads. A host that wraps it (matrix's model runtime, through its own adapter)
 is a consumer of these surfaces like any other.
 
 Stability is one of four words:
@@ -52,7 +52,8 @@ unset temperature sends none, and the record says `provider_default`. `tools` is
 `observer` is OpenTelemetry's counter of retries and fallbacks under `build_runtime`, and hears
 nothing under `ModelRuntime` built by hand.
 
-**Failure behaviour.** Everything raised on purpose is a `HardlineError`:
+**Failure behaviour.** Everything raised on purpose is a `HardlineError`, over gnx's `GnxError`; what
+is wrong with a registry is in its `problems`, each a `gnx.problems.Problem`:
 
 | Error | When | Retried or fallen back from |
 |-------|------|------------------------------|

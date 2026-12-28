@@ -18,7 +18,7 @@ WORKSPACE = Path(__file__).resolve().parents[2]
 @pytest.mark.parametrize("shape", ["separate", "one_wheel"], ids=["separate", "gnx-sdk"])
 def test_ix_cosmic_ray_reports_the_version_of_the_distribution_that_installs_it(shape: str) -> None:
     code = (
-        "import matrix.installed as installed\n"
+        "import gnx.installed as installed\n"
         f"from _testing.installed import fakes, {shape}\n"
         f"found = {shape}('ix_cosmic_ray', 'matrix')\n"
         "vars(installed).update(fakes(found))\n"

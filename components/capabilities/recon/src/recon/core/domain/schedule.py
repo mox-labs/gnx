@@ -95,7 +95,7 @@ _UV_VALUES = ("-p", "--python", "--index", "--index-url", "--extra-index-url", "
               "--with-editable", "--with-requirements", "-c", "--constraints", "--overrides",
               "--cache-dir", "--directory", "--project", "--config-file")  # fmt: skip
 
-#: The fetchers judged (the owner's ruling, round-4 review S7). ``npx`` with ``--yes`` or not:
+#: The fetchers judged (yzavyas's ruling, round-4 review S7). ``npx`` with ``--yes`` or not:
 #: it assumes yes without a terminal, as a tick has none.
 _FETCHERS = (
     _Fetcher(("npx",), "npm", ("-p", "--package"), _NPM_VALUES),

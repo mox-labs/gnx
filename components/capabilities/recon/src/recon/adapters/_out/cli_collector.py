@@ -23,10 +23,11 @@ from collections.abc import Generator
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 
-from pydantic import BaseModel, ConfigDict
+from gnx.config import Config
+from gnx.problems import Problem
 
 from recon.core.domain.collector import Body, BodyEnd, PlainKind
-from recon.core.domain.errors import CollectionError, Problem
+from recon.core.domain.errors import CollectionError
 from recon.core.domain.substitution import substitute
 
 if TYPE_CHECKING:
@@ -43,11 +44,9 @@ STDERR_TAIL_BYTES = 4096
 _READ_CHUNK = 65536
 
 
-class CliSettings(BaseModel):
+class CliSettings(Config):
     """A ``cli`` collector's own keys: ``run``, the shell command, and ``patterns``, each
     filling ``{pattern}`` in turn."""
-
-    model_config = ConfigDict(frozen=True, extra="forbid")
 
     run: str | None = None
     patterns: list[str] | None = None
@@ -349,8 +348,8 @@ def _check_run(run: Run) -> list[Problem]:
         return []
     return [
         Problem(
-            "run",
-            "run: uses {url}, the source's url, and this run has no source",
+            path="run",
+            message="run: uses {url}, the source's url, and this run has no source",
             kind="unresolved",
             fix="pin a catalog source with source:, or take {url} out of run:",
             got=command,
@@ -363,8 +362,8 @@ def _check(run: Run) -> list[Problem]:
     if not settings.run:
         return [
             Problem(
-                "run",
-                "a cli collector needs run: (the shell command)",
+                path="run",
+                message="a cli collector needs run: (the shell command)",
                 kind="missing_key",
                 fix="run: \"rg --json 'TODO'\"",
             )
@@ -372,8 +371,8 @@ def _check(run: Run) -> list[Problem]:
     if "{pattern}" in settings.run and not settings.patterns:
         return [
             Problem(
-                "patterns",
-                "run: uses {pattern} but no patterns: are listed",
+                path="patterns",
+                message="run: uses {pattern} but no patterns: are listed",
                 kind="missing_key",
                 fix="list the values under patterns:, or remove {pattern} from run:",
             )

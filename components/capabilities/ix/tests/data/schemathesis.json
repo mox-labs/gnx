@@ -1,0 +1,66 @@
+{
+ "report": {
+  "schemathesis_version": "4.36.3",
+  "seed": 7,
+  "stop_reason": "completed",
+  "complete": true,
+  "exit_code": 1,
+  "operations": {
+   "total": 2,
+   "selected": 2,
+   "tested": 2,
+   "errored": 0,
+   "skipped": 0,
+   "skip_reasons": []
+  },
+  "test_cases": {
+   "generated": 53,
+   "with_failures": 1,
+   "unique_failures": 1,
+   "without_checks": 0,
+   "errored": 0
+  },
+  "failures": [
+   {
+    "type": "ServerError",
+    "code": "ST101",
+    "title": "Server error",
+    "severity": "critical",
+    "count": 1,
+    "operations": [
+     "GET /div"
+    ]
+   }
+  ],
+  "errors": [],
+  "warnings": {
+   "missing_auth": [],
+   "low_valid_rate": []
+  }
+ },
+ "crash": {
+  "operation": "GET /div",
+  "code_sample": "curl -X GET 'http://127.0.0.1:8942/div?a=0&b=0'",
+  "sequence": [
+   {
+    "method": "GET",
+    "url": "http://127.0.0.1:8942/div?a=0&b=0",
+    "url_template": "http://127.0.0.1:8942/div",
+    "path": "/div",
+    "response": {
+     "status_code": 500
+    },
+    "checks": [
+     {
+      "name": "not_a_server_error",
+      "status": "failure",
+      "message": "Server error"
+     }
+    ],
+    "case_body": {
+     "encoding": "none"
+    }
+   }
+  ]
+ }
+}

@@ -104,7 +104,7 @@ python3 examples/trials-in-flight/analysis.py decide --model claude-sonnet-4-5 \
 Each P report lists `trials_in_flight: 4 in place of 1 (--trials-in-flight)` under
 `Changed` and `4 trials in flight` on its `Run` line; check both before reading on.
 
-The control's kinds forbid overlap, so ix refuses it a width above one. Each of its P runs
+The control's types forbid overlap, so ix refuses it a width above one. Each of its P runs
 is four `ix run`s of the same file started together against the one server, which serves
 four requests at once (`--capacity 4`) and queues the rest, as a service with four workers
 does. The first of the four is the P run that is paired; the others are its load. The

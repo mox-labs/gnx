@@ -17,10 +17,10 @@ from contextlib import suppress
 from typing import TYPE_CHECKING, Any
 
 import pytest
+from gnx.errors import ConfigError
 
 from matrix import (
     ComponentLimits,
-    ConfigError,
     Context,
     Executor,
     Inputs,

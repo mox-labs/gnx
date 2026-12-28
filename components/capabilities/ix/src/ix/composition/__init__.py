@@ -1,13 +1,12 @@
 """Composition root: the only module that joins the use cases to concrete adapters.
 
-Every adapter (subject, probe, sensor, environment) is resolved through matrix's registry by
+Every adapter (subject, probe, sensor, environment) is resolved through the registry by
 the type URL the experiment names, so an installed extension adds one without an edit here;
 so is every runtime a session, a model call or a judge runs on, at matrix's
 ``agent-runtime`` or ``model-runtime`` point. A run's observers are the ones
-matrix's config names for ix, resolved through the same registry. Genre and kind
-declarations are data, not components: they are files, found through the ``ix.genre`` and
-``ix.kind`` entry points and a lab's own folders, and read, like the experiment and its
-probes, through matrix's loader.
+matrix's config names for ix, resolved through the same registry. A genre is data, a file
+registered at ``ix.genre`` or in a lab's own folder, and read, like the experiment and its
+probes, through gnx's loader.
 
 ix's settings (:class:`~ix.composition.settings.IxSettings`) are the ``ix:`` section of
 matrix's config tiers, read once per root when first needed.
@@ -31,16 +30,16 @@ from contextlib import contextmanager, suppress
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 import matrix
+from gnx.errors import GnxError
+from gnx.installed import distribution_of
+from gnx.type_urls import check_type_url
 from matrix import (
     Config,
     MatrixConfig,
-    MatrixError,
-    Registry,
     agent_runtime_type_url,
-    check_type_url,
     default_registry,
     load_config,
     model_runtime_type_url,
@@ -50,24 +49,22 @@ from matrix import (
 
 from ix.adapters._in.matrix_components import COMPOSITION, NEED
 from ix.adapters._out import detached
-from ix.adapters._out.matrix_agents import SessionTable
-from ix.adapters._out.matrix_documents import (
+from ix.adapters._out.documents import (
     STDIN_SOURCE,
-    GenreFiles,
-    KindFiles,
     read_experiment,
+    read_genres,
     read_probes,
 )
-from ix.adapters._out.matrix_errors import carried_over, converted
+from ix.adapters._out.gnx_errors import carried_over, converted
+from ix.adapters._out.matrix_agents import SessionTable
 from ix.adapters._out.matrix_process import MatrixLauncher
 from ix.adapters._out.matrix_runs import EVENT_LOG, execute
 from ix.adapters._out.matrix_runs import Runs as RunRecords
 from ix.adapters._out.mutation import reading as mutant_reading
 from ix.adapters._out.mutation import sample as mutant_sample
-from ix.adapters._out.mutation.runner import suite_of
+from ix.adapters._out.mutation.runner import SuiteConfig, suite_of
 from ix.adapters._out.mutation.selection import MapUnreadableError, read_map
-from ix.adapters._out.mutation.suite import SOURCE_INSTALL
-from ix.adapters._out.mutation.suite import SUBJECT_KIND as TEST_SUITE
+from ix.adapters._out.mutation.suite import SOURCE_INSTALL, TEST_SUITE
 from ix.adapters._out.otel_tracing import OtelTracer, keep_spans
 from ix.adapters._out.provenance import checkout, contents, installed
 from ix.adapters._out.registration_file import RegistrationFile
@@ -75,14 +72,12 @@ from ix.application import experiments as use_cases
 from ix.application import running
 from ix.application import skill as skill_document
 from ix.application.experiments import Examined, FolderProbes, Vocabulary
-from ix.application.running import Kit
 from ix.composition.settings import IxSettings
 from ix.domain import schema
-from ix.domain.design import entries_in_use, sensor_entry
+from ix.domain.config import NoOptions, read
 from ix.domain.errors import ConfigError, IxError, NotFoundError, UsageError
-from ix.domain.experiment import Experiment, cells
+from ix.domain.experiment import Experiment
 from ix.domain.genre import Genres, genres
-from ix.domain.kind import KIND_FAMILIES, Kinds, fill, kinds, merged, per_cell
 from ix.domain.plan import Work, required, work
 from ix.domain.ports import ModelCalls, Preflight, Requirement, SpanReader, Traced
 from ix.domain.problem import InvalidExperimentError
@@ -90,9 +85,11 @@ from ix.domain.provenance import Provenance, RuntimeOrigin, named_files
 from ix.domain.report import Report, Runs, Status
 from ix.domain.report import report as build_report
 from ix.domain.report import summary as summarize
-from ix.domain.run import cell_key, schedule
+from ix.domain.run import schedule
+from ix.domain.types import PORTS, AdapterType, Port, Types, types
 from ix.extension import (
     AGENT_RUNTIME,
+    GENRE,
     JUDGE_MODELS,
     LAUNCHER,
     MODEL_RUNTIME,
@@ -104,24 +101,30 @@ from ix.extension import (
     MutantSource,
     Point,
 )
+from ix.extension import PORTS as HELD_TO
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
+    from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 
-    from matrix import ConstructStore, Entry
+    from gnx.problems import Problem
+    from gnx.registry import Entry, Registry
+    from matrix import ConstructStore
+    from pydantic import BaseModel
 
     from ix.api import PathLike, Source
+    from ix.application.running import Kit
+    from ix.domain.config import Read
     from ix.domain.design import Design
-    from ix.domain.experiment import ProbeSet
+    from ix.domain.design import Entry as ExperimentEntry
     from ix.domain.plan import Plan, Required
-    from ix.domain.problem import Problem, Validation
+    from ix.domain.problem import Validation
     from ix.domain.registration import Deviations, Registered, Registration
     from ix.domain.report import RunSummary
     from ix.domain.run import Reading, RunManifest, RunRecord
 
 #: The version of the distribution that installs ix (``gnx-sdk``'s, from its wheel);
 #: ``0+unknown`` from a source tree that was never installed.
-VERSION: str = getattr(matrix.distribution_of("ix"), "version", "0+unknown")
+VERSION: str = getattr(distribution_of("ix"), "version", "0+unknown")
 
 
 #: Where an experiment's runs are kept, relative to the experiment's directory, unless the
@@ -142,7 +145,7 @@ RECORDED_VERSIONS = ("ix", "matrix")
 def _distribution(package: str) -> tuple[str, str]:
     """The distribution that installs ``package`` and its version; ``package`` and ``not
     installed`` when no one distribution does."""
-    found = matrix.distribution_of(package)
+    found = distribution_of(package)
     return (found.name, found.version) if found is not None else (package, "not installed")
 
 
@@ -160,10 +163,10 @@ READ_SETTINGS = ("ix.runs", "matrix.observers", "matrix.model_runtimes")
 
 def type_url_problem(name: str) -> str | None:
     """Why ``name`` is not a type URL under the registry's grammar; None when it is one.
-    The one grammar ix holds genre and kind names to."""
+    The one grammar ix holds a genre's name to."""
     try:
         check_type_url(name)
-    except MatrixError as error:
+    except GnxError as error:
         return error.message
     return None
 
@@ -184,7 +187,7 @@ def load_settings() -> Config[IxSettings]:
     Raises :class:`ConfigError` with every problem, each naming its key and file."""
     try:
         config: Config[IxSettings] = load_config(client_type=IxSettings, client_key="ix")
-    except MatrixError as error:
+    except GnxError as error:
         raise carried_over(
             "matrix's config for ix cannot be read",
             error,
@@ -239,13 +242,13 @@ class _Runtimes:
 
     def __init__(self, registry: Registry, settings: Callable[[], MatrixConfig]) -> None:
         self._registry = registry
-        self._heard: list[matrix.Problem] | None = None
+        self._heard: list[Problem] | None = None
         self._named = _NamedModelRuntimes(self, settings)
 
     @contextmanager
-    def listening(self) -> Iterator[list[matrix.Problem]]:
+    def listening(self) -> Iterator[list[Problem]]:
         """The warnings of the runtimes built inside the block, each once."""
-        heard: list[matrix.Problem] = []
+        heard: list[Problem] = []
         self._heard = heard
         try:
             yield heard
@@ -255,7 +258,7 @@ class _Runtimes:
     def _entry(self, point: Point, name: str) -> Entry:
         try:
             return self._registry.entry(point, _RUNTIME_URLS[point](name))
-        except MatrixError as error:
+        except GnxError as error:
             raise carried_over(f"no {_RUNTIME_NOUNS[point]} {name!r}", error) from error
 
     def build(
@@ -277,7 +280,7 @@ class _Runtimes:
         return runtime
 
     def stand_in(self, point: Point, name: str) -> bool:
-        return self._entry(point, name).stand_in
+        return matrix.stands_in(self._entry(point, name))
 
     def takes(self, point: Point, name: str) -> frozenset[str] | None:
         try:
@@ -296,7 +299,7 @@ class _Runtimes:
             entry = self._entry(point, name)
         except IxError:
             return None
-        return entry.capabilities(config)
+        return matrix.agent_capabilities(entry, config)
 
 
 class _NamedModelRuntimes(matrix.ModelRuntimes):
@@ -333,7 +336,7 @@ class _NamedModelRuntimes(matrix.ModelRuntimes):
 
 
 class _MutantSources:
-    """The mutant sources installed at ix's ``ix.mutant-source`` point, through matrix's
+    """The mutant sources installed at ix's ``ix.mutant-source`` point, through the
     registry: what the ``test-suite`` subject and ``ix mutants sample`` are handed."""
 
     def __init__(self, registry: Registry) -> None:
@@ -352,7 +355,7 @@ class _MutantSources:
             )
         try:
             built: MutantSource = self._registry.create(MUTANT_SOURCE, name)
-        except MatrixError as error:
+        except GnxError as error:
             raise ConfigError(
                 f"the mutant source {name} cannot be built: {error.message}",
                 fix="fix or uninstall the package that registered it",
@@ -382,7 +385,7 @@ class _JudgeModels:
         drives = tuple(self._runtimes.drives(MODEL_RUNTIME, runtime))
         try:
             return matrix.pydantic_ai_model(built, model, runtime_url=url, drives=drives)
-        except MatrixError as error:
+        except GnxError as error:
             raise carried_over(f"model runtime {runtime!r} cannot judge", error) from error
 
 
@@ -439,9 +442,10 @@ STOP_WAIT_S = 30.0
 
 
 class Root:
-    """The wired experiment model. Build one over another registry to bind other adapters;
-    :func:`root` is the default, over every installed ``gnx.extensions`` extension that
-    declares one of matrix's points or ix's.
+    """The wired experiment model. Build one over another registry to bind other adapters,
+    each registered first: a root closes the registry it is given. :func:`root` is the
+    default, over every installed ``gnx.extensions`` extension that declares one of matrix's
+    points or ix's.
     ``settings`` replaces what matrix's config tiers hold. ``run_store`` is the type URL of
     the store runs are kept in, built at matrix's ``store`` point: one whose config takes
     ``root``, the directory a run's directory is made in. ``tracer`` makes the spans of ix's
@@ -449,8 +453,6 @@ class Root:
 
     def __init__(
         self,
-        genre_files: GenreFiles | None = None,
-        kind_files: KindFiles | None = None,
         *,
         registry: Registry | None = None,
         settings: Config[IxSettings] | None = None,
@@ -460,13 +462,11 @@ class Root:
         run_store: str = RUN_STORE,
         tracer: Traced | None = None,
     ) -> None:
-        self._genre_files = genre_files or GenreFiles()
-        self._kind_files = kind_files or KindFiles()
-        self._registry = (
-            default_registry(points={*matrix.MATRIX_POINTS, *POINTS.values(), MUTANT_SOURCE})
-            if registry is None
-            else registry
-        )
+        if registry is None:
+            registry = default_registry(
+                points={*matrix.MATRIX_POINTS, *POINTS.values(), GENRE, MUTANT_SOURCE}
+            )
+        self._registry = registry.close()
         self._config = settings
         self._version = version
         self._clock = clock
@@ -491,118 +491,86 @@ class Root:
 
     # --- the adapters ---
 
-    def _adapter(self, entry: Entry) -> Any:
-        """The adapter ``entry`` registers, built with what it needs. Building runs an
-        extension's own code, so any exception it raises makes the adapter unbuildable,
-        named with its error, rather than escaping into a command that only lists kinds."""
+    def _registered(self, name: str) -> Entry:
+        """The registration of the adapter type ``name`` (a type URL)."""
+        return self._registry.entry(POINTS[_port_of(name)], name)
+
+    def _adapter(self, name: str, config: BaseModel) -> Any:
+        """The adapter registered as ``name``, built with ``config`` and what it needs. Raises
+        :class:`ConfigError` when its own code raises, building it, and when what it builds is not
+        of its port's shape."""
+        entry = self._registered(name)
+        given = {need: self._supplies[need] for need in entry.needs}
+        fix = f"fix or uninstall the extension that registered it ({entry.origin})"
         try:
-            return self._registry.create(entry.point, entry.type_url, needs=self._supplies)
-        except MatrixError as error:
-            raise self._unbuildable(entry, error.message, error.details) from error
+            built = entry.build(*([config] if entry.config is not None else []), **given)
         except Exception as error:
-            raise self._unbuildable(entry, f"{type(error).__name__}: {error}", {}) from error
+            raise ConfigError(
+                f"the adapter for {name} cannot be built here: {type(error).__name__}: {error}",
+                fix=fix,
+                details={"value": name},
+            ) from error
+        port = HELD_TO[_port_of(name)]
+        if not isinstance(built, port):
+            raise ConfigError(
+                f"the adapter for {name} built a {type(built).__name__}, which is not a "
+                f"{port.__name__}",
+                fix=fix,
+                details={"value": name},
+            )
+        return built
 
-    def _unbuildable(self, entry: Entry, reason: str, details: dict[str, Any]) -> ConfigError:
-        return ConfigError(
-            f"the adapter for {entry.type_url} ({entry.origin}) cannot be built: {reason}",
-            fix=f"an adapter may need {', '.join(sorted(self._supplies))} and nothing "
-            "else; fix or uninstall the extension that registered it",
-            details={**details, "value": entry.type_url},
-        )
-
-    def _built(self, kind: str) -> Any:
-        """The adapter registered for ``kind`` (a type URL), or None when there is none or
-        it cannot be built: running the experiment says why."""
-        point = POINTS.get(schema.family_of(kind) or "")
-        entries = self._registry.entries(point) if point else []
-        entry = next((entry for entry in entries if entry.type_url == kind), None)
-        if entry is None:
-            return None
-        try:
-            return self._adapter(entry)
-        except ConfigError:
-            return None
-
-    def _buildable(self) -> tuple[frozenset[str], dict[str, str]]:
-        """Every kind (type URL) whose registered adapter builds here, and why each other
-        registered one cannot be built. Building one starts nothing: an adapter is built
-        with what it needs and holds on to it."""
-        built: set[str] = set()
-        broken: dict[str, str] = {}
-        for family in KIND_FAMILIES:
-            for entry in self._registry.entries(POINTS[family]):
-                try:
-                    self._adapter(entry)
-                except ConfigError as error:
-                    broken[entry.type_url] = str(error)
-                else:
-                    built.add(entry.type_url)
-        return frozenset(built), broken
-
-    def _kit(self, kinds: Collection[str], declared: Kinds) -> Kit:
-        """The adapters a run of ``kinds`` (type URLs) uses, each built from the registry,
-        with the declarations of those kinds from ``declared``: the installed kinds and the
-        experiment's lab's, as the experiment was validated against."""
-
-        def built(family: str) -> dict[str, Any]:
-            return {
-                entry.type_url: self._adapter(entry)
-                for entry in self._registry.entries(POINTS[family])
-                if entry.type_url in kinds
-            }
-
-        return Kit(
-            subjects=built("subject"),
-            probes=built("probe"),
-            sensors=built("sensor"),
-            environments=built("environment"),
-            clock_ns=time.time_ns,
-            kinds={name: kind for name, kind in declared.kinds.items() if name in kinds},
-            tracer=self._tracer,
+    def _build(self, name: str, config: BaseModel) -> Any:
+        """:meth:`_adapter`, or None for one that needs what nothing here supplies: running the
+        experiment says why."""
+        return (
+            self._adapter(name, config)
+            if self._registered(name).needs <= self._supplies.keys()
+            else None
         )
 
     # --- what an experiment may name ---
 
     def genres(self, lab: PathLike | None = None) -> Genres:
         """The installed genres, plus those in ``<lab>/genres``."""
-        files = self._genre_files.files(None if lab is None else os.fspath(lab))
+        registered = {entry.type_url: entry.build for entry in self._registry.entries(GENRE)}
+        files = read_genres(registered, None if lab is None else os.fspath(lab))
         return genres(files, grammar=type_url_problem)
 
-    def kinds(self, lab: PathLike | None = None) -> Kinds:
-        """The installed kinds, plus those in ``<lab>/kinds``."""
-        return self._kinds(lab, self._buildable())
-
-    def _kinds(
-        self, lab: PathLike | None, buildable: tuple[frozenset[str], dict[str, str]]
-    ) -> Kinds:
-        """:meth:`kinds`, with what :meth:`_buildable` found, so that a caller that needs it
-        too builds each adapter once."""
-        files = self._kind_files.files(None if lab is None else os.fspath(lab))
-        found = kinds(files, grammar=type_url_problem)
-        quarantined = tuple(
-            f"{failure.extension} ({failure.origin}): {failure.error}"
-            for failure in self._registry.failures
-        )
-        built, broken = buildable
-        return found.model_copy(
-            update={
-                "runnable": tuple(sorted(built & set(found.kinds))),
-                "unbuildable": dict(sorted(broken.items())),
-                "quarantined": quarantined,
-            }
+    def types(self) -> Types:
+        """The types installed: every adapter registered at one of ix's ports."""
+        registered = [
+            AdapterType[Any](
+                name=entry.type_url,
+                summary=entry.summary,
+                config=entry.config or NoOptions,
+                spec=entry.declares,
+            )
+            for port in PORTS
+            for entry in self._registry.entries(POINTS[port])
+        ]
+        supplied = ", ".join(sorted(self._supplies))
+        return types(
+            registered,
+            unsupplied={
+                entry.type_url: f"{entry.origin} registers it as needing {', '.join(lacking)}, "
+                f"and ix supplies {supplied}"
+                for port in PORTS
+                for entry in self._registry.entries(POINTS[port])
+                if (lacking := sorted(entry.needs - self._supplies.keys()))
+            },
+            quarantined=tuple(
+                f"{failure.extension} ({failure.origin}): {failure.error}"
+                for failure in self._registry.failures()
+            ),
         )
 
     def vocabulary(self, lab: PathLike | None = None) -> Vocabulary:
-        buildable = self._buildable()
-        return Vocabulary(
-            genres=self.genres(lab),
-            kinds=self._kinds(lab, buildable),
-            adapters=buildable[0],
-        )
+        return Vocabulary(genres=self.genres(lab), types=self.types())
 
     def skill(self, reference: str | None = None) -> str:
         return skill_document.render(
-            self.genres(), self.kinds(), version=self._version, reference=reference
+            self.genres(), self.types(), version=self._version, reference=reference
         )
 
     def configure_telemetry(self) -> Telemetry:
@@ -657,7 +625,7 @@ class Root:
             experiment, vocabulary, source=source, folder=self._folder(experiment, base)
         )
         absolute = str(Path(base).resolve())
-        return use_cases.reviewed(examined, vocabulary, self._built, base=absolute)
+        return use_cases.reviewed(examined, self._build, base=absolute)
 
     def _widened(self, opened: _Opened, trials_in_flight: int) -> tuple[Examined, str]:
         """The experiment as written at ``trials_in_flight`` in place of its own width, judged
@@ -673,13 +641,10 @@ class Root:
         use_cases.require_valid(widened, f"planned with --trials-in-flight {trials_in_flight}")
         return widened, _width_change(trials_in_flight, checked.design.trials_in_flight)
 
-    def _digested(self, examined: Examined, vocabulary: Vocabulary, base: str) -> Examined:
-        """``examined`` with what each file and folder its subjects and sensors name holds:
-        what registration freezes and a run is held to."""
-        if examined.experiment is None:
-            return examined
-        probes = examined.probes.probes if examined.probes is not None else ()
-        named = named_files(examined.experiment, vocabulary.kinds, probes)
+    def _digested(self, examined: Examined, base: str) -> Examined:
+        """``examined`` with what each file and folder its entries name holds: what registration
+        freezes and a run is held to."""
+        named = named_files(examined.entries)
         return replace(examined, contents=contents(named, str(Path(base).resolve())))
 
     def _provenance(self, directory: str) -> Provenance:
@@ -758,19 +723,15 @@ class Root:
                 overridden = (change,)
             checked = use_cases.valid(examined, "planned")
             requirements, cautions = self._preflight(
-                checked.experiment,
-                checked.design,
-                checked.probes,
-                str(Path(opened.base).resolve()),
-                opened.vocabulary.kinds,
+                examined.entries, str(Path(opened.base).resolve())
             )
             made = use_cases.make_plan(
-                self._digested(examined, opened.vocabulary, opened.base),
+                self._digested(examined, opened.base),
                 opened.vocabulary,
                 self._stored(opened),
                 location=opened.registration.location if opened.registration else "",
                 requirements=requirements,
-                work=self._work(checked.experiment, checked.design, checked.probes),
+                work=self._work(examined.entries, checked),
                 earlier=self._earlier(opened.base, checked.experiment.name),
             )
             made = made.model_copy(
@@ -817,7 +778,7 @@ class Root:
             )
         use_cases.require_valid(opened.examined, "registered")
         outcome = use_cases.register(
-            self._digested(opened.examined, opened.vocabulary, opened.base),
+            self._digested(opened.examined, opened.base),
             opened.vocabulary,
             self._stored(opened),
             location=opened.registration.location,
@@ -839,7 +800,7 @@ class Root:
         opened = self._open(source, base=base, registration=registration)
         use_cases.require_valid(opened.examined, "compared with its registration")
         return use_cases.find_deviations(
-            self._digested(opened.examined, opened.vocabulary, opened.base),
+            self._digested(opened.examined, opened.base),
             opened.vocabulary,
             self._stored(opened),
             location=opened.registration.location if opened.registration else "",
@@ -848,34 +809,21 @@ class Root:
     # --- running ---
 
     def _preflight(
-        self, experiment: Experiment, design: Design, probes: ProbeSet, base: str, declared: Kinds
+        self, entries: Iterable[ExperimentEntry], base: str
     ) -> tuple[tuple[Required, ...], tuple[Problem, ...]]:
-        """What a run needs of this host, from every adapter in use that is a
-        :class:`~ix.domain.ports.Preflight` (a subject, probe, sensor or environment), each
-        checked now; and what the runtimes they build warn of (a permissive
-        ``permission_mode``), each at ``<entry>.runtime_options.<option>``: an entry's
-        runtime options are its runtime's config. Each cell's options are asked as its
-        trials will have them (each default its kind declares filled in), so a factor on one
-        option hides nothing, and its prompt text as text (``declared``: the kinds, which say
-        which options are). An adapter that cannot be built has nothing to check: that is
-        told as a kind with no adapter."""
-        adapters: dict[str, object] = {}
+        """What a run needs of this host, from the adapter of every entry that is a
+        :class:`~ix.domain.ports.Preflight`, each checked now; and what the runtimes they build
+        warn of (a permissive ``permission_mode``), each at
+        ``<entry>.runtime_options.<option>``: an entry's runtime options are its runtime's
+        config. Each distinct config its trials have is asked, so a factor on one option hides
+        nothing."""
         found: list[tuple[str, Requirement]] = []
         cautions: list[Problem] = []
-        for entry in entries_in_use(experiment, design, probes):
-            if entry.kind not in adapters:
-                adapters[entry.kind] = self._built(entry.kind)
-            adapter = adapters[entry.kind]
-            if not isinstance(adapter, Preflight):
-                continue
-            kind = declared.kinds.get(entry.kind)
-            text = kind.text_options if kind else ()
-            for options in per_cell(entry.options, experiment.factors, text=text):
+        for entry in entries:
+            for one in entry.configured:
                 with self._runtimes.listening() as heard:
-                    found += [
-                        (entry.where, needed)
-                        for needed in _required(adapter, entry.kind, options, base)
-                    ]
+                    needed = self._required(entry.of.name, one.read, base)
+                found += [(entry.where, requirement) for requirement in needed]
                 for caution in converted(heard):
                     moved = caution.model_copy(
                         update={"path": f"{entry.where}.runtime_options.{caution.path}"}
@@ -884,44 +832,64 @@ class Root:
                         cautions.append(moved)
         return required(found), tuple(cautions)
 
-    def _work(self, experiment: Experiment, design: Design, probes: ProbeSet) -> Work:
-        """The model calls a run would start, from every adapter in use that is a
-        :class:`~ix.domain.ports.ModelCalls`, asked each cell's options as its trials will
-        have them. An entry whose adapter may call a model (it needs matrix's runtimes or a
-        judge's models) and is not one, or that raises counting, is not counted, and the work
-        says so: counting runs an extension's own code."""
+    def _required(self, name: str, read: Read, base: str) -> Sequence[Requirement]:
+        """What the adapter registered as ``name`` needs of this host to carry ``read`` out.
+        Building one and asking it run an extension's own code, so what either raises is a
+        requirement that does not hold, naming the adapter and its error: the plan says not
+        runnable, and the run refuses to start, rather than either raising it. On a config that
+        waits for its trial it says nothing: the plan lists the entry as one that does."""
+        try:
+            adapter = self._build(name, read.config)
+            return adapter.requirements(base=base) if isinstance(adapter, Preflight) else ()
+        except Exception as error:
+            if read.waits:
+                return ()
+            return [
+                Requirement(
+                    need=f"the adapter for {name} checks what it needs of this host",
+                    holds=False,
+                    why=f"the adapter for {name} raised {type(error).__name__}: {error}",
+                    fix="fix or uninstall the extension that registered it",
+                )
+            ]
+
+    def _work(self, entries: Iterable[ExperimentEntry], checked: use_cases.Valid) -> Work:
+        """The model calls a run would start, from the adapter of every entry that is a
+        :class:`~ix.domain.ports.ModelCalls`, asked of each distinct config its trials have. An
+        entry whose adapter may call a model (it needs matrix's runtimes or a judge's models)
+        and is not one, or that raises counting, is not counted, and the work says so: counting
+        runs an extension's own code."""
         counted: dict[str, tuple[str, dict[str, int]]] = {}
         uncounted: list[str] = []
-        for entry in entries_in_use(experiment, design, probes):
-            adapter = self._built(entry.kind)
-            if adapter is None:
-                continue  # a kind with no adapter here: the plan says so
-            if not isinstance(adapter, ModelCalls):
-                if self._needs(entry.kind) & {RUNTIMES, JUDGE_MODELS}:
-                    uncounted.append(f"{entry.where} (it does not say how many)")
-                continue
-            # Only a subject's and a probe's options are filled with a cell's levels.
-            filled = schema.family_of(entry.kind) in ("subject", "probe")
+        for entry in entries:
+            by_cell: dict[str, int] = {}
             try:
-                by_cell = {
-                    cell_key(cell): adapter.model_calls(
-                        fill(entry.options, cell, escaped=True) if filled else entry.options
-                    )
-                    for cell in cells(experiment.factors)
-                }
+                for one in entry.configured:
+                    adapter = self._build(entry.of.name, one.read.config)
+                    if not isinstance(adapter, ModelCalls):
+                        break  # it calls none, may and does not say, or cannot be built here
+                    calls = adapter.model_calls()
+                    for cell, _ in one.trials:
+                        by_cell[cell] = max(calls, by_cell.get(cell, 0))
             except Exception as error:
-                uncounted.append(f"{entry.where} (its adapter raised {type(error).__name__})")
+                why = f"its adapter raised {type(error).__name__}"
+                if one.read.waits:
+                    why = "it waits for its trial"
+                uncounted.append(f"{entry.where} ({why})")
                 continue
-            counted[entry.key] = (entry.where, by_cell)
-        return work(schedule(experiment, design, probes), design, counted, uncounted)
+            if by_cell:
+                counted[entry.key] = (entry.where, by_cell)
+            elif adapter is not None and self._needs(entry.of.name) & {RUNTIMES, JUDGE_MODELS}:
+                uncounted.append(f"{entry.where} (it does not say how many)")
+        trials = schedule(checked.experiment, checked.design, checked.probes)
+        return work(trials, checked.design, counted, uncounted)
 
-    def _needs(self, kind: str) -> frozenset[str]:
-        """What the adapter registered for ``kind`` (a type URL) is built with; nothing for a
-        kind nothing registered."""
-        point = POINTS.get(schema.family_of(kind) or "")
+    def _needs(self, name: str) -> frozenset[str]:
+        """What the adapter registered as ``name`` (a type URL) is built with; nothing for a
+        name nothing registered."""
         try:
-            return frozenset(self._registry.entry(point, kind).needs) if point else frozenset()
-        except MatrixError:
+            return self._registered(name).needs
+        except (GnxError, KeyError):
             return frozenset()
 
     def _store(self, directory: str) -> ConstructStore:
@@ -931,7 +899,7 @@ class Root:
             store: ConstructStore = self._registry.create(
                 "store", self._run_store, {"root": directory}
             )
-        except MatrixError as error:
+        except GnxError as error:
             raise carried_over(
                 f"the run store {self._run_store} cannot keep runs under {directory}",
                 error,
@@ -962,12 +930,12 @@ class Root:
     ) -> Report:
         """Run the experiment and report what it found.
 
-        Refuses before anything starts when the experiment is invalid, names a kind with no
-        adapter, or is unregistered and the run is neither ``exploratory`` nor a
+        Refuses before anything starts when the experiment is invalid, names an adapter that
+        cannot be built here, or is unregistered and the run is neither ``exploratory`` nor a
         ``dry_run``; and ``repeats`` or ``trials_in_flight`` on a run that is neither
         (:class:`UsageError`, from :func:`~ix.application.running.prepare`, which holds that
         rule), since a gated run is held to the design its registration froze.
-        ``trials_in_flight`` is refused too where the experiment's kinds, metrics or genre
+        ``trials_in_flight`` is refused too where the experiment's types, metrics or genre
         refuse overlap (its validation problem); ``run_id`` where a run of that id is kept
         already. Once it has started, whatever happens is in the record: a run that was
         stopped or that failed still returns its report, which says so.
@@ -983,7 +951,7 @@ class Root:
             run_id=run_id,
         )
         observers = self._settings().matrix.observers
-        if _reads_spans(ready.prepared.design, ready.kit):
+        if _reads_spans(ready.kit):
             observers = _with_otel(observers)
             keep_spans()
         # A stop request (Ctrl-C, SIGTERM) arrives here as the cancellation it is, after
@@ -1095,14 +1063,14 @@ class Root:
                 changed, opened.vocabulary, base=opened.base, source=examined.source
             )
         if dry_run:
-            checked = use_cases.valid(examined, "dry run" + running.given(overridden))
-            stood, notes = running.stand_in(checked.experiment, checked.probes, self._built)
+            use_cases.require_valid(examined, "dry run" + running.given(overridden))
+            stood, notes = running.stand_in(examined, self._build)
             examined = self._examine(
                 stood, opened.vocabulary, base=opened.base, source=examined.source
             )
             use_cases.require_valid(examined, "dry run on its stand-ins")
         prepared = running.prepare(
-            self._digested(examined, opened.vocabulary, directory),
+            self._digested(examined, directory),
             opened.vocabulary,
             stored,
             run=run_id or self._run_id(examined.name),
@@ -1113,20 +1081,24 @@ class Root:
             dry_run=notes,
             overridden=tuple(overridden),
         )
-        kit = self._kit(prepared.kinds, opened.vocabulary.kinds)
-        requirements, cautions = self._preflight(
-            prepared.experiment,
-            prepared.design,
-            prepared.probes,
-            directory,
-            opened.vocabulary.kinds,
-        )
+        requirements, cautions = self._preflight(examined.entries, directory)
         running.check_startable(requirements)
         warned = (*examined.warnings, *(c for c in cautions if c not in examined.warnings))
         manifest = prepared.manifest.model_copy(
             update={"warnings": warned, "provenance": self._provenance(directory)}
         )
+        kit = self._kit(manifest, opened.vocabulary.types)
         return _Ready(records=records, prepared=prepared, kit=kit, manifest=manifest)
+
+    def _kit(self, manifest: RunManifest, types: Types, *, reads_only: bool = False) -> Kit:
+        return running.equip(
+            running.setup_of(manifest),
+            types,
+            self._adapter,
+            clock_ns=time.time_ns,
+            tracer=self._tracer,
+            reads_only=reads_only,
+        )
 
     def _report(self, record: RunRecord) -> Report:
         readings, unread = self._derived_readings(record)
@@ -1159,13 +1131,13 @@ class Root:
         if not record.interactions or record.readings or record.status == "running":
             return None, ""
         setup = running.setup_of(record.manifest)
-        sensors = {selected.kind for selected in setup.design.sensors}
+        sensors = {selected.type for selected in setup.design.sensors}
         again = (
             f"run the experiment again for its readings: ix run {record.manifest.base}; a run "
             "reads its interactions as it finishes"
         )
-        built, broken = self._buildable()
-        missing = sorted(sensors - built)
+        installed_types = self.types()
+        missing = sorted(sensors - (installed_types.types.keys() - installed_types.unusable.keys()))
         if missing:
             return None, f"no adapter here reads {', '.join(map(schema.short, missing))}: {again}"
         acts = self._acts(sensors)
@@ -1174,7 +1146,7 @@ class Root:
         derived = asyncio.run(
             running.sense(
                 setup,
-                self._kit(sensors, self._kinds(setup.base, (built, broken))),
+                self._kit(record.manifest, installed_types, reads_only=True),
                 trials=record.trials,
                 interactions=record.interactions,
             )
@@ -1272,11 +1244,10 @@ class Root:
                 complete=opened.examined.complete,
             )
         subjects = []
-        for name, subject in experiment.subjects.items():
-            kind = opened.vocabulary.kinds.kinds.get(schema.url("subject", subject.kind))
-            if kind is None or kind.name != TEST_SUITE:
+        for entry in opened.examined.entries:
+            if entry.of.config is not SuiteConfig:
                 continue
-            where = f"subjects.{name}"
+            where = entry.where
             wrong = [
                 problem
                 for problem in opened.examined.problems
@@ -1289,14 +1260,14 @@ class Root:
                     tuple(wrong),
                     fix=f"ix validate {opened.examined.source}",
                 )
-            options = merged(kind.defaults(subject.options), subject.options)
             try:
-                suite = suite_of(options, opened.base)
+                suite = suite_of(entry.configs[0], opened.base)
             except ValueError as error:
                 raise ConfigError(
                     f"{where}: {error}", fix="correct the subject's options",
                     details={"path": where},
                 ) from error  # fmt: skip
+            name = entry.key.removeprefix("subjects.")
             subjects.append(mutant_sample.Sampled(name=name, suite=suite))
         return opened.base, subjects
 
@@ -1355,7 +1326,7 @@ class Root:
         if not installed_sources:
             raise ConfigError(
                 "no mutant source is installed, so there is nothing to draw mutants from",
-                fix=f"{SOURCE_INSTALL}. Or write the probe files of kind mutant with another "
+                fix=f"{SOURCE_INSTALL}. Or write the probe files of type mutant with another "
                 "tool and run `ix mutants map`, which needs no source",
                 details={"path": "--source"},
             )
@@ -1395,11 +1366,13 @@ class Root:
         for assigned in manifest.design.get("roles", ()):
             name, role = str(assigned.get("subject")), str(assigned.get("role"))
             subject = experiment.subjects.get(name)
-            if subject is None or schema.url("subject", subject.kind) != TEST_SUITE:
+            if subject is None or schema.url("subject", subject.type) != TEST_SUITE:
                 continue
-            options = subject.options
-            deselected[name] = tuple(str(node) for node in options.get("deselect") or ())
-            maps[name] = _map_of(Path(manifest.base, str(options.get("map", ""))))
+            suite = read(SuiteConfig, subject.options, f"subjects.{name}", "subject test-suite")
+            if suite.config is None:
+                continue  # another ix's, whose options this one does not have
+            deselected[name] = suite.config.deselect
+            maps[name] = _map_of(Path(manifest.base, suite.config.map))
             if role in ("subject", "control") and pruned is None:
                 pruned = name
         return mutant_reading.read(
@@ -1444,6 +1417,11 @@ class Root:
                 yield RunRecords.summary(record)  # another ix's: its id, state and counts
 
 
+def _port_of(name: str) -> Port:
+    """The port a type URL names, which ix's own types all do (:meth:`AdapterType.refusal`)."""
+    return cast("Port", schema.family_of(name))
+
+
 def _map_of(path: Path) -> dict[str, Any] | None:
     """A mutation run's selection map, or None when it is no longer there to read."""
     try:
@@ -1457,33 +1435,11 @@ def _width_change(given: int, written: int) -> str:
     return f"trials_in_flight: {given} in place of {written} (--trials-in-flight)"
 
 
-def _required(
-    adapter: Preflight, kind: str, options: Mapping[str, Any], base: str
-) -> Sequence[Requirement]:
-    """What ``adapter``, the adapter of ``kind`` (a type URL), needs of this host. A
-    preflight runs an extension's own code, so one that raises is a requirement that does not
-    hold, naming the adapter and its error: the plan says not runnable, and the run refuses
-    to start, rather than either raising it."""
-    try:
-        return adapter.requirements(options, base=base)
-    except Exception as error:
-        return [
-            Requirement(
-                need=f"the adapter for {kind} checks what it needs of this host",
-                holds=False,
-                why=f"the adapter for {kind} raised {type(error).__name__}: {error}",
-                fix="fix or uninstall the extension that registered it",
-            )
-        ]
-
-
-def _reads_spans(design: Design, kit: Kit) -> bool:
+def _reads_spans(kit: Kit) -> bool:
     """Whether a sensor of the run reads the spans its trials leave: one that is a
-    :class:`~ix.domain.ports.SpanReader` and says so of its options."""
+    :class:`~ix.domain.ports.SpanReader` and says so."""
     return any(
-        isinstance(sensor := kit.sensors.get(selected.kind), SpanReader)
-        and sensor.reads_spans(design.options(sensor_entry(selected.kind), selected.options))
-        for selected in design.sensors
+        isinstance(sensor, SpanReader) and sensor.reads_spans() for sensor in kit.sensors.values()
     )
 
 
@@ -1527,8 +1483,8 @@ _DEFAULT: Root | None = None
 
 def root() -> Root:
     """The root the library functions and the ``ix`` command run on: the one :func:`using`
-    chose, or else the default wiring: the installed genres and kinds, every adapter in
-    matrix's registry, and the registration file beside the experiment."""
+    chose, or else the default wiring: the installed genres, every adapter in the registry, and the
+    registration file beside the experiment."""
     global _DEFAULT  # noqa: PLW0603
     if _DEFAULT is None:
         _DEFAULT = Root()

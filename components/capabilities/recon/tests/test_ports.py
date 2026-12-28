@@ -24,7 +24,6 @@ PERSONS_OWN = {
     "MissionStore.read_config": "a config file a person names on the command line",
     "MissionStore.is_directory": "the directory a local source names in the config",
     "ShellRunner.run_lines": "where a cli command runs: a local source's directory",
-    "Deliverer.deliver": "where a subscription's command runs: the project",
 }
 
 #: Names that say recon's own storage, whatever their type.

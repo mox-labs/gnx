@@ -9,7 +9,9 @@ kind: capability
 ## What it is
 
 The tool that turns the components in this repository into the plugins Claude Code installs,
-and fails a commit when the two disagree.
+and fails a commit when the two disagree. The package is also what the Python components are built
+on: the registry their extensions come through, typed config, problems and errors
+([library reference](../reference/library.md)). This page is about the tool.
 
 ## The problem
 

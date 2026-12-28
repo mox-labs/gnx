@@ -15,19 +15,30 @@ from __future__ import annotations
 
 import re
 import shlex
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Annotated, Any
+
+from gnx.config import Config
+from pydantic import AfterValidator, BeforeValidator, Field, WithJsonSchema
 
 from ix.adapters._out.python_checks import GraderError, code_in, run_cases, run_grader
-from ix.domain.kind import duration_of
-from ix.domain.ports import Sensed
-from ix.domain.problem import Problem, problem
+from ix.domain.config import read
+from ix.extension import (
+    DefaultFrom,
+    Duration,
+    Files,
+    Response,
+    Sensed,
+    Usage,
+    problem,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
 
-    from ix.domain.ports import Measured, Surroundings
-    from ix.domain.run import Interaction, Target
-    from ix.extension import Launcher
+    from gnx.problems import Problem
+
+    from ix.domain.config import Read
+    from ix.extension import Interaction, Launcher, Measured, Surroundings, Target
 
 #: What a probe's truth says should happen, for the sensors that read an ``expectation``.
 MUST_TRIGGER = "must_trigger"
@@ -37,10 +48,6 @@ EXPECTATIONS = (MUST_TRIGGER, SHOULD_NOT_TRIGGER, ACCEPTABLE)
 
 #: The label a confusion table uses for nothing expected, or nothing observed.
 NONE = "none"
-
-
-def _response(interaction: Interaction) -> Mapping[str, Any]:
-    return interaction.observations["response"]
 
 
 def _expectation(truth: Mapping[str, Any]) -> str:
@@ -56,8 +63,18 @@ def _expectation(truth: Mapping[str, Any]) -> str:
 class _Reads:
     """A sensor that watches nothing: it reads what the probe left behind."""
 
-    def watch(self, target: Target, options: Mapping[str, Any]) -> None:
+    def watch(self, target: Target) -> None:
         return None
+
+
+class ActivationConfig(Config):
+    """The ``activation`` sensor's options."""
+
+    tool: Annotated[str | None, DefaultFrom(("subject.runtime",))] = Field(
+        default=None,
+        description="the tool whose calls are skill activations; left out, the one the session's "
+        "agent runtime says fires a skill (claude-sdk: Skill)",
+    )
 
 
 class ActivationSensor(_Reads):
@@ -75,17 +92,18 @@ class ActivationSensor(_Reads):
     as written.
     """
 
-    async def sense(
-        self, interaction: Interaction, *, truth: Mapping[str, Any], options: Mapping[str, Any]
-    ) -> Sensed:
-        response = _response(interaction)
-        tool = options.get("tool") or response.get("skill_tool")
+    def __init__(self, config: ActivationConfig) -> None:
+        self._config = config
+
+    async def sense(self, interaction: Interaction, *, truth: Mapping[str, Any]) -> Sensed:
+        response = Response.of(interaction)
+        tool = self._config.tool or response.skill_tool
         expectation = _expectation(truth)
         expected = truth.get("expected_skill")
         expected = str(expected) if expected else None
         skills = [
             str((call.get("input") or {}).get("skill", ""))
-            for call in response.get("tool_calls", [])
+            for call in response.tool_calls
             if tool is not None and call.get("name") == tool
         ]
         qualified = expected is not None and ":" in expected
@@ -157,6 +175,15 @@ def _uses(tool_calls: Sequence[Mapping[str, Any]], tool: str) -> list[dict[str, 
     return found
 
 
+class ToolUsageConfig(Config):
+    """The ``tool-usage`` sensor's options."""
+
+    tool: str = Field(
+        description="the tool expected: a tool's name, or a program the agent runs through Bash "
+        "(memex)"
+    )
+
+
 class ToolUsageSensor(_Reads):
     """Whether the agent used the tool (option ``tool``) with the command the probe expects
     (``expected_command``, compared whole and ignoring case: ``dig`` is not ``digest``) and,
@@ -169,14 +196,15 @@ class ToolUsageSensor(_Reads):
     ``used`` (the command, or ``none``) for a confusion table.
     """
 
-    async def sense(
-        self, interaction: Interaction, *, truth: Mapping[str, Any], options: Mapping[str, Any]
-    ) -> Sensed:
-        tool = str(options["tool"])
+    def __init__(self, config: ToolUsageConfig) -> None:
+        self._config = config
+
+    async def sense(self, interaction: Interaction, *, truth: Mapping[str, Any]) -> Sensed:
+        tool = self._config.tool
         expectation = _expectation(truth)
         expected = str(truth.get("expected_command") or "")
         wanted_args = str(truth.get("expected_args") or "")
-        uses = _uses(_response(interaction).get("tool_calls", []), tool)
+        uses = _uses(Response.of(interaction).tool_calls, tool)
         detail: dict[str, Any] = {"expectation": expectation, "uses": uses}
         if expectation == ACCEPTABLE:
             score = 1.0
@@ -215,6 +243,23 @@ def _weights(cases: Sequence[Mapping[str, Any]], tiers: Mapping[str, Any] | None
     return [float(tiers[tier]) / present[tier] / total for tier in named]
 
 
+class FunctionTestConfig(Config):
+    """The ``function-test`` sensor's options."""
+
+    timeout: Duration = Field(
+        default=30.0, description="time allowed for all the tests of one trial"
+    )
+    file: str | None = Field(
+        default=None,
+        description="a file the probe collected from the working directory (collect:) to test "
+        "instead of the response's last python block",
+    )
+    pass_at: float = Field(
+        default=1.0,
+        description="the weighted score at which tests_passed is true; 1 is every test",
+    )
+
+
 class FunctionTestSensor(_Reads):
     """Runs the probe's ``test_cases`` against ``function_name`` in the code the agent gave:
     the last python block of its response, or a file it wrote (option ``file``, one the probe
@@ -226,28 +271,27 @@ class FunctionTestSensor(_Reads):
     see :mod:`ix.adapters._out.python_checks` for what that does and does not protect.
     """
 
-    def __init__(self, launcher: Launcher) -> None:
+    def __init__(self, config: FunctionTestConfig, launcher: Launcher) -> None:
+        self._config = config
         self._launcher = launcher
 
-    async def sense(
-        self, interaction: Interaction, *, truth: Mapping[str, Any], options: Mapping[str, Any]
-    ) -> Sensed:
+    async def sense(self, interaction: Interaction, *, truth: Mapping[str, Any]) -> Sensed:
         function_name, cases = truth.get("function_name"), truth.get("test_cases")
         if not function_name or not isinstance(cases, list) or not cases:
             raise ValueError("function-test needs function_name and test_cases in the truth")
         weights = _weights(cases, truth.get("tiers"))
-        response = _response(interaction)
-        file = options.get("file")
-        if file and str(file) in (response.get("files_too_large") or ()):
+        response = Response.of(interaction)
+        file = self._config.file
+        if file and file in response.files_too_large:
             raise ValueError(
                 f"{file} is larger than the probe's collect_limit, so it was not kept: no "
                 "reading, rather than a failing one"
             )
         if file:
-            code = (response.get("files") or {}).get(str(file))
+            code = response.files.get(file)
             source = f"the file {file}"
         else:
-            code = code_in(str(response.get("text", "")))
+            code = code_in(response.text)
             source = "the response"
         if not code:
             failures = [f"{source} holds no code" if not file else f"{file} was not written"]
@@ -258,7 +302,7 @@ class FunctionTestSensor(_Reads):
                 code,
                 str(function_name),
                 cases,
-                timeout_s=duration_of(options, "timeout"),
+                timeout_s=self._config.timeout,
             )
             results = [result.passed for result in run.results]
             failures = [
@@ -267,15 +311,28 @@ class FunctionTestSensor(_Reads):
                 if not result.passed
             ]
         score = round(sum(w for w, ok in zip(weights, results, strict=True) if ok), 12)
-        pass_at = float(options["pass_at"])
         return Sensed(
             values={
-                "tests_passed": score >= pass_at - 1e-12,
+                "tests_passed": score >= self._config.pass_at - 1e-12,
                 "tests_pass_share": {"events": sum(results), "units": len(results)},
                 "tests_score": score,
             },
             detail={"failures": failures[:20], "tested": source},
         )
+
+
+class OutcomeConfig(Config):
+    """The ``outcome`` sensor's options."""
+
+    graders: Annotated[str, Files()] = Field(
+        description="the module, relative to the experiment: GRADERS maps a probe id (or a "
+        "probe's truth grader) to a function of the response text, or of the text and the trial, "
+        "returning a score from 0 to 1"
+    )
+    timeout: Duration = Field(default=30.0, description="time allowed for one grading")
+    pass_above: float = Field(
+        default=0.5, description="the score above which outcome_passed is true"
+    )
 
 
 class OutcomeSensor(_Reads):
@@ -289,30 +346,29 @@ class OutcomeSensor(_Reads):
     :mod:`ix.adapters._out.python_checks`); the response reaches them as data.
     """
 
-    def __init__(self, launcher: Launcher) -> None:
+    def __init__(self, config: OutcomeConfig, launcher: Launcher) -> None:
+        self._config = config
         self._launcher = launcher
 
-    async def sense(
-        self, interaction: Interaction, *, truth: Mapping[str, Any], options: Mapping[str, Any]
-    ) -> Sensed:
-        response = _response(interaction)
-        text = str(response.get("text", ""))
+    async def sense(self, interaction: Interaction, *, truth: Mapping[str, Any]) -> Sensed:
+        response = Response.of(interaction)
+        text = response.text
         name = str(truth.get("grader") or interaction.probe)
         trial = {
             "probe": interaction.probe,
             "truth": dict(truth),
-            "files": dict(response.get("files") or {}),
-            "files_too_large": list(response.get("files_too_large") or ()),
-            "tool_calls": list(response.get("tool_calls") or []),
+            "files": response.files,
+            "files_too_large": list(response.files_too_large),
+            "tool_calls": list(response.tool_calls),
         }
         try:
             score = await run_grader(
                 self._launcher,
-                str(options["graders"]),
+                self._config.graders,
                 name,
                 text,
                 trial,
-                timeout_s=duration_of(options, "timeout"),
+                timeout_s=self._config.timeout,
             )
         except GraderError as error:
             raise ValueError(str(error)) from error
@@ -327,143 +383,146 @@ class OutcomeSensor(_Reads):
             score = len(found) / len(facts)
             missed = [fact for fact in facts if fact not in found]
             detail = {"graded_by": "expected_facts", "found": found, "missed": missed}
-        above = float(options["pass_above"])
-        return Sensed(
-            values={"outcome_score": score, "outcome_passed": score > above}, detail=detail
-        )
+        passed = score > self._config.pass_above
+        return Sensed(values={"outcome_score": score, "outcome_passed": passed}, detail=detail)
 
 
-#: The checks ``text-match`` makes, each from the sensor's options or a probe's truth.
-TEXT_CHECKS = ("starts_with", "ends_with", "contains", "excludes", "equals", "matches")
+def _listed(value: Any) -> Any:
+    return (
+        (value,) if isinstance(value, str) else tuple(value) if isinstance(value, list) else value
+    )
 
 
-def _texts(value: Any) -> list[str] | None:
-    """A text, or a list of texts, as a list; None for anything else."""
-    if isinstance(value, str):
-        return [value]
-    if isinstance(value, list | tuple) and all(isinstance(item, str) for item in value):
-        return list(value)
-    return None
+def _compiled(value: str) -> str:
+    try:
+        re.compile(value)
+    except re.error as error:
+        raise ValueError(
+            f"not a regular expression Python can compile ({error}); quote it in YAML"
+        ) from error
+    return value
 
 
-def _check_problem(name: str, value: Any, path: str) -> Problem | None:
-    """What is wrong with one check as written; None when nothing is."""
-    if name in ("contains", "excludes"):
-        if not _texts(value):
-            return problem(
-                path,
-                kind="option_invalid",
-                message=f"{name} is a text or a list of one or more texts; got {value!r}",
-                fix=f"{name}: BANANA, or {name}: [BANANA, split]; or leave {name} out",
-            )
-        return None
-    if not isinstance(value, str):
-        return problem(
-            path,
-            kind="option_invalid",
-            message=f"{name} is a text; got {value!r}",
-            fix=f"{name}: BANANA",
-        )
-    if name == "matches":
-        try:
-            re.compile(value)
-        except re.error as error:
-            return problem(
-                path,
-                kind="option_invalid",
-                message=f"matches is not a regular expression Python can compile: {error}",
-                fix="correct the expression, and quote it in YAML",
-                got=value,
-            )
-    return None
+#: A text, or a list of one or more.
+Texts = Annotated[
+    tuple[str, ...],
+    BeforeValidator(_listed),
+    Field(min_length=1),
+    WithJsonSchema({"anyOf": [{"type": "string"}, {"type": "array", "items": {"type": "string"}}]}),
+]
 
 
-def _written_wrong(checks: Mapping[str, Any], path: str) -> list[Problem]:
-    """What is wrong with each check in ``checks`` (options, or a truth) at ``path``."""
-    found = []
-    for name in TEXT_CHECKS:
-        if name in checks:
-            wrong = _check_problem(name, checks[name], f"{path}.{name}")
-            if wrong is not None:
-                found.append(wrong)
-    return found
+class TextChecks(Config):
+    """The checks ``text-match`` makes, from the sensor's options or a probe's truth."""
+
+    starts_with: str | None = Field(default=None, description="the reply starts with this")
+    ends_with: str | None = Field(default=None, description="the reply ends with this")
+    contains: Texts | None = Field(
+        default=None, description="the reply contains this text, or every text of a list"
+    )
+    excludes: Texts | None = Field(
+        default=None, description="the reply contains none of this text, or of a list of texts"
+    )
+    equals: str | None = Field(default=None, description="the reply is exactly this")
+    matches: Annotated[str, AfterValidator(_compiled)] | None = Field(
+        default=None,
+        description="a Python regular expression found somewhere in the reply (anchor it with ^ "
+        "and $ for the whole)",
+    )
+
+
+class TextMatchConfig(TextChecks):
+    """The ``text-match`` sensor's options."""
+
+    ignore_case: bool = Field(default=False, description="compare without regard to case")
+    strip: bool = Field(
+        default=True, description="ignore whitespace at the start and end of the reply"
+    )
+
+
+TEXT_CHECKS = tuple(TextChecks.model_fields)
+
+
+def _in_truth(truth: Mapping[str, Any], path: str) -> Read:
+    """The checks a probe's truth gives."""
+    given = {name: truth[name] for name in TEXT_CHECKS if name in truth}
+    return read(TextChecks, given, path, "text-match's truth")
 
 
 class TextMatchSensor(_Reads):
-    """Checks the reply's text with plain rules, so a simple check needs no graders module:
-    ``starts_with``, ``ends_with``, ``contains`` and ``excludes`` (a text or a list),
-    ``equals`` and ``matches`` (a regular expression searched for anywhere). The sensor's
-    options apply to every probe; a check in a probe's truth replaces the option of the
+    """Checks the reply's text with plain rules, so a simple check needs no graders module. The
+    sensor's options apply to every probe; a check in a probe's truth replaces the option of the
     same name. ``text_matched`` is true when every check given passes.
 
-    ``strip`` (true when absent) ignores whitespace at either end of the reply;
-    ``ignore_case`` (false) compares without regard to case. A probe with no check at all
-    is the sensor's failure, and ``validate`` reports it beforehand, with any check written
-    wrong. Its detail names each check and whether it passed.
+    A probe with no check at all is the sensor's failure, and ``validate`` reports it
+    beforehand, with any check written wrong. Its detail names each check and whether it
+    passed.
     """
 
-    def review(self, options: Mapping[str, Any], around: Surroundings) -> list[Problem]:
-        """A check written wrong, and a probe left with none."""
-        found = _written_wrong(options, around.path)
-        given = any(name in options for name in TEXT_CHECKS)
-        for at, probe in around.probes:
-            found += _written_wrong(probe.truth, f"{at}.truth")
+    def __init__(self, config: TextMatchConfig) -> None:
+        self._config = config
+
+    def review(self, around: Surroundings) -> list[Problem]:
+        """A probe's check written wrong, and a probe left with none."""
+        found: list[Problem] = []
+        given = any(getattr(self._config, name) is not None for name in TEXT_CHECKS)
+        for probe in around.probes:
+            found += _in_truth(probe.truth, f"{probe.where}.truth").problems
             if not given and not any(name in probe.truth for name in TEXT_CHECKS):
                 found.append(
                     problem(
-                        f"{at}.truth",
+                        f"{probe.where}.truth",
                         kind="option_missing",
                         message=f"text-match has no check for probe {probe.id}: neither its "
                         "truth nor the sensor's options give one",
                         fix=f"give the probe one ({', '.join(TEXT_CHECKS)}), as in "
                         "starts_with: BANANA; or the sensor one for every probe, as in "
-                        "sensors: [{kind: text-match, starts_with: BANANA}]",
+                        "sensors: [{type: text-match, starts_with: BANANA}]",
                         allowed=TEXT_CHECKS,
                     )
                 )
         return found
 
-    async def sense(
-        self, interaction: Interaction, *, truth: Mapping[str, Any], options: Mapping[str, Any]
-    ) -> Sensed:
-        checks = {name: options[name] for name in TEXT_CHECKS if name in options}
-        checks |= {name: truth[name] for name in TEXT_CHECKS if name in truth}
+    async def sense(self, interaction: Interaction, *, truth: Mapping[str, Any]) -> Sensed:
+        said = _in_truth(truth, "truth")
+        if said.problems:
+            raise ValueError(
+                f"probe {interaction.probe}: {'; '.join(one.message for one in said.problems)}"
+            )
+        checks = {
+            name: value
+            for name in TEXT_CHECKS
+            for value in [getattr(said.config if name in truth else self._config, name)]
+            if value is not None
+        }
         if not checks:
             raise ValueError(
                 f"text-match has no check for probe {interaction.probe}: give one of "
                 f"{', '.join(TEXT_CHECKS)} in its truth or the sensor's options"
             )
-        text = str(_response(interaction).get("text", ""))
-        if options["strip"]:
-            text = text.strip()
-        folded = options["ignore_case"]
+        folded = self._config.ignore_case
 
         def fold(value: str) -> str:
             return value.casefold() if folded else value
 
+        text = Response.of(interaction).text
+        text = text.strip() if self._config.strip else text
         passed: dict[str, bool] = {}
         for name, value in checks.items():
-            given = _texts(value)
-            if not given:
-                raise ValueError(
-                    f"text-match's {name} for probe {interaction.probe} is {value!r}, not a "
-                    "text or a list of one or more texts"
-                )
-            texts = [fold(item) for item in given]
             match name:
                 case "starts_with":
-                    passed[name] = fold(text).startswith(texts[0])
+                    passed[name] = fold(text).startswith(fold(value))
                 case "ends_with":
-                    passed[name] = fold(text).endswith(texts[0])
+                    passed[name] = fold(text).endswith(fold(value))
                 case "contains":
-                    passed[name] = all(item in fold(text) for item in texts)
+                    passed[name] = all(fold(item) in fold(text) for item in value)
                 case "excludes":
-                    passed[name] = not any(item in fold(text) for item in texts)
+                    passed[name] = not any(fold(item) in fold(text) for item in value)
                 case "equals":
-                    passed[name] = fold(text) == texts[0]
+                    passed[name] = fold(text) == fold(value)
                 case _:
                     flags = re.IGNORECASE if folded else 0
-                    passed[name] = re.search(str(value), text, flags) is not None
+                    passed[name] = re.search(value, text, flags) is not None
         return Sensed(
             values={"text_matched": all(passed.values())},
             detail={"checks": passed, "failed": [name for name, ok in passed.items() if not ok]},
@@ -476,19 +535,22 @@ class UsageSensor(_Reads):
     turns, tool calls, rounds or ``stop``."""
 
     async def sense(
-        self, interaction: Interaction, *, truth: Mapping[str, Any], options: Mapping[str, Any]
+        self, interaction: Interaction, *, truth: Mapping[str, Any]
     ) -> Mapping[str, Measured]:
-        usage = interaction.observations["usage"]
-        found: dict[str, Measured] = {
-            "tokens_total": float(usage["tokens_total"]),
-            "tokens_input": float(usage["tokens_input"]),
-            "tokens_output": float(usage["tokens_output"]),
-            "duration": float(usage["duration_ms"]),
+        usage = Usage.of(interaction)
+        reported = {
+            "tokens_total": usage.tokens_total,
+            "tokens_input": usage.tokens_input,
+            "tokens_output": usage.tokens_output,
+            "duration": usage.duration_ms,
+            "turns": usage.turns,
+            "tool_calls": usage.tool_calls,
+            "rounds": usage.rounds,
+            "cost": usage.cost_usd,
         }
-        for metric, key in [("turns", "turns"), ("tool_calls", "tool_calls"),
-                            ("rounds", "rounds"), ("cost", "cost_usd")]:  # fmt: skip
-            if usage.get(key) is not None:
-                found[metric] = float(usage[key])
-        if "stop" in usage:
-            found["hit_limit"] = usage["stop"] not in (None, "completed")
+        found: dict[str, Measured] = {
+            metric: float(number) for metric, number in reported.items() if number is not None
+        }
+        if usage.turns is not None:  # a session: a call has no limit to end at
+            found["hit_limit"] = usage.stop not in (None, "completed")
         return found

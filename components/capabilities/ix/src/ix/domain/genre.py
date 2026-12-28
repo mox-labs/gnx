@@ -2,7 +2,7 @@
 
 A genre says which roles subjects play, what an experiment must set, which comparisons it
 may make, how a run is laid out, which analysis decides and what the report contains. It
-names no kind, sensor or tool, so genres and kinds add up instead of multiplying.
+names no adapter and no tool, so genres and adapters add up instead of multiplying.
 
 **The hypothesis is rendered, not written.** Each comparison carries the sentence it claims;
 a genre without comparisons has one ``hypothesis_form``. A sentence that mentions
@@ -19,12 +19,13 @@ import string
 from collections.abc import Iterable, Mapping
 from typing import Any, Literal
 
+from gnx.problems import Problem
 from pydantic import Field, ValidationError, model_validator
 
 from ix.domain import schema
-from ix.domain.kind import Overlap, settle, unreadable
-from ix.domain.problem import Problem, from_validation_error, problem
+from ix.domain.problem import from_validation_error, problem
 from ix.domain.schema import DeclarationFile, Record
+from ix.domain.types import Overlap
 
 #: The role filled by ``control:`` in the experiment, or by the first subject.
 CONTROL = "control"
@@ -32,7 +33,7 @@ CONTROL = "control"
 FactorPolicy = Literal["forbidden", "allowed", "required"]
 Order = Literal["interleaved", "sequential"]
 Calibration = Literal["aa", "none"]
-VerdictForm = Literal["three-way", "none"]
+VerdictForm = Literal["three-way", "falsify", "none"]
 
 MUST_SETTABLE: frozenset[str] = frozenset(
     {
@@ -92,8 +93,8 @@ class GenreDesign(Record):
     #: or a count metric always combines as a rate.
     estimator: Literal["mean", "median", "min", "max"] = "mean"
     #: Whether this genre's trials may overlap (``trials_in_flight`` above one): ``allowed``
-    #: leaves it to the kinds and metrics in use, ``forbidden`` keeps them apart whatever
-    #: those say. The word means what it means on a kind.
+    #: leaves it to the adapters and metrics in use, ``forbidden`` keeps them apart whatever
+    #: those say. The word means what it means of an adapter.
     overlap: Overlap = "allowed"
     #: The standing of these choices, printed once under a plan.
     note: str = Field(min_length=1)
@@ -134,7 +135,9 @@ class Genre(Record):
     default_comparison: str | None = None
     design: GenreDesign
     analysis: AnalysisRef
-    #: ``three-way``: holds, fails or inconclusive. ``none``: estimates only.
+    #: ``three-way``: holds, fails or inconclusive. ``falsify``: falsified, not
+    #: falsified or inconclusive, for a search that can find a claim wrong and never right.
+    #: ``none``: estimates only.
     verdict_form: VerdictForm
     #: Section ids the report must contain.
     report: tuple[str, ...] = Field(min_length=1)
@@ -483,8 +486,10 @@ def _merged(parent: Mapping[str, Any], child: Mapping[str, Any]) -> dict[str, An
     return merged
 
 
-def _invalid(origin: str, *, message: str, fix: str, path: str = "") -> Problem:
-    return problem(path, kind="genre_invalid", message=message, fix=fix, source=origin)
+def _invalid(
+    origin: str, *, message: str, fix: str, path: str = "", got: str | None = None
+) -> Problem:
+    return problem(path, kind="genre_invalid", message=message, fix=fix, source=origin, got=got)
 
 
 def _build(data: Mapping[str, Any], origin: str) -> tuple[Genre | None, list[Problem]]:
@@ -503,12 +508,66 @@ type _Rejected = dict[str, list[Problem]]
 type _Raw = dict[str, tuple[DeclarationFile, dict[str, Any]]]
 
 
+def _unreadable(origin: str) -> tuple[Problem, ...]:
+    """What a file that could not be read and says nothing more about why is refused for."""
+    return (
+        problem(
+            "",
+            kind="wrong_shape",
+            message="the file could not be read as a YAML mapping",
+            fix="make the file a YAML mapping of keys to values",
+            source=origin,
+        ),
+    )
+
+
+def _settle(
+    declared: Mapping[str, list[tuple[DeclarationFile, dict[str, Any]]]], rejected: _Rejected
+) -> _Raw:
+    """Of the files that declare each name, the one that keeps it; the others are added to
+    ``rejected``. One an installed package registered keeps it, and every other is refused;
+    two or more files alike are all refused, so that none silently wins. Which file keeps a
+    name does not depend on the order the files were read in."""
+    accepted: _Raw = {}
+    for name, held in declared.items():
+        owners = [entry for entry in held if entry[0].owned]
+        if owners:
+            for file, _ in held:
+                if not file.owned:
+                    rejected.setdefault(name, []).append(
+                        problem(
+                            "name",
+                            kind="name_taken",
+                            message=f"{name} is registered by an installed package; this file "
+                            "cannot declare it again",
+                            fix="give this genre a name in a namespace of its own",
+                            source=file.origin,
+                        )
+                    )
+        contenders = owners or held
+        if len(contenders) == 1:
+            accepted[name] = contenders[0]
+            continue
+        for file, _ in contenders:
+            rejected.setdefault(name, []).append(
+                problem(
+                    "name",
+                    kind="name_taken",
+                    message=f"{name} is declared by more than one genre file",
+                    fix="give one of them another name; ix refuses both so that neither "
+                    "silently wins",
+                    source=file.origin,
+                )
+            )
+    return accepted
+
+
 def _named(files: Iterable[DeclarationFile], rejected: _Rejected) -> _Raw:
     """Each readable genre file by the name it declares; the rest go to ``rejected``."""
     declared: dict[str, list[tuple[DeclarationFile, dict[str, Any]]]] = {}
     for file in files:
         if file.data is None:
-            rejected.setdefault(file.origin, []).extend(file.problems or unreadable(file.origin))
+            rejected.setdefault(file.origin, []).extend(file.problems or _unreadable(file.origin))
             continue
         name = file.data.get("name")
         if not isinstance(name, str) or not name:
@@ -522,7 +581,7 @@ def _named(files: Iterable[DeclarationFile], rejected: _Rejected) -> _Raw:
             )
             continue
         declared.setdefault(name, []).append((file, dict(file.data)))
-    return settle(declared, rejected, noun="genre")
+    return _settle(declared, rejected)
 
 
 def _child(
@@ -591,6 +650,7 @@ def genres(files: Iterable[DeclarationFile], *, grammar: schema.Grammar) -> Genr
                     message=misnamed,
                     fix=f"rename the genre: {schema.NAMING}",
                     path="name",
+                    got=name,
                 )
             )
             del raw[name]

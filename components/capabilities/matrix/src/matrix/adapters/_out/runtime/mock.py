@@ -1,8 +1,9 @@
 """The mock runtimes, one per port: deterministic, offline stand-ins.
 
-Each registers with ``stand_in: true``, so a caller can tell its canned answers from a
-model's. Structural typing would not notice a mock whose signature drifted from its port, so
-registration checks each against its port, as it checks any runtime.
+Each declares itself a stand-in when it registers (``RuntimeSpec(stand_in=True)``), so a caller
+can tell its canned answers from a model's. Structural typing would not notice a mock whose
+signature drifted from its port, so registration checks each against its port, as it checks
+any runtime.
 
 **MockAgentRuntime** (``matrix.v1.agent-runtime.mock``) plays any agent definition. A reply is
 chosen by the first of: ``responses`` keyed by the whole task text as sent (after an agent
@@ -28,7 +29,8 @@ from __future__ import annotations
 import time
 from typing import TYPE_CHECKING
 
-from pydantic import BaseModel, ConfigDict, ValidationError
+from gnx.config import Config
+from pydantic import ValidationError
 
 from matrix.domain.agent import AgentResponse
 from matrix.domain.errors import ModelRuntimeError
@@ -40,15 +42,13 @@ if TYPE_CHECKING:
     from matrix.domain.model_call import ModelRequest, Use
 
 
-class MockAgentRuntimeConfig(BaseModel):
+class MockAgentRuntimeConfig(Config):
     """Offline replies, chosen by the first that matches: `responses`, keyed by the whole task
     text as sent (after an agent step fills its placeholders); `by_agent`, keyed by the
     agent's name, so each agent step gets its own reply; `default`; else the echo
     `mock:<agent>:<task>`. An agent step with `output` needs a JSON reply. An agent's `model`
     is recorded on its responses, never used; any value is accepted. A reply reports no cost
     (`cost_usd: null`): no provider reported one."""
-
-    model_config = ConfigDict(frozen=True, extra="forbid")
 
     #: The whole task text, as sent → reply.
     responses: dict[str, str] = {}
@@ -85,15 +85,13 @@ class MockAgentRuntime:
         )
 
 
-class MockModelRuntimeConfig(BaseModel):
+class MockModelRuntimeConfig(Config):
     """Offline replies, chosen by the first that matches: `responses`, keyed by the whole
     prompt as sent (after a model step fills its placeholders); `by_model`, keyed by the model
     name a step asks for; `default`; else the echo `mock:<model>:<prompt>`. Any model name is
     accepted. A step whose `output` kind has a schema needs a reply of that shape, as JSON. A
     call reports no cost (no provider reported one), no tokens, and its reply as whole
     (`finish_reason: stop`): the reply is exactly what was configured."""
-
-    model_config = ConfigDict(frozen=True, extra="forbid")
 
     #: The whole prompt, as sent → reply.
     responses: dict[str, str] = {}

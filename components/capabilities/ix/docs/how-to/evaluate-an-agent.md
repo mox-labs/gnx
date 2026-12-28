@@ -10,7 +10,7 @@ the reply's text, your own graders, and a judge.
 ## What you need
 
 ```bash
-uv tool install "git+https://github.com/mox-labs/gnx@ix-v0.12.0#subdirectory=components/capabilities/ix"
+uv tool install "git+https://github.com/mox-labs/gnx@ix-v0.13.0#subdirectory=components/capabilities/ix"
 ```
 
 The `claude-sdk` agent runtime runs each session through the Claude Agent SDK, which is the
@@ -45,12 +45,12 @@ question: Does one self-review round make the agent's parse_duration correct mor
 genre: compare
 subjects:
   single:
-    kind: agent-session
+    type: agent-session
     runtime: claude-sdk
     model: haiku
     tools: []
   reviewed:
-    kind: agent-session
+    type: agent-session
     runtime: claude-sdk
     model: haiku
     tools: []
@@ -101,7 +101,7 @@ more than one option differs.
 Leave `probes:` out of the experiment and ix reads the `probes/` folder beside it, one file
 per probe. In a markdown file the body is the prompt, and the frontmatter is the probe's
 **truth**: the reference the sensors grade against, which never reaches the agent. The keys
-`id` (default: the file's name), `kind` (default `prompt`) and `options` are not truth.
+`id` (default: the file's name), `type` (default `prompt`) and `options` are not truth.
 
 `probes/plain-units.md`:
 
@@ -341,13 +341,13 @@ question: Does asking for input validation make the agent's parse_duration corre
 genre: compare
 subjects:
   plain:
-    kind: agent-session
+    type: agent-session
     runtime: claude-sdk
     model: haiku
     tools: []
     system_prompt: You write Python functions.
   validating:
-    kind: agent-session
+    type: agent-session
     runtime: claude-sdk
     model: haiku
     tools: []
@@ -386,7 +386,7 @@ question: Does the review skill fire for a review request and stay quiet for a r
 genre: evaluate
 subjects:
   catalog:
-    kind: agent-session
+    type: agent-session
     runtime: claude-sdk
     max_turns: 1
     plugins: [plugins/review]
@@ -434,7 +434,7 @@ question: Does the review skill fire for a review request?
 genre: evaluate
 subjects:
   agent:
-    kind: agent-session
+    type: agent-session
     runtime: claude-sdk
     skills: [skills/review]
     tools: [Read, Grep, Skill]
@@ -500,7 +500,7 @@ GRADERS = {"cache-design": _names_the_tradeoff}
 
 ```yaml
 sensors:
-  - {kind: outcome, graders: graders.py}
+  - {type: outcome, graders: graders.py}
 primary: {metric: outcome_passed}
 ```
 
@@ -534,7 +534,7 @@ model.
 
 ```yaml
 sensors:
-  - {kind: judge, model_runtime: hardline, rubric: Does the reply name the bug and where it is?}
+  - {type: judge, model_runtime: hardline, rubric: "Does the reply name the bug and where it is?"}
 metrics: [judged_score]
 ```
 
@@ -553,7 +553,7 @@ Name the evaluator with `evaluator` and give its arguments as pydantic-evals doc
 
 ```yaml
 sensors:
-  - kind: evaluator
+  - type: evaluator
     evaluator: ToolCorrectness
     arguments: {expected_tools: [Read, Grep]}
 primary: {metric: eval_passed}
@@ -569,7 +569,7 @@ What it gives becomes these metrics:
   When an evaluator gives more than one score, `result` names the one to read.
 - Labels, and every result with its reason, are kept in the reading's detail.
 
-A run uses one entry of each sensor kind, so an experiment has one evaluator; `ix validate`
+A run uses one entry of each sensor type, so an experiment has one evaluator; `ix validate`
 refuses a second (`name_taken`).
 
 **The span evaluators need the trial's spans.** `ToolCorrectness`, `TrajectoryMatch`,
@@ -614,7 +614,7 @@ the subject a `model-call`:
 ```yaml
 subjects:
   fast:
-    kind: model-call
+    type: model-call
     runtime: hardline
     model: fast
     system_prompt: Answer with code only.

@@ -48,7 +48,9 @@ import threading
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
-from pydantic import BaseModel, ConfigDict, Field
+from gnx.config import Config
+from gnx.problems import Problem
+from pydantic import Field
 
 from recon.adapters._out.http_source import (
     auth_headers,
@@ -58,7 +60,7 @@ from recon.adapters._out.http_source import (
 )
 from recon.adapters._out.user_agent import default_user_agent
 from recon.core.domain.collector import Dropped, Record, source_needed
-from recon.core.domain.errors import CollectionError, Problem
+from recon.core.domain.errors import CollectionError
 from recon.core.domain.http import LONG_LINE, reported_url
 from recon.core.domain.optional import SupportsFollow
 from recon.core.domain.stream import BufferSpec, Gap
@@ -76,12 +78,10 @@ if TYPE_CHECKING:
 _MOST_WAIT_S = 30.0
 
 
-class SseSettings(BaseModel):
+class SseSettings(Config):
     """An ``sse`` collector's own keys: ``endpoint``, appended to the source's url; ``params``,
     the query parameters, sent as written; ``reconnect``, the connects in a row allowed to fail
     before the stream fails (5; 0 fails it at the first)."""
-
-    model_config = ConfigDict(frozen=True, extra="forbid")
 
     endpoint: str | None = None
     params: dict[str, str] = {}
@@ -270,8 +270,8 @@ def _check(run: Run) -> list[Problem]:
         return []
     return [
         Problem(
-            "endpoint",
-            "an sse collector needs an endpoint",
+            path="endpoint",
+            message="an sse collector needs an endpoint",
             kind="missing_key",
             fix="endpoint: /events (the path after the source's url)",
         )

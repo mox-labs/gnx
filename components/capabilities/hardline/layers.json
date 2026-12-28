@@ -10,12 +10,13 @@
                 "src/hardline/domain/types.py", "src/hardline/domain/structured.py",
                 "src/hardline/domain/registry.py", "src/hardline/domain/digests.py"],
       "allow": ["__future__", "collections", "dataclasses", "hashlib", "json", "re", "typing",
-                "pydantic",
+                "pydantic", "gnx.errors", "gnx.problems",
                 "hardline.domain.errors", "hardline.domain.types", "hardline.domain.digests"],
       "forbid": ["os", "logging", "opentelemetry", "yaml", "httpx", "httpx2"],
       "why": {
         "stdlib": "pure data and string work: structured.py parses JSON text and digests.py hashes canonical JSON; no clock, no I/O",
         "pydantic": "the one outside library admitted: the port's vocabulary is pydantic models, and validation is the domain's own rule",
+        "gnx.errors, gnx.problems": "the one problem record and error base every component shares: pydantic and the standard library alone (gnx/layers.json)",
         "hardline.domain.*": "the core types, errors and digests reach only each other; nothing here reaches the runtime, a port or an adapter",
         "forbid": "no I/O, no logging, no HTTP, no YAML, no telemetry in the core"
       }
@@ -24,7 +25,7 @@
       "name": "application",
       "files": ["src/hardline/domain/runtime.py"],
       "allow": ["__future__", "asyncio", "collections", "dataclasses", "logging", "random",
-                "time", "types", "typing", "pydantic",
+                "time", "types", "typing", "pydantic", "gnx.problems",
                 "hardline.domain.errors", "hardline.domain.types", "hardline.domain.structured",
                 "hardline.domain.registry", "hardline.domain.digests", "hardline.domain.ports"],
       "forbid": ["os", "opentelemetry", "yaml", "httpx", "httpx2"],
@@ -90,11 +91,12 @@
     {
       "name": "matrix_extension",
       "files": ["src/hardline/_matrix.py"],
-      "allow": ["__future__", "typing", "hardline.domain.types"],
+      "allow": ["__future__", "typing", "gnx.registry", "hardline.domain.types"],
       "forbid": ["matrix"],
       "why": {
         "hardline.domain.types": "the one document it registers: CALL_TYPE_URL and CallRecord",
-        "forbid": "hardline imports nothing of matrix; the registry is the argument matrix passes"
+        "gnx.registry": "type-only: the registry register() is handed",
+        "forbid": "hardline imports nothing of matrix, whose point it registers at"
       }
     },
     {

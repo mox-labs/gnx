@@ -32,19 +32,19 @@ from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any, Literal
 
+from gnx.errors import ConfigError, GnxError, invalid
+from gnx.problems import problem
 from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, ValidationError
 
 from matrix.domain.component import Component, Inputs, Release, RunContext, Wiring
 from matrix.domain.construct import INPUT, Construct, LedgerEntry
 from matrix.domain.errors import (
+    CLASSIFIED,
     ComponentError,
-    ConfigError,
     ContractError,
-    MatrixError,
     RunCancelled,
     RunError,
     StoreError,
-    invalid,
 )
 from matrix.domain.observer import (
     COMPONENT_END,
@@ -70,7 +70,6 @@ from matrix.domain.observer import (
     check_measure,
 )
 from matrix.domain.ports._out.construct_store import events_of
-from matrix.domain.problems import problem
 from matrix.domain.session import (
     CURRENT_ATTRIBUTION,
     CURRENT_SESSIONS,
@@ -125,12 +124,12 @@ class Retry(BaseModel):
     #: The failures retried. (Not ``on``: YAML reads a bare ``on`` key as ``true``.)
     errors: tuple[RetryOn, ...] = ("transient",)
 
-    def matches(self, error: MatrixError) -> bool:
+    def matches(self, error: GnxError) -> bool:
         """Whether this policy retries ``error``, attempts aside."""
         reason = getattr(error, "reason", None) or error.details.get("reason")
         return error.kind in self.errors or (error.kind == "transient" and reason in self.errors)
 
-    def wait_s(self, attempt: int, error: MatrixError) -> float:
+    def wait_s(self, attempt: int, error: GnxError) -> float:
         """Seconds to wait after failed attempt ``attempt`` (from 1) before the next."""
         hinted = getattr(error, "retry_after_s", None)
         if hinted is None:  # 0 is a hint too: "retry now"
@@ -513,7 +512,7 @@ def _check_inputs(
 def _open(store: ConstructStore, run: Run) -> RunWriter:
     try:
         writer = store.open(run)
-    except MatrixError:
+    except CLASSIFIED:
         raise
     except Exception as e:
         raise StoreError(
@@ -563,7 +562,7 @@ class _Outcome:
     was abandoned still running."""
 
     status: ComponentStatus
-    error: MatrixError | None = None
+    error: GnxError | None = None
     abandoned: bool = False
 
 
@@ -729,7 +728,7 @@ class _Session:
         self._recorded: dict[str, int] = {}
         self.releases: list[tuple[str, Release, float]] = []
         #: The first failure, which :class:`RunError` reports as the cause.
-        self.first: tuple[str, MatrixError] | None = None
+        self.first: tuple[str, GnxError] | None = None
 
     def cancel(self) -> None:
         """Ask the run to stop: every running component is stop-requested, the rest skipped."""
@@ -831,7 +830,7 @@ class _Session:
                 ]
                 for kind, row in kept:
                     self._record(name, kind, row, checked=True)
-            except MatrixError as e:
+            except CLASSIFIED as e:
                 ending = ComponentEnding(status="failed", reason=why)
                 ended[name] = ending
                 self.tell(COMPONENT_END, {**ending.document(), "kind": e.kind}, component=name)
@@ -849,11 +848,11 @@ class _Session:
         try:
             try:
                 self._writer.finish(run)
-            except MatrixError:
+            except CLASSIFIED:
                 raise
             except Exception as e:
                 raise StoreError(f"the store could not finish the run: {e}") from e
-        except MatrixError as e:
+        except CLASSIFIED as e:
             self._failed(STORE, e)
             if run.status == "completed":
                 run.status = "failed"
@@ -926,7 +925,7 @@ class _Session:
             while True:
                 try:
                     outcome = await self._attempt(step)
-                except MatrixError as e:
+                except CLASSIFIED as e:
                     outcome = _Outcome("failed", e)
                 finally:
                     step.progress.end()
@@ -1014,7 +1013,7 @@ class _Session:
         self._steps[step.name] = fresh
         return fresh
 
-    def _failed(self, name: str, error: MatrixError) -> None:
+    def _failed(self, name: str, error: GnxError) -> None:
         self._run.failures.append(
             ComponentFailure(component=name, kind=error.kind, message=str(error))
         )
@@ -1094,7 +1093,7 @@ class _Session:
                 ),
             )
         raised = task.exception()
-        if isinstance(raised, MatrixError):
+        if isinstance(raised, CLASSIFIED):
             return _Outcome("failed", raised)
         if raised is not None:
             failure = ComponentError(
@@ -1104,7 +1103,7 @@ class _Session:
             return _Outcome("failed", failure)
         try:
             self._commit(step, task.result())
-        except MatrixError:
+        except CLASSIFIED:
             raise
         except Exception as e:
             raise ContractError(
@@ -1238,7 +1237,7 @@ class _Session:
         """Write ``kept`` through to the record and report it."""
         try:
             entry = self._run.construct.append(kind, kept, component=name, sessions=sessions)
-        except MatrixError:
+        except CLASSIFIED:
             raise
         except Exception as e:
             raise StoreError(

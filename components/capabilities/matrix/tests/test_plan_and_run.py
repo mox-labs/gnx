@@ -8,12 +8,15 @@ import io
 import json
 import sys
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import pytest
 
 import matrix
 from matrix.adapters._in.cli import main
+
+if TYPE_CHECKING:
+    from gnx.registry import Registry
 
 #: A config that runs offline: one agent step on the mock runtime.
 CONFIG = """\
@@ -116,7 +119,7 @@ def test_the_call_counts_are_open_only_for_a_component_handed_the_runtimes(
     the plan leaves the most calls open; one handed neither cannot reach a runtime."""
     from matrix.composition import container
 
-    def registry(*, discover: bool = True, points: object = None) -> matrix.Registry:
+    def registry(*, discover: bool = True, points: object = None) -> Registry:
         found = matrix.default_registry(discover=False)
         found.register("component", "acme.v1.tally", lambda **_: _Tally(), needs=set(needs))
         return found

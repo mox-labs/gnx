@@ -18,9 +18,10 @@ import re
 import string
 from typing import TYPE_CHECKING, Any
 
+from gnx.errors import ConfigError
 from pydantic import BaseModel
 
-from matrix.domain.errors import ConfigError, ContractError
+from matrix.domain.errors import ContractError
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Mapping

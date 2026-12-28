@@ -15,7 +15,8 @@ from collections import defaultdict
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from gnx.domain.errors import GnxError, Problem
+from gnx.domain.errors import CommandError
+from gnx.problems import Problem
 
 if TYPE_CHECKING:
     from collections.abc import Collection, Iterable
@@ -63,14 +64,15 @@ def resolve(declared: Iterable[Declaration], reserved: Collection[str]) -> Comma
     return Commands(usable, refused, shadowing)
 
 
-def refusal(name: str, claimants: tuple[str, ...]) -> GnxError:
+def refusal(name: str, claimants: tuple[str, ...]) -> CommandError:
     """The error a refused name answers with."""
     message = f"the command {name!r} is declared by {', '.join(claimants)}; gnx runs none of them"
     fix = "uninstall all but one of them, or run the command by its own executable"
-    return GnxError(
+    return CommandError(
         message,
         kind="conflict",
         fix=fix,
         problems=[Problem(path=name, kind="name_taken", message=message, fix=fix)],
-        details={"name": name, "claimants": list(claimants)},
+        name=name,
+        claimants=list(claimants),
     )

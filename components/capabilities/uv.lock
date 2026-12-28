@@ -1158,10 +1158,11 @@ wheels = [
 
 [[package]]
 name = "gnx"
-version = "0.3.1"
+version = "0.4.0"
 source = { editable = "gnx" }
 dependencies = [
     { name = "click" },
+    { name = "pydantic" },
     { name = "pyyaml" },
     { name = "rich" },
 ]
@@ -1169,6 +1170,7 @@ dependencies = [
 [package.metadata]
 requires-dist = [
     { name = "click", specifier = ">=8.5.1" },
+    { name = "pydantic", specifier = ">=2.0" },
     { name = "pyyaml", specifier = ">=6" },
     { name = "rich", specifier = ">=13" },
 ]
@@ -1205,9 +1207,10 @@ wheels = [
 
 [[package]]
 name = "hardline"
-version = "0.4.1"
+version = "0.5.0"
 source = { editable = "hardline" }
 dependencies = [
+    { name = "gnx" },
     { name = "httpx2" },
     { name = "opentelemetry-api" },
     { name = "opentelemetry-exporter-otlp-proto-http" },
@@ -1219,6 +1222,7 @@ dependencies = [
 
 [package.metadata]
 requires-dist = [
+    { name = "gnx", editable = "gnx" },
     { name = "httpx2", specifier = ">=2.12,<3" },
     { name = "opentelemetry-api", specifier = ">=1.45.1" },
     { name = "opentelemetry-exporter-otlp-proto-http", specifier = ">=1.27" },
@@ -1299,9 +1303,10 @@ wheels = [
 
 [[package]]
 name = "ix"
-version = "0.12.0"
+version = "0.13.0"
 source = { editable = "ix" }
 dependencies = [
+    { name = "gnx" },
     { name = "httpx2" },
     { name = "matrix" },
     { name = "opentelemetry-api" },
@@ -1314,6 +1319,7 @@ dependencies = [
 
 [package.metadata]
 requires-dist = [
+    { name = "gnx", editable = "gnx" },
     { name = "httpx2", specifier = ">=2.12,<3" },
     { name = "matrix", editable = "matrix" },
     { name = "opentelemetry-api", specifier = ">=1.45.1" },
@@ -1326,16 +1332,18 @@ requires-dist = [
 
 [[package]]
 name = "ix-cosmic-ray"
-version = "0.2.2"
+version = "0.2.3"
 source = { editable = "ix-cosmic-ray" }
 dependencies = [
     { name = "cosmic-ray" },
+    { name = "gnx" },
     { name = "ix" },
 ]
 
 [package.metadata]
 requires-dist = [
     { name = "cosmic-ray", specifier = "==8.9.*" },
+    { name = "gnx", editable = "gnx" },
     { name = "ix", editable = "ix" },
 ]
 
@@ -1670,16 +1678,16 @@ xlsx = [
 
 [[package]]
 name = "matrix"
-version = "0.13.0"
+version = "0.14.0"
 source = { editable = "matrix" }
 dependencies = [
+    { name = "gnx" },
     { name = "hardline" },
     { name = "opentelemetry-api" },
     { name = "opentelemetry-exporter-otlp-proto-http" },
     { name = "opentelemetry-sdk" },
     { name = "pydantic" },
     { name = "pydantic-ai-slim" },
-    { name = "pyyaml" },
     { name = "rich" },
     { name = "rich-click" },
 ]
@@ -1692,13 +1700,13 @@ claude = [
 [package.metadata]
 requires-dist = [
     { name = "claude-agent-sdk", marker = "extra == 'claude'", specifier = ">=0.1.51" },
+    { name = "gnx", editable = "gnx" },
     { name = "hardline", editable = "hardline" },
     { name = "opentelemetry-api", specifier = ">=1.45.1" },
     { name = "opentelemetry-exporter-otlp-proto-http", specifier = ">=1.23" },
     { name = "opentelemetry-sdk", specifier = ">=1.23" },
     { name = "pydantic", specifier = ">=2.0" },
     { name = "pydantic-ai-slim", specifier = ">=2.68,<3" },
-    { name = "pyyaml", specifier = ">=6.0" },
     { name = "rich", specifier = ">=15.0.0" },
     { name = "rich-click", specifier = ">=1.9.9" },
 ]
@@ -3005,14 +3013,14 @@ wheels = [
 
 [[package]]
 name = "recon"
-version = "0.22.0"
+version = "0.24.0"
 source = { editable = "recon" }
 dependencies = [
     { name = "duckdb" },
     { name = "fastmcp-slim", extra = ["client"] },
+    { name = "gnx" },
     { name = "httpx2" },
     { name = "jsonschema" },
-    { name = "matrix" },
     { name = "opentelemetry-api" },
     { name = "opentelemetry-exporter-otlp-proto-http" },
     { name = "opentelemetry-sdk" },
@@ -3035,10 +3043,10 @@ documents = [
 requires-dist = [
     { name = "duckdb", specifier = ">=1.0,<2" },
     { name = "fastmcp-slim", extras = ["client"], specifier = ">=4.1.8,<5" },
+    { name = "gnx", editable = "gnx" },
     { name = "httpx2", specifier = ">=2.12,<3" },
     { name = "jsonschema", specifier = ">=4.20" },
     { name = "markitdown", extras = ["docx", "outlook", "pdf", "pptx", "xls", "xlsx"], marker = "extra == 'documents'", specifier = ">=0.1.7" },
-    { name = "matrix", editable = "matrix" },
     { name = "opentelemetry-api", specifier = ">=1.45.1" },
     { name = "opentelemetry-exporter-otlp-proto-http", specifier = ">=1.27" },
     { name = "opentelemetry-sdk", specifier = ">=1.27" },

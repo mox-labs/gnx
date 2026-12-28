@@ -27,9 +27,12 @@ import tempfile
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Annotated, Any, Literal
 
-from ix.extension import HarnessError, duration_of
+from gnx.config import Config
+from pydantic import Field
+
+from ix.extension import Command, Duration, Files, HarnessError, LeftOut, Within
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
@@ -47,9 +50,61 @@ STDERR_LIMIT = 4000
 GRACE_S = 1.0
 
 
+class SuiteConfig(Config):
+    """The ``test-suite`` subject's options."""
+
+    root: str = Field(
+        description="the tree copied for each trial, relative to the experiment; never written"
+    )
+    command: Annotated[Command, Within("root")] = Field(
+        description="the suite's own Python and pytest's arguments, relative to root: "
+        "[.venv/bin/python, -m, pytest, recon/tests, -q]. It runs in the trial's copy with the "
+        "copy's import roots first on PYTHONPATH; ix adds its plugin (-p ix_mutation_trial), which "
+        "selects the tests and reports where each scope module was imported from"
+    )
+    tests: Annotated[tuple[str, ...], Files()] = Field(
+        description="the test files or folders the command runs, relative to the experiment: "
+        "digested as what tested the code (a folder a command names is not digested)"
+    )
+    scope: Annotated[tuple[str, ...], Files()] = Field(
+        description="the source files mutants may change, relative to the experiment and inside "
+        "root; digested as what was tested"
+    )
+    map: Annotated[str, Files()] = Field(
+        description="the selection map ix mutants sample writes for this subject, relative to the "
+        "experiment; digested"
+    )
+    deselect: Annotated[tuple[str, ...], LeftOut("no test is left out")] = Field(
+        default=(),
+        description="pytest node ids left out of this suite: a pruned variant is the same suite "
+        "less these",
+    )
+    exclude: str = Field(
+        default=".git .venv .ix __pycache__ .mypy_cache .ruff_cache .pytest_cache node_modules",
+        description="the names not copied, at any depth, separated by spaces: the copy carries "
+        "source and tests, not environments or caches",
+    )
+    confirm: Literal["uncovered", "all", "none"] = Field(
+        default="uncovered",
+        description="which survivors run again against every test: uncovered, one no test ran (a "
+        "line run only in a child process is not recorded against a test); all, every survivor, "
+        "which calibrates the selection; none, trusting the map",
+    )
+    timeout_factor: float = Field(
+        default=3.0,
+        description="each run of the suite may take this many times what its tests and the "
+        "suite's start took in the baseline",
+    )
+    timeout_floor: Duration = Field(
+        default=10.0,
+        description="and never less than this; a run past its limit is the harness's failure "
+        "(timeout), read neither as killed nor as survived",
+    )
+
+
 @dataclass(frozen=True)
 class Suite:
-    """A ``test-suite`` subject's options, resolved against the experiment's directory."""
+    """A ``test-suite`` subject, its paths resolved against the experiment's directory."""
 
     root: Path
     argv: tuple[str, ...]
@@ -90,33 +145,30 @@ def module_name(root: Path, file: str) -> tuple[str, str]:
     return folder.as_posix(), ".".join(parts)
 
 
-def suite_of(options: Mapping[str, Any], base: str) -> Suite:
-    """The suite an entry's options describe. Raises :class:`ValueError` naming the option
-    that does not say what it must."""
-    root = (Path(base) / str(options["root"])).resolve()
-    command = [str(part) for part in options["command"]]
-    if not command:
-        raise ValueError("command is empty: write the suite's Python and pytest's arguments")
-    program = command[0]
+def suite_of(config: SuiteConfig, base: str) -> Suite:
+    """The suite ``config`` describes. Raises :class:`ValueError` for a scope file outside its
+    root."""
+    root = (Path(base) / config.root).resolve()
+    program = config.command[0]
     if not Path(program).is_absolute() and ("/" in program or os.sep in program):
         program = str(root / program)
     scope: list[str] = []
-    for written in options["scope"]:
-        path = (Path(base) / str(written)).resolve()
+    for written in config.scope:
+        path = (Path(base) / written).resolve()
         try:
             scope.append(path.relative_to(root).as_posix())
         except ValueError:
             raise ValueError(f"scope {written!r} is not inside root {str(root)!r}") from None
     return Suite(
         root=root,
-        argv=(program, *command[1:]),
+        argv=(program, *config.command[1:]),
         scope=tuple(scope),
-        exclude=tuple(str(options["exclude"]).split()),
-        deselect=tuple(str(node) for node in options.get("deselect") or ()),
-        map=(Path(base) / str(options["map"])).resolve(),
-        confirm=str(options["confirm"]),
-        timeout_factor=float(options["timeout_factor"]),
-        timeout_floor_s=duration_of(options, "timeout_floor"),
+        exclude=tuple(config.exclude.split()),
+        deselect=config.deselect,
+        map=(Path(base) / config.map).resolve(),
+        confirm=config.confirm,
+        timeout_factor=config.timeout_factor,
+        timeout_floor_s=config.timeout_floor,
     )
 
 

@@ -22,7 +22,6 @@ from matrix import (
     AgentResponse,
     BoundAgent,
     Context,
-    Document,
     Executor,
     JsonlConstructStore,
     MemoryConstructStore,
@@ -32,7 +31,6 @@ from matrix import (
     default_registry,
     wire,
 )
-from matrix.adapters._out.documents.files import FileSource
 from matrix.adapters._out.observers.console import ConsoleObserver
 from matrix.adapters._out.observers.jsonl import JsonlObserver
 from matrix.adapters._out.observers.otel import OtelObserver
@@ -54,7 +52,6 @@ from matrix.testing import (
     ComponentConformance,
     ConstructStoreConformance,
     ContextConformance,
-    DocumentSourceConformance,
     ModelRuntimeConformance,
     ObserverConformance,
 )
@@ -63,7 +60,7 @@ if TYPE_CHECKING:
     from collections.abc import AsyncIterator, Awaitable, Callable
     from pathlib import Path
 
-    from matrix import AgentRuntime, Component, ConstructStore, DocumentSource, Observer
+    from matrix import AgentRuntime, Component, ConstructStore, Observer
 
 
 # --- agent runtimes ----------------------------------------------------------------------
@@ -239,33 +236,6 @@ def test_every_built_in_observer_has_a_suite_here() -> None:
     }
 
 
-# --- document sources --------------------------------------------------------------------
-
-
-class TestTheFileSource(DocumentSourceConformance):
-    @pytest.fixture(autouse=True)
-    def _folder(self, tmp_path: Path) -> None:
-        self.folder = tmp_path / "docs"
-        self.folder.mkdir()
-        (self.folder / "a.yaml").write_text("name: a\n")
-        (self.folder / "b.md").write_text("---\nname: b\n---\nThe body.\n")
-        self.nowhere = tmp_path / "nowhere"
-
-    def source(self) -> DocumentSource:
-        return FileSource()
-
-    def present(self) -> Any:
-        return self.folder / "a.yaml"
-
-    def absent(self) -> Any:
-        return self.nowhere
-
-
-class TestTheFileSourceOnAFolder(TestTheFileSource):
-    def present(self) -> Any:
-        return self.folder / "b.md"
-
-
 # --- component contexts ------------------------------------------------------------------
 
 
@@ -390,35 +360,6 @@ class _BrokenObservers(ObserverConformance):
 def test_the_observer_suite_refuses_an_observer_that_raises() -> None:
     with pytest.raises(AssertionError, match="every event"):
         _BrokenObservers().test_it_sees_a_run_that_completes_and_one_that_fails_without_failing()
-
-
-class _Inventing:
-    """A source that finds a document where there is none."""
-
-    def document(self, location: Any) -> Document | None:
-        return Document(source=str(location), stem="x", data={})
-
-    def documents(self, location: Any, suffixes: Any) -> tuple[Document, ...] | None:
-        return (Document(source=str(location), stem="x", data={}),)
-
-    def beside(self, document: Document, path: str) -> str:
-        return path
-
-
-class _BrokenSources(DocumentSourceConformance):
-    def source(self) -> DocumentSource:
-        return _Inventing()
-
-    def present(self) -> Any:
-        return "here"
-
-    def absent(self) -> Any:
-        return "nowhere"
-
-
-def test_the_document_source_suite_refuses_a_document_where_there_is_none() -> None:
-    with pytest.raises(AssertionError, match="None"):
-        _BrokenSources().test_nothing_there_is_none()
 
 
 class _Permissive(RunContext):

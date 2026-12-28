@@ -1,6 +1,6 @@
 [project]
 name = "matrix"
-version = "0.13.0"
+version = "0.14.0"
 description = "Components wired by kind, a durable record of every run, and agents composed from config"
 readme = "README.md"
 requires-python = ">=3.12"
@@ -27,8 +27,11 @@ classifiers = [
 # adapter is built, so `import matrix` loads none (hardline's types are also imported when a
 # registry that reads payload types loads the built-ins).
 dependencies = [
+    # The registry every component registers through, typed config, problems and errors. Bounded
+    # to the minor matrix is built against: before 1.0 a minor may break.
+    "gnx>=0.4,<0.5",
     # The `hardline` model runtime, bounded to the minor its adapter is written against.
-    "hardline>=0.4,<0.5",
+    "hardline>=0.5,<0.6",
     # The library writes through the API: spans and metrics cost nothing until an application
     # installs an SDK. >=1.23: the first release with a synchronous gauge, which a `gauge`
     # measure records to.
@@ -43,7 +46,6 @@ dependencies = [
     # built, so `import matrix` does not load it. The major its Model and Agent APIs are
     # written against.
     "pydantic-ai-slim>=2.68,<3",
-    "pyyaml>=6.0",
     "rich>=15.0.0",
     "rich-click>=1.9.9",
 ]

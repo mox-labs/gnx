@@ -29,7 +29,7 @@ recon schedule list|status [<mission>]                what is installed; each sc
 recon subscribe <mission> <name> [--cursor <c>]        what changed, as a subscription says
 recon ack <mission> <name> <cursor>                    move its cursor on, never back
 recon unsubscribe <mission> <name>                     forget what it acked
-recon deliver <mission> [--subscription <name>]        give each row to its command
+recon deliver <mission> [--subscription <name>]        give each row to a command or a URL
 recon --skill [-r <reference>]                         print the skill (for Claude)
 ```
 

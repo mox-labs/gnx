@@ -6,12 +6,13 @@ import asyncio
 from typing import TYPE_CHECKING, Any
 
 import pytest
+from gnx.errors import ConfigError, GnxError
 from pydantic import BaseModel, ValidationError, field_validator
 
+import matrix
 from matrix import (
     ComponentError,
     ComponentLimits,
-    ConfigError,
     Context,
     ContractError,
     Executor,
@@ -27,6 +28,12 @@ if TYPE_CHECKING:
     from collections.abc import Callable
 
 TEXT, UPPER, SCORE, OTHER = "acme.v1.text", "acme.v1.upper", "acme.v1.score", "acme.v1.other"
+
+
+class _TheirError(GnxError):
+    """An error of another component's, of a kind of its own."""
+
+    kind = "unregistered"
 
 
 class Step:
@@ -280,7 +287,31 @@ async def test_a_failure_keeps_the_partial_run() -> None:
     ]
     assert isinstance(e.value.__cause__, ComponentError)
     assert (e.value.kind, e.value.cause_kind) == ("run_failed", "component")
-    assert e.value.construct is run.construct and e.value.exit_code == 8
+    assert e.value.construct is run.construct and matrix.exit_code(e.value) == 8
+
+
+@pytest.mark.parametrize(
+    ("error", "kind"),
+    [
+        (ConfigError("bad"), "config"),
+        (matrix.StoreError("full"), "store"),
+        (_TheirError("no"), "component"),
+    ],
+    ids=["gnx's", "matrix's", "another component's"],
+)
+async def test_an_error_keeps_its_kind_only_when_matrix_knows_its_kinds(
+    error: GnxError, kind: str
+) -> None:
+    """Every component's errors share gnx's base, and each has kinds of its own: one of another
+    component's fails the run as the component that raised it, never under a kind matrix has no
+    exit for."""
+
+    async def raises(inputs: Inputs, ctx: Context) -> Any:
+        raise error
+
+    with pytest.raises(RunError) as e:
+        await Executor().run(wire({"it": Step(raises)}))
+    assert e.value.cause_kind == kind and str(error) in str(e.value)
 
 
 async def test_a_component_past_its_deadline_is_a_failure_naming_it() -> None:

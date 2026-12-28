@@ -1,12 +1,12 @@
 """The composition root: the one place adapters meet ports.
 
 It names recon's built-ins (:func:`builtins`): each built-in adapter module's own
-``register(registry)`` (collector types, source kinds, converters, the ``$markitdown``
-transform) and the pure transforms, which recon registers on matrix's registry from its
-``gnx.extensions`` entry point exactly as a third party registers its own (``recon._matrix``,
-the one module that names matrix); and it reads the installed ones back from there
-(:func:`load_plugins`). A plugin that fails to load is reported as a ``BrokenPlugin`` and left
-out; every other plugin still loads.
+``register(registry)`` (collector types, source kinds, converters, deliverers, the
+``$markitdown`` transform) and the pure transforms, which recon registers from its
+``gnx.extensions`` entry points exactly as a third party registers its own
+(``recon._registry``); and it reads the installed ones back from there (:func:`load_plugins`).
+A plugin that fails to load is reported as a ``BrokenPlugin`` and left out; every other plugin
+still loads.
 
 :func:`root` binds the rest: missions as files under the project root, archives as
 directories of JSONL, DuckDB for queries, the system clock, httpx2 for HTTP, a shell for
@@ -34,7 +34,6 @@ from typing import TYPE_CHECKING
 from recon.adapters._out.archive_files import ArchiveFiles
 from recon.adapters._out.capture_files import MissionCaptureLogs
 from recon.adapters._out.cli_collector import PopenRunner
-from recon.adapters._out.command_deliverer import CommandDeliverer
 from recon.adapters._out.credentials import Credentials
 from recon.adapters._out.duckdb_query import DuckdbJoin, DuckdbQuery, TableFiles
 from recon.adapters._out.event_channel import ThreadChannel
@@ -67,6 +66,7 @@ from recon.core.domain.errors import UsageError
 from recon.core.domain.normalize import BUILTIN_TRANSFORMS
 from recon.core.domain.telemetry import Telemetry
 from recon.observe.application.changes import MEMORY_KEYS
+from recon.observe.application.deliverers import Deliverers
 from recon.observe.application.observation import Observation
 from recon.observe.domain.scheduling import ScheduleHost
 
@@ -74,21 +74,21 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Mapping
     from datetime import datetime
 
-    from recon._matrix import Register
+    from gnx.problems import Problem
+
+    from recon._registry import Register
     from recon.core.application.collection import ChannelFactory
     from recon.core.domain.archives import Store
     from recon.core.domain.clock import Clock
     from recon.core.domain.collector import Plugins, Transform
     from recon.core.domain.credentials import Credentials as CredentialsPort
     from recon.core.domain.deadline import Deadline
-    from recon.core.domain.errors import Problem
-    from recon.core.domain.http import Requester
+    from recon.core.domain.http import Reply, Requester
     from recon.core.domain.models import ReconConfig
     from recon.core.domain.ratelimit import RateLimiter
     from recon.core.domain.schedule import Platform
     from recon.core.domain.shell import ShellRunner
     from recon.core.domain.telemetry import Channel, EventSink
-    from recon.observe.domain.delivery import Deliverer
     from recon.observe.domain.joins import KeyJoin
     from recon.observe.domain.scheduling import Scheduler
 
@@ -111,16 +111,18 @@ class Recon:
 def builtins() -> tuple[tuple[Register, ...], dict[str, Transform]]:
     """recon's own built-ins: each built-in adapter module's ``register(registry)``, and the
     pure transforms by their short names: what recon registers at its points
-    (``recon._matrix.register``)."""
+    (``recon._registry.register``)."""
     from recon.adapters._out import (
         api_collector,
         capture_collector,
         cli_collector,
+        command_deliverer,
         markitdown_converter,
         mcp_collector,
         parsing,
         sse_collector,
         tail_collector,
+        webhook_deliverer,
     )
 
     registers: tuple[Register, ...] = (
@@ -132,19 +134,21 @@ def builtins() -> tuple[tuple[Register, ...], dict[str, Transform]]:
         sse_collector.register,
         parsing.register,
         markitdown_converter.register,
+        command_deliverer.register,
+        webhook_deliverer.register,
     )
     return registers, dict(BUILTIN_TRANSFORMS)
 
 
 def load_plugins(extensions: Iterable[Register] = ()) -> Plugins:
-    """Every collector type, source kind, converter and transform registered at recon's points
-    on matrix's registry, recon's own and every installed extension's, and each of
-    ``extensions`` registers in-process; each collector type built once with stand-in needs to
-    read what it declares; with what failed to load. Raises UsageError for an extension given
-    that takes a type URL registered already."""
-    from recon import _matrix
+    """Every collector type, source kind, converter, transform and deliverer registered at
+    recon's points in the registry, recon's own and every installed extension's, and each of
+    ``extensions`` registers in-process; each collector type and deliverer built once with
+    stand-in needs to read what it declares; with what failed to load. Raises UsageError for
+    an extension given that takes a type URL registered already."""
+    from recon import _registry
 
-    return _matrix.plugins(extensions, stand_ins=stand_ins(SystemClock(), default_user_agent()))
+    return _registry.plugins(extensions, stand_ins=stand_ins(SystemClock(), default_user_agent()))
 
 
 def root(
@@ -162,7 +166,6 @@ def root(
     local: Callable[[datetime], datetime] | None = None,
     key_join: Callable[[str], KeyJoin] | None = None,
     memory_keys: int = MEMORY_KEYS,
-    deliverer: Deliverer | None = None,
 ) -> Recon:
     """recon wired to this process: missions under ``project`` (default: the project root of
     the working directory), and the environment ``env`` (default: the process environment).
@@ -182,10 +185,9 @@ def root(
     mission's change detection's large comparisons (``key_join``, by the mission's name;
     default DuckDB's, spilling under the mission), each of more than ``memory_keys`` keys
     (200,000 by default; fewer is joined in memory). What each of a
-    mission's subscriptions acked is kept beside the mission, in its files, and each delivery
-    is given to its ``command:`` (``deliverer``, default a :class:`CommandDeliverer` handed
-    the few variables of ``env`` a desktop notifier needs, and no other, its ``PATH`` the one a
-    scheduled tick runs with).
+    mission's subscriptions acked is kept beside the mission, in its files, and each delivery is
+    given by the deliverer its ``deliver:`` names, one of the plugins', a program it starts
+    having the ``PATH`` a scheduled tick runs with.
     A test's root is this one with fakes given for the ports it stands in for."""
     clock = clock or SystemClock()
     process_env = os.environ if env is None else env
@@ -263,7 +265,15 @@ def root(
         key_join=key_join if key_join is not None else partial(_mission_join, home),
         memory_keys=memory_keys,
         subscriptions=SubscriptionFiles(home),
-        deliverer=deliverer or CommandDeliverer(process_env, path=host.path),
+        giving=Deliverers(
+            installed=plugins.deliverers,
+            env=process_env,
+            path=host.path,
+            project=missions.project,
+            clock=clock,
+            post=_post,
+            credentials=lambda mission, readable: Credentials(readable, mission_dir(home, mission)),
+        ).giving,
     )
     return Recon(collection, observation)
 
@@ -336,6 +346,15 @@ def _http_requester(
     from recon.adapters._out.http_requester import HttpRequester
 
     return HttpRequester(rate_limiter, clock, telemetry, deadline=deadline)
+
+
+def _post(url: str, body: bytes, headers: Mapping[str, str], *, timeout_s: float) -> Reply:
+    """The Post port over httpx2, imported only when one is sent, under recon's User-Agent, and
+    timed by the system's clock, as a command's run is, whatever clock the session was given."""
+    from recon.adapters._out.http_requester import post
+
+    named = {"user-agent": default_user_agent(), **headers}
+    return post(url, body, named, timeout_s=timeout_s, clock=SystemClock())
 
 
 def configure_telemetry(env: Mapping[str, str] | None = None) -> list[Problem]:

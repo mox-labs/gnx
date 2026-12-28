@@ -4,8 +4,8 @@ One file declares a question about a system and how it will be answered. ix chec
 plans it and registers it before anything runs; then runs it, one trial at a time, and
 reports what the readings say about the decision the file declared.
 
-The names below are the library API: the functions, the documents they return, the three
-records an author or an extension writes (``Experiment``, ``Genre``, ``Kind``), and the
+The names below are the library API: the functions, the documents they return, the two
+records an author or an extension writes (``Experiment``, ``Genre``), and the
 errors. The command line calls these and nothing else. Every part of those records
 (``SubjectConfig``, ``Margin``, ``Decision``, ``Interval``, ...) and every port an extension
 implements (``Subject``, ``Probe``, ``Sensor``, ``Environment``) is exported from
@@ -22,7 +22,6 @@ from ix.api import (
     deviations,
     events,
     genres,
-    kinds,
     load,
     plan,
     register,
@@ -34,6 +33,7 @@ from ix.api import (
     start,
     status,
     stop,
+    types,
     validate,
 )
 from ix.domain.design import Design
@@ -50,17 +50,16 @@ from ix.domain.errors import (
 )
 from ix.domain.experiment import Experiment
 from ix.domain.genre import Genre, Genres
-from ix.domain.kind import Kind, Kinds
 from ix.domain.plan import Plan
 from ix.domain.problem import (
     PROBLEM_KINDS,
     InvalidExperimentError,
-    Problem,
     Validation,
     error_document,
 )
 from ix.domain.registration import Deviations, Registered, RegistrationConflictError
 from ix.domain.report import Report, Runs, Status
+from ix.domain.types import Types
 
 
 def _version() -> str:
@@ -102,16 +101,14 @@ __all__ = [
     "Genres",
     "InvalidExperimentError",
     "IxError",
-    "Kind",
-    "Kinds",
     "NotFoundError",
     "Plan",
-    "Problem",
     "Registered",
     "RegistrationConflictError",
     "Report",
     "Runs",
     "Status",
+    "Types",
     "UnregisteredError",
     "UsageError",
     "Validation",
@@ -121,7 +118,6 @@ __all__ = [
     "error_document",
     "events",
     "genres",
-    "kinds",
     "load",
     "mutants",
     "plan",
@@ -134,5 +130,6 @@ __all__ = [
     "start",
     "status",
     "stop",
+    "types",
     "validate",
 ]

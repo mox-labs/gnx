@@ -27,7 +27,7 @@
       "why": {
         "cosmic_ray": "its operators, its AST walk and mutate_code, as a generator library: never its init, work database, runner or distributors",
         "ix.extension": "the mutant source's port and records, ix's published contract, which the source is written against alone: allow admits no other ix module",
-        "forbid": "the generator reads only the text it is given: no file, no environment, no process; and it registers nothing (the registry is matrix's)"
+        "forbid": "the generator reads only the text it is given: no file, no environment, no process; and it registers nothing"
       }
     },
     {
@@ -38,15 +38,18 @@
       "allow": [
         "__future__",
         "typing",
-        "matrix",
+        "gnx.installed",
+        "gnx.registry",
         "ix.extension",
         "ix_cosmic_ray.generator"
       ],
       "forbid": [
-        "cosmic_ray"
+        "cosmic_ray",
+        "matrix"
       ],
       "why": {
-        "matrix": "type-only: the registry register() is handed",
+        "gnx.registry": "type-only: the registry register() is handed",
+        "gnx.installed": "the version of the distribution that installs this package",
         "ix_cosmic_ray.generator": "imported inside build(), when ix asks for the source, so loading the registration imports no cosmic-ray (tests/test_source.py holds it)"
       }
     },

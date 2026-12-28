@@ -21,7 +21,7 @@ genre: evaluate
 
 subjects:
   canned:
-    kind: agent-session
+    type: agent-session
     runtime: mock
 
 # One file per probe in probes/: the frontmatter is the truth the sensors read, and
@@ -31,5 +31,5 @@ primary: {metric: tests_passed}
 threshold: {op: ">=", value: 0.5}
 metrics: [tests_score, tests_pass_share, outcome_score, turns]
 sensors:
-  - {kind: outcome, graders: graders.py}
+  - {type: outcome, graders: graders.py}
 repeats: 5

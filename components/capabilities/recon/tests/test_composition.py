@@ -1,4 +1,4 @@
-"""Collector types and transforms load from matrix's registry, at recon's points; a broken
+"""Collector types and transforms load from the registry, at recon's points; a broken
 plugin breaks nothing else."""
 
 from __future__ import annotations
@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING, Any, NoReturn
 
 import pytest
 
-from recon._matrix import COLLECTOR, TRANSFORM, Register, register, short, type_url
+from recon._registry import COLLECTOR, TRANSFORM, Register, register, short, type_url
 from recon.adapters._out.capture_files import MissionCaptureLogs
 from recon.adapters._out.cli_collector import PopenRunner
 from recon.adapters._out.credentials import Credentials
@@ -81,9 +81,9 @@ def build_collectors(
     return build(registry, PORTS, env, own, config, telemetry, Deadline(SystemClock()))
 
 
-def test_builtins_register_at_recon_s_points_through_matrix_s_entry_point() -> None:
+def test_builtins_register_at_recon_s_points_through_recon_s_entry_points() -> None:
     """The installed package registers its own types and transforms as any extension would,
-    at recon's points on matrix's registry, from its ``gnx.extensions`` entry point:
+    at recon's points, from its ``gnx.extensions`` entry points:
     ``mcp`` among them, the type added after the others with no edit to the plan or survey."""
     registry = load_plugins()
     assert set(registry.collector_types) >= BUILTINS
@@ -142,21 +142,20 @@ def _registers(point: str, url: str, value: object) -> Register:
 def test_an_extension_that_fails_to_load_is_quarantined_whole_and_others_load(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """matrix's rule: an extension whose registration raises is quarantined, every entry it
+    """The registry's rule: an extension whose registration raises is quarantined, every entry it
     registered with it, and the rest load; recon reports it, as a plugin that is broken."""
-    from matrix import Extension, Registry
+    from gnx.registry import Extension, Registry
 
     def explodes(registry: Any) -> None:
         registry.register(COLLECTOR, "boom.v1.collector.half", GOOD)
         raise RuntimeError("boom on import")
 
-    def installed(*, points: object = None) -> Registry:
-        registry = Registry()
+    def installed(registry: Registry) -> Registry:
         registry.load([Extension(name="recon", origin="recon", register=register),
                        Extension(name="boom", origin="boom", register=explodes)])  # fmt: skip
         return registry
 
-    monkeypatch.setattr("recon._matrix.default_registry", installed)
+    monkeypatch.setattr("recon._registry.load_extensions", installed)
     plugins = load_plugins()
     assert (
         "api" in plugins.collector_types and "boom.v1.collector.half" not in plugins.collector_types
@@ -381,7 +380,7 @@ def test_the_api_collector_still_reads_its_source_s_key(tmp_path: Path) -> None:
     config = _config(entry, catalog=CATALOG)
     collector = ApiCollector(
         requester=requester,
-        credentials=Credentials(ScopedEnv(PROCESS_ENV, {"S2_KEY"}, "api")),
+        credentials=Credentials(ScopedEnv(PROCESS_ENV, {"S2_KEY"}, "api", "{}")),
         user_agent=default_user_agent(),
     )
     records(collector, run_for(config.collectors[0], SourceEntry.model_validate(CATALOG[0])))

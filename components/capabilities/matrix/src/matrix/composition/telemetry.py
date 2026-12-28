@@ -37,8 +37,9 @@ from dataclasses import dataclass, field
 from importlib.util import find_spec
 from typing import TYPE_CHECKING, Any
 
+from gnx.problems import Problem, problem
+
 from matrix.domain.errors import missing_dependency, reinstall
-from matrix.domain.problems import Problem, problem
 
 if TYPE_CHECKING:
     from collections.abc import Mapping

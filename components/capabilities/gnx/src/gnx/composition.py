@@ -8,9 +8,10 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from gnx.adapters._out import catalog_files, entry_points, installed, projection
+from gnx.adapters._out import catalog_files, entry_points, projection
 from gnx.domain.catalog import Component, check_layout
 from gnx.domain.commands import Commands, Declaration, resolve
+from gnx.installed import distribution_of
 
 if TYPE_CHECKING:
     from collections.abc import Collection, Sequence
@@ -40,7 +41,8 @@ def commands(own: Collection[str]) -> Commands:
 def version() -> str:
     """``<distribution> <version>`` of the distribution that installed gnx: ``gnx 0.2.0``
     installed alone, ``gnx-sdk 0.0.1`` inside the one wheel."""
-    return " ".join(installed.owner("gnx"))
+    found = distribution_of("gnx")
+    return f"{found.name} {found.version}" if found is not None else "gnx 0+unknown"
 
 
 def run_command(declaration: Declaration, prog: str, args: Sequence[str], *, quiet: bool) -> int:

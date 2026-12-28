@@ -124,28 +124,32 @@ class ActCollectors:
 
 
 class ScopedEnv(Mapping[str, str]):
-    """The environment one collector type may read: the variables its sources declare.
+    """The environment one collector type, or one deliverer, may read: the variables declared
+    for it.
 
     A mission declares a variable by naming it as ``auth.token: env:NAME`` on a catalog
     source, or through the source kind's own keys (an ``mcp`` source's ``env:NAME``). A
     declared variable that is unset is absent, as in any mapping. Reading a name the mission
     did not declare raises instead: answering "not set" would be indistinguishable from an
-    unset credential, and the request would go out without it.
+    unset credential, and the request would go out without it. ``reader`` is who reads, and
+    ``declare`` how a variable is declared to it (``{}``: its name), for that error.
     """
 
-    def __init__(self, env: Mapping[str, str], declared: Collection[str], owner: str) -> None:
+    def __init__(
+        self, env: Mapping[str, str], declared: Collection[str], reader: str, declare: str
+    ) -> None:
         self._env = env
         self._declared = frozenset(declared)
-        self._owner = owner
+        self._reader = reader
+        self._declare = declare
 
     def __getitem__(self, name: str) -> str:
         if name not in self._declared:
             raise CollectionError(
-                f"collector type {self._owner!r} read the environment variable {name!r}, "
-                "which this mission does not declare for it",
+                f"{self._reader} read the environment variable {name!r}, which this mission does "
+                "not declare for it",
                 kind="config",
-                fix=f"name it as auth.token: env:{name} on a catalog source that a "
-                f"{self._owner} collector uses",
+                fix=self._declare.format(name),
             )
         return self._env[name]
 
@@ -206,7 +210,10 @@ def build_collectors(
     built = ActCollectors({}, [], converters_of(plugins), transforms)
     for name in dict.fromkeys(entry.type for entry in config.collectors):
         installed = plugins.collector_types[name]
-        scoped = ScopedEnv(env, declared.get(name, ()), name)
+        scoped = ScopedEnv(
+            env, declared.get(name, ()), f"collector type {name!r}",
+            f"name it as auth.token: env:{{}} on a catalog source that a {name} collector uses",
+        )  # fmt: skip
         supplied: dict[str, Any] = {
             "requester": requester,
             "shell": ports.shell,
@@ -240,9 +247,9 @@ def build_collectors(
 
 
 class StandIn:
-    """A need a type is built with when recon builds it only to read what it declares (a plan,
-    ``recon types``): any use of it fails, since a type's build keeps its needs and uses them
-    only once it collects."""
+    """A need a type (or a deliverer) is built with when recon builds it only to read what it
+    declares (a plan, ``recon types``): any use of it fails, since a build keeps its needs and
+    uses them only once it collects (or delivers)."""
 
     def __init__(self, need: str) -> None:
         self._need = need
@@ -250,8 +257,8 @@ class StandIn:
     def __getattr__(self, name: str) -> Any:
         raise AttributeError(
             f"the {self._need} need was used while recon built the type to read what it "
-            f"declares ({name}): a collector type's build keeps its needs, and uses them only "
-            "in collect"
+            f"declares ({name}): a build keeps its needs, and uses them only in collect (a "
+            "deliverer's, in deliver)"
         )
 
     def __getitem__(self, name: str) -> Any:
@@ -265,9 +272,9 @@ class StandIn:
 
 
 def stand_ins(clock: Clock, user_agent: str) -> dict[str, Any]:
-    """The needs recon builds every installed type with to read what it declares: the clock,
-    telemetry with no sink, an unbounded deadline and a rate limiter of their own, the user
-    agent, and a :class:`StandIn` for each need that would reach anything."""
+    """The needs recon builds every installed type and deliverer with to read what it
+    declares: the clock, telemetry with no sink, an unbounded deadline and a rate limiter of
+    their own, the user agent, and a :class:`StandIn` for each need that would reach anything."""
     from recon.core.domain.deadline import Deadline
 
     return {
@@ -282,4 +289,6 @@ def stand_ins(clock: Clock, user_agent: str) -> dict[str, Any]:
         "user_agent": user_agent,
         "project": StandIn("project"),
         "capture_logs": StandIn("capture_logs"),
+        "post": StandIn("post"),
+        "program_env": StandIn("program_env"),
     }

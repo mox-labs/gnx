@@ -3,7 +3,7 @@ question: Do recon's tests fail when items.py is wrong?
 genre: mutation-score
 subjects:
   recon:
-    kind: test-suite
+    type: test-suite
     root: ../../../components/capabilities
     command: [.venv/bin/python, -m, pytest, recon/tests, -q, -p, no:cacheprovider]
     tests: [../../../components/capabilities/recon/tests]

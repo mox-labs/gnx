@@ -313,6 +313,53 @@ class TestAcks:
         assert surveys.recon.observation.subscribe("m", "all").output == "outbox"
 
 
+class TestAStateThatCannotBeRead:
+    """Regression: a state file cut short or edited out of shape was read as nothing acked, so
+    every row kept was given again and the failing row's attempts began again."""
+
+    @pytest.fixture(params=["{corrupt", "", "{}", None])
+    def surveys(self, request: pytest.FixtureRequest, tmp_path: Path) -> Surveys:
+        _mission(tmp_path, [{"name": "all", "output": "inbox"}])
+        surveys = Surveys(tmp_path)
+        surveys.survey(A)
+        observation = surveys.recon.observation
+        observation.ack("m", "all", observation.subscribe("m", "all").cursor)
+        self.file = tmp_path / ".recon" / "m" / "subscriptions" / "all.json"
+        self.held = self.file.read_text()
+        if request.param is None:
+            self.file.chmod(0)
+        else:
+            self.file.write_text(request.param)
+        return surveys
+
+    def test_reading_and_acking_fail_naming_the_file_and_the_way_out(
+        self, surveys: Surveys
+    ) -> None:
+        observation = surveys.recon.observation
+        cursor = observation.changes_since("m", "inbox").cursor
+        for attempt in (
+            lambda: observation.subscribe("m", "all"),
+            lambda: observation.ack("m", "all", cursor),
+        ):
+            with pytest.raises(UsageError) as refused:
+                attempt()
+            assert str(self.file) in refused.value.message
+            assert "`recon unsubscribe m all`" in (refused.value.fix or "")
+        self.file.chmod(0o600)
+        self.file.write_text(self.held)
+        assert observation.subscribe("m", "all").rows == []
+
+    def test_status_says_it_and_unsubscribe_starts_again(self, surveys: Surveys) -> None:
+        observation = surveys.recon.observation
+        status = observation.status("m")
+        [kept] = status.missions[0].subscriptions
+        assert (kept.name, kept.cursor) == ("all", None)
+        [warning] = [w for w in status.warnings if w["kind"] == "subscription_unreadable"]
+        assert warning["got"] == "all" and str(self.file) in warning["message"]
+        assert observation.unsubscribe("m", "all").outcome == "removed"
+        assert observation.subscribe("m", "all").count == 1
+
+
 class TestStatusAndRemoval:
     def test_status_lists_each_declared_and_each_kept(self, tmp_path: Path) -> None:
         new = {"name": "new", "output": "inbox", "match": {"op": "insert"}}

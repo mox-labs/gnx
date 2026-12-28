@@ -14,6 +14,7 @@ import hashlib
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
+from gnx.problems import Problem
 from pydantic import ValidationError
 
 from recon.core import (
@@ -22,7 +23,6 @@ from recon.core import (
     OVERRUN_SKIPS,
     ConfigError,
     NotFoundError,
-    Problem,
     ReconError,
     ScheduleDocument,
     SchedulesDocument,
@@ -114,8 +114,8 @@ class Schedules:
         assert plan.config is not None  # prepare raises on an invalid plan
         if plan.config.schedule is None:
             problem = Problem(
-                "schedule",
-                "the mission has no schedule: to install",
+                path="schedule",
+                message="the mission has no schedule: to install",
                 kind="missing_key",
                 fix="add schedule: {every: 600} (seconds) to the mission, then: recon "
                 f"schedule install {name}",
@@ -491,8 +491,8 @@ def _skipped(name: str, busy: ReconError, skips: int) -> ReconError:
 
 def _overrun(name: str, skips: int) -> Problem:
     return Problem(
-        "schedule.every",
-        f"the last {skips} ticks of mission {name} were skipped, each while a survey of it "
+        path="schedule.every",
+        message=f"the last {skips} ticks of mission {name} were skipped, each while a survey of it "
         "still ran: its survey takes longer than its schedule's every",
         kind="schedule_overrun",
         fix="raise schedule.every above how long a survey of it takes, or lower its "
@@ -504,8 +504,9 @@ def _platform_warnings(platform: Platform, schedule: ScheduleSpec) -> list[Probl
     if platform == "cron" and schedule.missed == "once":
         return [
             Problem(
-                "schedule.missed",
-                "cron runs no tick it missed: a tick due while the host was off or asleep is "
+                path="schedule.missed",
+                message="cron runs no tick it missed: a tick due while the host was off or asleep "
+                "is "
                 "skipped, whatever missed: once asks",
                 kind="missed_ignored",
                 fix="install with --platform launchd or systemd where the host has one, or "
@@ -517,8 +518,8 @@ def _platform_warnings(platform: Platform, schedule: ScheduleSpec) -> list[Probl
 
 def _config_changed(name: str) -> Problem:
     return Problem(
-        "",
-        f"mission {name}'s config changed since its schedule was installed: each tick is "
+        path="",
+        message=f"mission {name}'s config changed since its schedule was installed: each tick is "
         "refused until it is installed again",
         kind="config_changed",
         fix=f"read what changed in the config (it runs unattended), then: recon schedule "

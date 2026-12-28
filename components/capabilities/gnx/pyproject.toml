@@ -1,7 +1,7 @@
 [project]
 name = "gnx"
-version = "0.3.1"
-description = "The gnx command line: the installed components' commands as one, and the catalog CLI that projects components into Claude Code plugins"
+version = "0.4.0"
+description = "What every gnx component is built on (the registry, typed config, problems and errors), and the gnx command line composed from the installed components"
 readme = "README.md"
 requires-python = ">=3.12"
 license = "MIT"
@@ -12,9 +12,13 @@ authors = [
 ]
 
 dependencies = [
+    # What the kernel (gnx.registry, gnx.config, ...) is built on, and all its core imports.
+    "pydantic>=2.0",
+    # The kernel's one file format (gnx.files), and the catalog's.
+    "pyyaml>=6",
+    # The gnx command alone: no component that imports the kernel loads either.
     "click>=8.5.1",
     "rich>=13",
-    "pyyaml>=6",
 ]
 
 [project.scripts]

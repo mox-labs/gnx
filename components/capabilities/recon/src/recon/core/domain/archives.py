@@ -32,8 +32,9 @@ if TYPE_CHECKING:
     from collections.abc import Generator, Iterable, Iterator, Mapping, Sequence
     from contextlib import AbstractContextManager
 
+    from gnx.problems import Problem
+
     from recon.core.domain.capture import CaptureLog
-    from recon.core.domain.errors import Problem
     from recon.core.domain.telemetry import EventSink
 
 #: The ``format_version`` of the meta a survey writes.

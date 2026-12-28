@@ -19,6 +19,8 @@ from typing import Any
 
 import pytest
 import yaml
+from gnx.errors import ConfigError
+from gnx.registry import Extension
 
 import matrix
 from matrix import (
@@ -26,9 +28,7 @@ from matrix import (
     EXIT_MEANINGS,
     EXIT_NEXT,
     NEEDS,
-    ConfigError,
     MatrixConfig,
-    Registry,
     compose,
     discover_sources,
     load_config,
@@ -127,7 +127,7 @@ def test_the_exit_table_is_the_one_table() -> None:
     for _, kind, meaning, next_step in rows:
         assert (meaning, next_step) == (EXIT_MEANINGS[kind], EXIT_NEXT[kind])
     assert set(EXIT_NEXT) == set(EXIT_CODES) == set(EXIT_MEANINGS)
-    assert matrix.ConfigError("x").payload()["schema"] == "matrix.v1.error"
+    assert matrix.error_envelope(ConfigError("x"))["schema"] == "matrix.v1.error"
     assert '{"schema": "matrix.v1.error"' in matrix.skill()
 
 
@@ -198,14 +198,7 @@ def test_the_release_tag_is_this_version_s() -> None:
 
 
 def test_the_points_and_needs_are_what_composition_hands_over() -> None:
-    assert Registry().points == {
-        "agent-runtime",
-        "component",
-        "model-runtime",
-        "observer",
-        "payload-type",
-        "store",
-    }
+    assert set(matrix.default_registry(discover=False).points()) == set(matrix.MATRIX_POINTS)
     container = compose(MatrixConfig())
     assert set(NEEDS) == set(container.needs()) | {"name"}
 
@@ -226,13 +219,13 @@ def test_the_extension_example_registers_wires_runs_and_refuses_an_unknown_key()
     registry = matrix.default_registry(discover=False)
     # Loaded as discovery loads it, so the points its entry points declare are held to what
     # its register does.
-    example = matrix.Extension(
+    example = Extension(
         name="acme.matrix_extension:register",
         origin="acme",
         register=namespace["register"],
         points=frozenset(name.split(".", 1)[1] for name in group),
     )
-    assert registry.load([example]).failures == []
+    assert registry.load([example]).failures() == ()
     container = compose(MatrixConfig(), registry=registry)
     wiring = container.wire(
         [{"name": "score", "type": "acme.v1.scorer", "config": {"weight": 2}}],

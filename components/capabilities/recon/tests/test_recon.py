@@ -16,6 +16,7 @@ from typing import Any, ClassVar, NoReturn
 
 import pytest
 import yaml
+from gnx.problems import Problem
 
 import recon
 from recon.adapters._out.api_collector import ApiCollector
@@ -31,7 +32,7 @@ from recon.core.application.survey import Survey
 from recon.core.domain.archives import ArchiveRef
 from recon.core.domain.collector import Collector, Item, Position, Record, Run
 from recon.core.domain.documents import TableError, TableOutcome, failure_kind
-from recon.core.domain.errors import CollectionError, NoRecordsError, Problem
+from recon.core.domain.errors import CollectionError, NoRecordsError
 from recon.core.domain.models import ReconConfig
 from recon.core.domain.normalize import BUILTIN_TRANSFORMS
 from recon.core.domain.ratelimit import RateLimiter

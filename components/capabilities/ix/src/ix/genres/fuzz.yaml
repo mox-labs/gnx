@@ -1,0 +1,39 @@
+# fuzz: can a search find an input that breaks this property?
+schema: ix.v1.genre
+name: ix.v1.genre.fuzz
+question: Is there an input that breaks this property?
+hypothesis_form: "no campaign on {subject} finds an input that makes {metric} false"
+roles:
+  - {name: subject, min: 1, max: 1}
+factors: allowed
+must_set: [primary]
+design:
+  repeats: {default: 10, min: 1}
+  order: sequential
+  calibration: none
+  estimator: mean
+  # A campaign that shares the machine, a port or a file with another is not independent of it.
+  overlap: forbidden
+  note: "each trial is one campaign, a search from a seed of its own; a counterexample that fails every time it is run again falsifies, and clean campaigns put an upper confidence limit on the chance that one such campaign finds one, for each probe alone (ix design record, 2026-12-24, §2)"
+analysis: {id: ix.v1.analysis.falsify}
+verdict_form: falsify
+report: [question, design, failures, warrant, raw]
+guidance: |
+  Use fuzz to look for an input that breaks a property of a function, an API or a parser. The
+  primary is property_held. Each repeat is one campaign: a whole search by a tool, from a
+  seed of its own, for the effort the probe sets.
+  falsified means a campaign found an input that broke the property, and broke it every time
+  it was run again: the report gives the shortest one and the command that repeats it. It also
+  means the program under test died in two campaigns or more. not
+  falsified means no campaign found one. It never says the property holds: it puts an upper
+  limit on the chance that one campaign like these finds something, for each probe alone. Were
+  that chance 26% or more, ten clean campaigns in a row would happen less than one time in
+  twenty; 59 put it under 5%. `ix plan` says it before the run. More repeats lower it, and a
+  larger effort makes each campaign say more.
+  The limit needs campaigns that share nothing. Give the experiment a subject that is started
+  for each trial and no environment: what one campaign leaves behind in a service that stays
+  up reaches the next, and no limit is given.
+  Say the effort in inputs, not in time: a campaign limited by time tries less on a busy
+  machine. Finding a failure you know again is a check of that one input, not a search.
+  What would falsify it: one input. An inconclusive run found nothing out: a tool missing, a
+  campaign past its time, or a failure that did not repeat, which the report names.

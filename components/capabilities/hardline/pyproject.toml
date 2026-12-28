@@ -1,6 +1,6 @@
 [project]
 name = "hardline"
-version = "0.4.1"
+version = "0.5.0"
 description = "Model runtime — one port for every model family: messages in, text or a validated object out, tagged with the family that answered"
 readme = "README.md"
 requires-python = ">=3.12"
@@ -16,6 +16,9 @@ authors = [
 # from the environment behind a registry row's back. httpx2 is bounded to the major tested.
 # Telemetry is the OpenTelemetry API, which a library may depend on without choosing an SDK.
 dependencies = [
+    # The registry every component registers through, typed config, problems and errors. Bounded
+    # to the minor hardline is built against: before 1.0 a minor may break.
+    "gnx>=0.4,<0.5",
     "pydantic>=2.14.3",
     "pyyaml>=6.0",
     "httpx2>=2.12,<3",
@@ -44,9 +47,9 @@ hardline = "hardline.adapters._in.cli:main"
 [project.entry-points."gnx.commands"]
 hardline = "hardline.adapters._in.cli:main"
 
-# matrix reads this group. hardline registers the schema of its own document, `hardline.v1.call`,
-# at matrix's payload-type point, and imports nothing of matrix; with no matrix installed,
-# nothing reads it.
+# Every component's extensions are in this group. hardline registers the schema of its own
+# document, `hardline.v1.call`, at matrix's payload-type point, and imports nothing of matrix;
+# with no matrix installed, nothing reads it.
 [project.entry-points."gnx.extensions"]
 "hardline.payload-type" = "hardline._matrix:register"
 

@@ -5,8 +5,10 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
+from gnx.errors import ConfigError, NotFoundError
 from pydantic import BaseModel
 
+import matrix
 from matrix import (
     AGENT_RESPONSE,
     AGENT_STEP,
@@ -17,12 +19,11 @@ from matrix import (
     AgentStepConfig,
     BoundAgent,
     CompilationError,
-    ConfigError,
     MatrixConfig,
-    NotFoundError,
     RecordingObserver,
     RunError,
     compose,
+    default_registry,
 )
 from matrix.adapters._out.runtime.mock import MockAgentRuntime, MockAgentRuntimeConfig
 
@@ -35,20 +36,23 @@ class Review(BaseModel):
     verdict: str
 
 
-def container(reply: str = '{"verdict": "ship"}') -> Any:
+def container(reply: str = '{"verdict": "ship"}', *, schema: bool = False) -> Any:
+    registry = default_registry(discover=False)
+    if schema:
+        registry.register("payload-type", REVIEW, Review)
     return compose(
         MatrixConfig.model_validate(
             {
                 "agent_runtimes": {"m": {"type": "mock", "default": reply}},
                 "agents": {"reviewer": {"runtime": "m", "system_prompt": "Review."}},
             }
-        )
+        ),
+        registry=registry,
     )
 
 
 async def test_an_agent_runs_as_a_component_with_the_rows_it_requires_rendered() -> None:
-    box = container()
-    box.registry.register_payload(REVIEW, Review)
+    box = container(schema=True)
     wiring = box.wire(
         [
             {
@@ -82,7 +86,7 @@ async def test_a_reply_without_json_breaks_the_declared_output() -> None:
     with pytest.raises(RunError) as e:
         await box.executor().run(wiring, {TASK: "go"})
     assert (e.value.kind, e.value.cause_kind) == ("run_failed", "contract")
-    assert "holds no JSON" in str(e.value) and e.value.exit_code == 8
+    assert "holds no JSON" in str(e.value) and matrix.exit_code(e.value) == 8
 
 
 async def test_a_reply_without_json_says_what_the_agent_said_and_how_to_get_json() -> None:
@@ -97,13 +101,12 @@ async def test_a_reply_without_json_says_what_the_agent_said_and_how_to_get_json
     with pytest.raises(RunError) as e:
         await box.executor().run(wiring, {TASK: "go"})
     assert "'looks fine to me'" in str(e.value) and "`output`" in str(e.value)
-    fix = e.value.payload()["error"]["fix"]
+    fix = matrix.error_envelope(e.value)["error"]["fix"]
     assert "one JSON document" in fix and "by_agent" in fix and "drop `output`" in fix
 
 
 async def test_a_reply_that_is_not_a_valid_row_of_the_output_kind_breaks_the_contract() -> None:
-    box = container(reply='{"verdict": 3}')
-    box.registry.register_payload(REVIEW, Review)
+    box = container(reply='{"verdict": 3}', schema=True)
     wiring = box.wire(
         [{"name": "rev", "type": AGENT_STEP, "config": {"agent": "reviewer", "output": REVIEW}}],
         inputs=[TASK],
@@ -229,11 +232,13 @@ def test_a_runtime_refuses_a_definition_at_binding() -> None:
 
 
 def _registry_with(cls: type) -> Any:
-    from matrix import default_registry
-    from matrix.domain.registry import Registry
+    from gnx.registry import Registry
+
+    from matrix.domain.points import declare_points
 
     base = default_registry(discover=False)
     registry = Registry()
+    declare_points(registry)
     for e in base.entries():
         build = (lambda c, _cls=cls: _cls(c)) if e.type_url.endswith("runtime.mock") else e.build
         registry.register(e.point, e.type_url, build, config=e.config, needs=e.needs)
@@ -257,7 +262,7 @@ def test_runtime_failures_carry_whose_problem_they_are(
 ) -> None:
     error = AgentRuntimeError("x", reason=reason)
     assert (error.kind, error.retryable) == (kind, retryable)
-    assert error.payload()["error"]["details"]["reason"] == reason
+    assert matrix.error_envelope(error)["error"]["details"]["reason"] == reason
 
 
 async def test_an_agent_called_by_a_component_reports_as_its_child() -> None:
@@ -339,7 +344,7 @@ async def test_the_offline_agent_runtime_says_its_session_completed() -> None:
 
 def test_an_unknown_reason_is_a_failure_not_a_crash() -> None:
     error = AgentRuntimeError("quota exhausted", reason="quota")
-    assert (error.kind, error.exit_code, error.retryable) == ("component", 8, False)
+    assert (error.kind, matrix.exit_code(error), error.retryable) == ("component", 8, False)
 
 
 @pytest.mark.parametrize(

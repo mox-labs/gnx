@@ -1,0 +1,26 @@
+{
+ "hypothesis": "6.177.1",
+ "tests": [
+  {
+   "id": "test_prop.py::test_keeps_first_seen_order",
+   "property": true
+  }
+ ],
+ "examples": false,
+ "outcome": "failed",
+ "error": "AssertionError",
+ "message": "assert ([0, 1, 2] == [0, 2, 1]\n  \n  At index 1 diff: 1 != 2\n  Use -v to get more diff or 7 < 7)\n +  where 7 = len([0, 0, 0, 0, 0, 2, ...])",
+ "tried": 124,
+ "failing": [
+  {
+   "input": "test_keeps_first_seen_order(\n    xs=[0, 0, 0, 0, 0, 2, 1],\n)",
+   "failure": "AssertionError at /tree/test_prop.py:10",
+   "decorator": "@reproduce_failure('6.177.1', b'AXicY3RkYERBTIyOjAwAFdEB0g==')"
+  }
+ ],
+ "last_failing": {
+  "input": "test_keeps_first_seen_order(\n    xs=[0, 0, 0, 0, 0, 2, 1],\n)",
+  "failure": "AssertionError at /tree/test_prop.py:10",
+  "decorator": "@reproduce_failure('6.177.1', b'AXicY3RkYERBTIyOjAwAFdEB0g==')"
+ }
+}

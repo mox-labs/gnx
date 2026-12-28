@@ -117,8 +117,8 @@ from recon.core.domain.archives import (
 from recon.core.domain.capture import CAPTURE_LOG_NAME
 from recon.core.domain.changes import CHANGES_SUFFIX
 from recon.core.domain.errors import NotFoundError, QueryError, ReconError, UsageError
+from recon.core.domain.models import DEFAULT_RECORDS_TYPE_URL
 from recon.core.domain.stream import window_index
-from recon.core.domain.type_url import DEFAULT_RECORDS_TYPE_URL
 
 if TYPE_CHECKING:
     from collections.abc import Generator, Iterable, Iterator, Mapping, Sequence

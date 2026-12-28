@@ -1,5 +1,15 @@
 # Changelog — hardline
 
+## 0.5.0 — 2026-12-24
+
+### Changed
+
+- **`hardline.Problem` is `gnx.problems.Problem`**, the one record every component shares, and
+  `HardlineError` is a `gnx.errors.GnxError`. In `--json`, a problem with no `fix` or no `source` says
+  `""` where it said `null`.
+- hardline depends on gnx, for these and for the registry its payload schema is registered in. The
+  `hardline.backends` group is as it was.
+
 ## 0.4.1 — 2026-12-20
 
 - hardline registers its payload type at `gnx.extensions`, the new name of matrix's

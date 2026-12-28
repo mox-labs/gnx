@@ -2,11 +2,11 @@
 
 ``pyproject.toml`` declares one ``[project.entry-points."gnx.extensions"]`` line per point
 it registers at, named ``matrix.<point>``, each naming :func:`register`, so
-:func:`~matrix.composition.container.load_extensions` finds the built-ins exactly as it finds a
-third party's: one discovery path, no special case. A runtime's or an observer's
-dependencies are imported only when an entry is built, so registering costs nothing, and an
-install that lacks one fails when it is used, saying how to repair it. The one exception is
-hardline's types, imported to register the schema of what its runtime records of a failed call
+:func:`gnx.extensions.load_extensions` finds the built-ins exactly as it finds a third
+party's: one discovery path, no special case. A runtime's or an observer's dependencies are
+imported only when an entry is built, so registering costs nothing, and an install that lacks
+one fails when it is used, saying how to repair it. The one exception is hardline's types,
+imported to register the schema of what its runtime records of a failed call
 (:func:`_hardline_provenance`).
 """
 
@@ -14,7 +14,10 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
-from pydantic import BaseModel, ConfigDict, Field
+from gnx.config import Config
+from gnx.installed import distribution_of
+from gnx.type_urls import type_url
+from pydantic import BaseModel, Field
 
 from matrix.adapters._out.observers.jsonl import JsonlObserver, JsonlObserverConfig
 from matrix.adapters._out.runtime.claude_sdk import ClaudeSdkRuntimeConfig
@@ -36,15 +39,16 @@ from matrix.domain.agent_step import AGENT_RESPONSE, AGENT_STEP, TASK, AgentStep
 from matrix.domain.component import LEDGER
 from matrix.domain.construct import LedgerEntry
 from matrix.domain.errors import SOURCE, missing_dependency
-from matrix.domain.ids import type_url
 from matrix.domain.model_call import ModelCall
 from matrix.domain.model_step import MODEL_CALL, MODEL_STEP, PROMPT, ModelStep, ModelStepConfig
 from matrix.domain.needs import model_runtime_named
+from matrix.domain.points import RuntimeSpec, declare_points
 from matrix.domain.ref import REF, Ref
-from matrix.installed import distribution_of
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
+
+    from gnx.registry import Registry
 
     from matrix.adapters._out.observers.console import ConsoleObserver
     from matrix.adapters._out.observers.otel import OtelObserver
@@ -54,7 +58,6 @@ if TYPE_CHECKING:
     from matrix.domain.needs import ModelRuntimes
     from matrix.domain.ports._out.agent_runtime import Agent
     from matrix.domain.ports._out.model_runtime import ModelRuntime
-    from matrix.domain.registry import Registry
 
 #: The registry point of each kind of runtime.
 AGENT_RUNTIME = "agent-runtime"
@@ -103,14 +106,12 @@ def _pydantic_ai(
 
 
 # Here, not beside the runtime, so that registering imports no hardline.
-class HardlineModelRuntimeConfig(BaseModel):
+class HardlineModelRuntimeConfig(Config):
     """One model call through hardline. A request's `model` on this runtime is a model name
     in the hardline registry (`models`, else hardline's own tiers: `~/.hardline/config.yaml`,
     `./hardline.yaml`, `$HARDLINE_CONFIG`); unset, `default_model`, then the registry's
     default. `max_tokens` and `temperature` are used where a request gives none, and the row's
     where neither does. Calls report tokens, not cost: bound a reply with `max_tokens`."""
-
-    model_config = ConfigDict(frozen=True, extra="forbid")
 
     #: A hardline registry section (``{default?, models: {...}}``). ``None``: hardline
     #: discovers its own tiers.
@@ -135,13 +136,13 @@ def _hardline_provenance(registry: Registry) -> None:
     own entry point. The schema holds hardline's types, so this is where hardline is imported
     before a runtime is built: only for a registry that reads payload types, and not at all
     where it cannot be imported, which building the runtime then reports."""
-    if registry.scope is not None and "payload-type" not in registry.scope:
+    if not registry.serves("payload-type"):
         return
     try:
         from matrix.adapters._out.runtime.hardline import FAILED_CALL_TYPE_URL, FailedCall
     except ImportError:
         return
-    registry.register_payload(FAILED_CALL_TYPE_URL, FailedCall)
+    registry.register("payload-type", FAILED_CALL_TYPE_URL, FailedCall)
 
 
 def store_type_url(name: str) -> str:
@@ -150,10 +151,8 @@ def store_type_url(name: str) -> str:
 
 
 # Here, not beside the observer, so that registering imports no OpenTelemetry.
-class OtelObserverConfig(BaseModel):
+class OtelObserverConfig(Config):
     """The ``otel`` observer's options. Without any, spans carry no content."""
-
-    model_config = ConfigDict(frozen=True, extra="forbid")
 
     capture_content: bool = Field(
         default=False,
@@ -206,13 +205,14 @@ def _model_step(
 
 
 def register(registry: Registry) -> None:
-    """Register matrix's runtimes, components, payload types, observers and stores."""
+    """Declare matrix's points, and register its runtimes, components, payload types,
+    observers and stores at them."""
+    declare_points(registry)
     registry.register(
         AGENT_RUNTIME,
         agent_runtime_type_url("claude-sdk"),
         _claude_sdk,
         config=ClaudeSdkRuntimeConfig,
-        capabilities=ClaudeSdkRuntimeConfig.capabilities,
         needs={"cwd"},
         summary="Claude Agent SDK sessions: tools, multiple turns, plugins, skills, subagents",
         drives=("claude-agent-sdk",),
@@ -222,7 +222,6 @@ def register(registry: Registry) -> None:
         agent_runtime_type_url("pydantic-ai"),
         _pydantic_ai,
         config=PydanticAiRuntimeConfig,
-        capabilities=PydanticAiRuntimeConfig.capabilities,
         needs={"model_runtimes"},
         summary="pydantic-ai agent sessions whose model calls are made on a matrix model "
         "runtime: tools, multiple turns, any model that runtime resolves",
@@ -235,7 +234,7 @@ def register(registry: Registry) -> None:
         config=MockAgentRuntimeConfig,
         summary="A stand-in for any agent: deterministic replies from config; offline",
         stability="stable",
-        stand_in=True,
+        declares=RuntimeSpec(stand_in=True),
     )
     registry.register(
         MODEL_RUNTIME,
@@ -243,7 +242,7 @@ def register(registry: Registry) -> None:
         MockModelRuntime,
         config=MockModelRuntimeConfig,
         summary="A stand-in for any model: deterministic replies from config; offline",
-        stand_in=True,
+        declares=RuntimeSpec(stand_in=True),
     )
     registry.register(
         MODEL_RUNTIME,
@@ -270,10 +269,13 @@ def register(registry: Registry) -> None:
         needs={"model_runtimes", "schemas"},
         summary="One model call as a component: the rows it requires rendered into its prompt",
     )
-    registry.register_payload(AGENT_RESPONSE, AgentResponse)
-    registry.register_payload(MODEL_CALL, ModelCall)
-    registry.register_payload(LEDGER, LedgerEntry)
-    registry.register_payload(REF, Ref)
+    for kind, model in (
+        (AGENT_RESPONSE, AgentResponse),
+        (MODEL_CALL, ModelCall),
+        (LEDGER, LedgerEntry),
+        (REF, Ref),
+    ):
+        registry.register("payload-type", kind, model)
     registry.register(
         "payload-type", TASK, str, summary="A task for an agent: plain text", stability="stable"
     )

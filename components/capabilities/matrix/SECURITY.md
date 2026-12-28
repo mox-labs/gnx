@@ -177,24 +177,9 @@ come from an allowlist, and content needs `capture_content`. Regression tests:
   scratch `cwd`, or a definition with `tools: []`.
 - matrix does not redact agent output. An agent that reads a secret and prints it puts that
   secret in an `AgentResponse`, which is recorded as a row and written to the run's store.
-- Entry-point discovery (`gnx.extensions`) imports every installed extension at
-  composition. Installing a package is trusting it.
-- An extension's origin, which owns its namespace, is its top-level package, accepted only
-  when the installed metadata shows the declaring distribution alone installs that package.
-  The check is bound to the file an import of the package would run: the declaring
-  distribution's record must list that file, directly where the distribution is installed, or
-  its plain `.pth` must list the directory holding it. It stops one installed package from
-  registering under another's name by pointing its entry point into it, by recording other
-  files under its name, or by shadowing it from a nested directory. A package whose name is not lowercase is refused, since its
-  origin would be another package's, and the declaring distribution is matched by its name
-  as its metadata spells it. It does not make an installed package safe, and three things
-  remain. A distribution that records the very file
-  another installed (it overwrote it, or says it did) leaves that package with two installers,
-  and its extensions refused: a denial, not a takeover. A distribution whose plain `.pth`
-  lists a directory holding a copy of an editable package, ahead of the real one on the path,
-  is taken for that package's installer, because its copy is what every import in the process
-  already runs. And an import hook (`sys.meta_path`) can answer for any name; the check reads
-  what the import system reports and does not look behind it.
+- Entry-point discovery (`gnx.extensions`) imports, at composition, every installed extension that
+  declares one of matrix's points. Installing a package is trusting it. What gnx checks before it
+  imports one, and what it does not, is [gnx's SECURITY.md](../gnx/SECURITY.md), boundary 5.
 
 ## Reporting
 

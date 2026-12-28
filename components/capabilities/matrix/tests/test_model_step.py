@@ -7,14 +7,15 @@ from contextlib import nullcontext
 from typing import Any
 
 import pytest
+from gnx.errors import ConfigError, NotFoundError
 from pydantic import BaseModel
 
+import matrix
 from matrix import (
     MODEL_CALL,
     MODEL_STEP,
     PROMPT,
     CompilationError,
-    ConfigError,
     Event,
     Inputs,
     MatrixConfig,
@@ -23,7 +24,6 @@ from matrix import (
     ModelRuntimeError,
     ModelStep,
     ModelStepConfig,
-    NotFoundError,
     RecordingObserver,
     RunContext,
     RunError,
@@ -41,12 +41,15 @@ class Rating(BaseModel):
     score: int
 
 
-def container(reply: str = '{"score": 4}', **more: Any) -> Any:
+def container(reply: str = '{"score": 4}', *, schema: bool = False, **more: Any) -> Any:
+    registry = default_registry(discover=False)
+    if schema:
+        registry.register("payload-type", RATING, Rating)
     return compose(
         MatrixConfig.model_validate(
             {"model_runtimes": {"m": {"type": "mock", "default": reply}}, **more}
         ),
-        registry=default_registry(discover=False),
+        registry=registry,
     )
 
 
@@ -70,8 +73,7 @@ async def test_a_model_step_renders_its_prompt_and_records_the_call() -> None:
 
 
 async def test_an_output_with_a_registered_schema_is_asked_for_as_that_structure() -> None:
-    box = container()
-    box.registry.register_payload(RATING, Rating)
+    box = container(schema=True)
     wiring = box.wire(_step({"model": "judge", "output": RATING}), inputs=[PROMPT])
     run = await box.executor().run(wiring, {PROMPT: "rate it"})
     assert run.rows(RATING) == (Rating(score=4),)
@@ -114,7 +116,7 @@ def test_a_model_or_a_structure_the_runtime_refuses_is_refused_when_the_step_is_
     with an ``output`` schema, that the runtime can give that structure on the model."""
     registry = default_registry(discover=False)
     registry.register("model-runtime", "acme.v1.model-runtime.named", _Named)
-    registry.register_payload(RATING, Rating)
+    registry.register("payload-type", RATING, Rating)
     box = compose(
         MatrixConfig.model_validate(
             {"model_runtimes": {"fast": {"type": "acme.v1.model-runtime.named"}}}
@@ -130,7 +132,7 @@ def test_a_model_or_a_structure_the_runtime_refuses_is_refused_when_the_step_is_
             box.wire(step, inputs=[PROMPT])
         (found,) = e.value.problems
         assert found.path == "components.rate.config" and said in found.message
-        assert e.value.exit_code == 3
+        assert matrix.exit_code(e.value) == 3
     ok = [{"name": "rate", "type": MODEL_STEP, "config": {"runtime": "fast", "model": "q"}}]
     box.wire(ok, inputs=[PROMPT])
 
@@ -226,7 +228,7 @@ def test_the_mock_model_runtime_is_a_stand_in() -> None:
     ``test_hardline_model_runtime.py``'s.)"""
     box = container()
     box.wire(_step({}), inputs=[PROMPT])
-    assert box.registry.entry("model-runtime", "matrix.v1.model-runtime.mock").stand_in
+    assert matrix.stands_in(box.registry.entry("model-runtime", "matrix.v1.model-runtime.mock"))
 
 
 def test_a_model_step_s_fingerprint_follows_its_runtime_s_config() -> None:

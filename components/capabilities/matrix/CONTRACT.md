@@ -29,10 +29,9 @@ provides and does its work; matrix decides when, keeps what it hands over, and s
 | `Context` | a protocol: what `run` may ask of its run. `run_id`, `component`, `deadline`, `stopping`, `provide(kind, row, /, *, sessions=None)`, `defer(release)`, `emit(name, /, **fields)`, `measure(name, value, /, *, unit="", kind="gauge", **attrs)`, `span(name, /, **fields)`, `attributed()` |
 | `Inputs` | the rows of each required kind, a read-only mapping of kind to a tuple of rows; `one(kind)` |
 | `Attribution` | what `attributed()` gives: `sessions()`, the session rows the block made |
-| kinds | `<namespace>.v<N>.<name>`, checked by `check_type_url`; each kind has exactly one provider, or is a run input |
-| `Registry.register` | `(point, type_url, build, *, config=None, needs=(), summary="", stability="beta", stand_in=False, drives=(), capabilities=None)`; `capabilities` only for an agent runtime with a config |
-| `Registry.register_payload` | `(type_url, model, summary="")`: the schema rows of a kind validate against |
-| `gnx.extensions` | the entry-point group: an entry point's name is its extension's top-level package, a dot, and a point it registers at or declares (`acme.component`, `acme.ix.sensor`), and its value the extension's `register(registry) -> None`; one line per point, all naming one `register`. A session loads only the extensions that declare a point it reads. An extension's origin is that package (normalized: `ix-cosmic-ray`), accepted only when the distribution declaring the entry point alone installs it: its installed record lists the file Python imports as the package, or, editable, its `.pth` lists the directory holding it; any other is refused unimported and listed among the failures under the origin `distribution:<name>` |
+| kinds | `<namespace>.v<N>.<name>`, checked by `gnx.type_urls.check_type_url`; each kind has exactly one provider, or is a run input |
+| `gnx.registry` | the registry a component's `register(registry)` is handed: gnx's, promised in [gnx's CONTRACT.md](../gnx/CONTRACT.md), its `register` signature pinned here too. A component registers at `component`; the schema a kind's rows validate against, a pydantic model, at `payload-type` |
+| `gnx.extensions` | the entry-point group a component is found through: an entry point's name is its extension's top-level package, a dot, and a point it registers at or declares (`acme.component`), and its value the extension's `register(registry) -> None`; one line per point. How an extension is found, what makes a package its origin and what is quarantined are gnx's, in the same file |
 | `NEEDS` | the shared needs, each a `Need` with its type, all stable: `agents`, `model_runtimes`, `schemas`, `cwd`, `name`. `model_runtimes` is a `ModelRuntimes`, a read-only mapping of each model runtime by name with `type_url(name)` and `drives(name)`, what each was built as, which a session row made on it names; a host that hands it itself hands one. An agent runtime that declares `model_runtimes` makes its sessions' model calls on them |
 | the stop protocol | `ctx.stopping` is set; the component has `grace_s` to return; then it is cancelled. Every `ctx.defer` release is called once at the end of the run, last first |
 | `ContractError` | what breaking the contract raises (kind `contract`) |
@@ -43,7 +42,7 @@ refuses. It is public, not part of the contract: annotate against `Context`.
 
 **Defaults.** A row's ledger entry names every session the component ran that no row it
 handed over has named yet; `provide(..., sessions=...)` names exactly those given. A
-registration is `stability="beta"`, `stand_in=False`, with no needs. `measure` records a
+registration is `stability="beta"`, with no needs. `measure` records a
 `gauge` without a unit.
 
 **Failure behaviour.**
@@ -58,9 +57,9 @@ registration is `stability="beta"`, `stand_in=False`, with no needs. `measure` r
 - After the component has ended, every context call is ignored, and the first is reported as
   `matrix.component.late`.
 - A registration at an undeclared point, under an invalid type URL, or of a class that does
-  not keep its point's port, or a registration or declaration at a point the extension's entry
-  points do not name: `ConfigError`. A build that names a need nobody supplied:
-  `ConfigError` naming it. An extension whose `register` raises is quarantined whole.
+  not keep its point's port, or one after `compose` closed the registry: `ConfigError`. A build
+  that names a need nobody supplied: `ConfigError` naming it. An extension whose `register`
+  raises is quarantined whole.
 - A `compose(context=...)` key that names one of matrix's needs other than `cwd`:
   `ConfigError`, since composition supplies those.
 
@@ -77,15 +76,13 @@ when it registers and when it is built.
 | `ModelRuntime` | who makes a model call (which provider, endpoint, retries, fallbacks) | `check(model, *, uses=frozenset())`, `async call(request)` |
 | `ConstructStore`, `RunWriter` | where a run's record is kept, and in what form | `open`, `load`, `describe`, `runs`; `append`, `finish` |
 | `Observer` | what is done with a run's events | `on_event(event)` |
-| `DocumentSource` | where documents are read from, and their formats | `document`, `documents`, `beside` |
 
 Each port module states its failure behaviour: an agent session ends in a response whose
 `stop` says why, or an `AgentRuntimeError` with a `reason`; a model call ends in a `ModelCall`,
 or a `ModelRuntimeError` with a `reason`, and a part of the request the runtime cannot carry
 is refused (`incapable`), never dropped; a store's missing run is a
 `NotFoundError` and anything it cannot keep a `StoreError`; an observer that raises is logged
-and skipped, and cannot stall a run; a document that cannot be read is a `Document` with its
-`problem`, a location that cannot be read at all a `ConfigError`.
+and skipped, and cannot stall a run.
 
 **Optional members.** What only some implementations do is a protocol of its own, checked
 with `isinstance` where it is read. The rule each meets: its absence has a stated meaning that
@@ -97,18 +94,19 @@ required member, a registration field or a port of its own.
 | `SupportsWarnings` | agent and model runtimes | no warnings shown |
 | `SupportsResolved` | agent and model runtimes | the reuse fingerprint is the config and needs alone |
 | `SupportsAclose` | agent and model runtimes | nothing to close |
+| `SupportsCapabilities` | an agent runtime's config type | the runtime says nothing of its sessions, and a caller assumes nothing |
 | `SupportsEvents` | a store's writer | the run keeps no events |
 | `SupportsLocation` | a store | located by the run id |
 | `SupportsDamaged` | a store | nothing reported skipped |
 | `SupportsAround` | an observer | it sees spans through the queue alone |
 | `SupportsClose` | an observer | nothing to close |
 
-**Facts about a type are declared when it registers**: `stand_in`, `drives`, and an agent
-runtime's `capabilities`, a pure function of its validated config giving
-`AgentCapabilities`, which `Entry.capabilities(config)` asks without building the runtime.
-`AgentCapabilities` is the agent-runtime point's own extension; its skill fields are Claude
-Code's mechanics, and a runtime without skills answers `False` or None. `capabilities` at
-another point, or without a config, is a `ConfigError`.
+**Facts about a type are declared when it registers**, as data: what it `drives`, and for a
+runtime `declares=RuntimeSpec(stand_in=...)`, whether it stands in for the real thing. What an
+agent runtime's sessions do depends on its config, so its config type says it: `capabilities()`
+returns `AgentCapabilities`, which `agent_capabilities(entry, config)` asks without building the
+runtime. `AgentCapabilities` is the agent-runtime point's own extension; its skill fields are Claude
+Code's mechanics, and a runtime without skills answers `False` or None.
 
 **Nothing is read by name.** Who counts an agent session's tokens is composition's to know:
 an agent runtime that declares the need `model_runtimes` makes its calls on them, and matrix
@@ -147,7 +145,7 @@ else at the request that carries it, before anything is sent.
 **The typed provenance slot.** What only one runtime knows of a call is a document keyed by a
 type URL of its own (`hardline.v1.call`), never a column of `ModelCall` or `Session`: a new
 fact a runtime records grows its own document, not matrix's record. The runtime's package
-registers the document's schema (`register_payload`), and matrix validates against it.
+registers the document's schema at `payload-type`, and matrix validates against it.
 
 ## The hardline model runtime: `matrix.v1.model-runtime.hardline`
 
@@ -223,14 +221,12 @@ suite for its port and learns whether it keeps it, without reading matrix.
 
 **Members.** `AgentRuntimeConformance` (define `runtime()`), `ModelRuntimeConformance`
 (`runtime()`; `model`, `prompt`, `unknown` say what it is asked), `ConstructStoreConformance`
-(`store()`, empty), `ObserverConformance` (`observer()`), `DocumentSourceConformance`
-(`source()`, `present()`, `absent()`), `ContextConformance` (`async within(check)`),
+(`store()`, empty), `ObserverConformance` (`observer()`), `ContextConformance` (`async within(check)`),
 `ComponentConformance` (`component()`, and `inputs()` when it requires kinds). Each is a mixin
 of synchronous tests: subclass it in a test class, and pytest collects them.
 
 **Defaults.** An agent runtime's session is `AgentDefinition(name="conformance",
-system_prompt="Answer in one word.")` given the task `"Say hello."`; a document source is read
-as a folder with the suffixes `.yaml` and `.md`; a component is run with no inputs.
+system_prompt="Answer in one word.")` given the task `"Say hello."`; a component is run with no inputs.
 
 **Failure behaviour.** Each broken promise is an `AssertionError` saying what was promised,
 raised explicitly, so it holds under `python -O`. matrix runs each suite against each of its

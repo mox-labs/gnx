@@ -28,8 +28,8 @@ and normalizes them) or :class:`Record` (already structured: recon still extract
 and captures it), and says what else happened as :class:`PageMark`, :class:`Gap`,
 :class:`Dropped` and :class:`Truncated`.
 
-**Building.** A collector type is an entry at the ``recon.collector`` point of matrix's
-registry (``recon._matrix``), built once for each act (a survey, a stream's run, a checked dry
+**Building.** A collector type is an entry at the ``recon.collector`` point
+(``recon._registry``), built once for each act (a survey, a stream's run, a checked dry
 run) as ``build(**needs)`` with the needs its registration names (:data:`NEEDS`). The entry's
 ``config`` is the schema of the type's own keys in a collector entry: recon validates an entry's
 keys against it and hands the validated value to every member in :attr:`Run.settings`, filled
@@ -49,12 +49,14 @@ from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Final, Literal, Protocol, TypeVar, runtime_checkable
 
-from recon.core.domain.errors import Problem
+from gnx.problems import Problem
+
 from recon.core.domain.stream import Gap
 
 if TYPE_CHECKING:
     from pydantic import BaseModel
 
+    from recon.core.domain.deliverer import InstalledDeliverer
     from recon.core.domain.models import CollectorEntry, SourceEntry
     from recon.core.domain.paginate import TruncatedBy
 
@@ -421,6 +423,7 @@ class Plugins:
     source_kinds: dict[str, InstalledKind]
     converters: dict[str, InstalledConverter]
     transforms: dict[str, Transform]
+    deliverers: dict[str, InstalledDeliverer]
     broken: list[BrokenPlugin]
 
     def accepts(self, type_name: str) -> frozenset[str] | None:
@@ -448,8 +451,8 @@ def source_needed(run: Run, collects: str = "") -> list[Problem]:
         return []
     return [
         Problem(
-            "source",
-            f"a {collects or run.entry.type} collector needs a source",
+            path="source",
+            message=f"a {collects or run.entry.type} collector needs a source",
             kind="missing_key",
             fix="add a source under catalog: and name it here (or omit source: to fan out over "
             "the catalog's sources it can use)",

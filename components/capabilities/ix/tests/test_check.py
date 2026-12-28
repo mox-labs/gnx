@@ -39,8 +39,8 @@ def _check(probe: dict[str, Any], **changes: Any) -> dict[str, Any]:
         "name": "a-check",
         "question": "Does the command succeed?",
         "genre": "check",
-        "subjects": {"api": {"kind": "http", "url": "http://127.0.0.1:9"}},
-        "probes": [{"id": "run", "kind": "command", **probe}],
+        "subjects": {"api": {"type": "http", "url": "http://127.0.0.1:9"}},
+        "probes": [{"id": "run", "type": "command", **probe}],
         "primary": {"metric": "exited_ok"},
         **changes,
     }
@@ -180,8 +180,8 @@ class TestValidation:
 
     def test_a_primary_that_is_not_a_boolean_is_refused(self, vocabulary: Vocabulary) -> None:
         data = _check({"command": _python("pass")}, primary={"metric": "tests_pass_share"})
-        data["probes"] = [{"id": "ask", "kind": "prompt", "prompt": "Write f."}]
-        data["subjects"] = {"agent": {"kind": "agent-session", "runtime": "mock"}}
+        data["probes"] = [{"id": "ask", "type": "prompt", "prompt": "Write f."}]
+        data["subjects"] = {"agent": {"type": "agent-session", "runtime": "mock"}}
         found = {(p.path, p.kind) for p in examine(data, vocabulary).problems}
         assert ("primary.metric", "metric_shape") in found
 
@@ -212,12 +212,34 @@ class TestTheCommand:
         output = interaction["observations"]["output"]
         assert (output["exit_code"], output["stdout"], output["truncated"]) == (0, "ok\n", False)
 
+    def test_how_long_a_command_took_can_be_compared(self, write_experiment: Write) -> None:
+        """``timing`` reads a load probe; a command's own time is ``wall-time``'s."""
+        slow = _check(
+            {"command": _python("import time; time.sleep({nap})")},
+            name="naps",
+            genre="characterize",
+            factors={"nap": [0, 0.3]},
+            primary={"metric": "wall_time"},
+            repeats=3,
+        )
+        report = ix.run(write_experiment(slow), exploratory=True)
+        took = {
+            row.cell["nap"]: row.value
+            for row in report.analysis.estimates
+            if row.metric == "wall_time" and row.value is not None
+        }
+        assert took[0.3] - took[0] > 200  # ms
+        refused = ix.validate(
+            write_experiment({**slow, "primary": {"metric": "latency"}}, "latency")
+        )
+        assert "metric_unprovided" in {p.kind for p in refused.problems}
+
     def test_a_command_that_fails_fails_and_the_code_it_means_is_the_sensors(
         self, write_experiment: Write
     ) -> None:
         failing = {"command": _python("import sys; sys.exit(3)")}
         assert self._run(write_experiment, failing).indication == "fails"
-        report = self._run(write_experiment, failing, sensors=[{"kind": "exit-status", "code": 3}])
+        report = self._run(write_experiment, failing, sensors=[{"type": "exit-status", "code": 3}])
         assert report.indication == "holds"
 
     def test_one_that_overruns_is_the_harnesss_and_inconclusive(
@@ -248,7 +270,7 @@ class TestTheCommand:
         assert ix.run(file, exploratory=True).indication == "holds"
 
     def test_what_it_keeps_of_a_stream_is_bounded(self, write_experiment: Write) -> None:
-        from ix.adapters._out.commands import OUTPUT_LIMIT
+        from ix.adapters._out.processes import OUTPUT_LIMIT
 
         report = self._run(write_experiment, {"command": _python("print('x' * 200_000)")})
         interaction = json.loads(

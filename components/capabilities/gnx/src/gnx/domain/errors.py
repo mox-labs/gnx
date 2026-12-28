@@ -1,14 +1,15 @@
-"""What goes wrong in gnx, said in the workspace's two shared contracts.
+"""What goes wrong in a gnx command, said in the workspace's two shared contracts.
 
 A kind the capability CLIs share keeps the code ``components/capabilities/exit-codes.json``
-gives it; gnx's own kind takes a code from 10 up. A failure is one :class:`GnxError`, printed
-as the ``gnx.v1.error`` envelope of ``error-envelope.json``, with :class:`Problem` its record.
+gives it; gnx's own kind takes a code from 10 up. A failure is one :class:`CommandError`,
+printed as the ``gnx.v1.error`` envelope of ``error-envelope.json``.
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
 from typing import Any, Literal
+
+from gnx.errors import GnxError
 
 ErrorKind = Literal["unknown", "usage", "config", "conflict", "unloadable", "interrupted"]
 
@@ -47,56 +48,16 @@ EXIT_NEXT: dict[str, str] = {
 }
 
 
-@dataclass(frozen=True)
-class Problem:
-    """One thing wrong, as the envelope's problem record has it."""
-
-    path: str
-    kind: str
-    message: str
-    fix: str = ""
-    allowed: tuple[str, ...] = ()
-    got: Any = None
-    source: str | None = None
-
-    def document(self) -> dict[str, Any]:
-        return {
-            "path": self.path,
-            "kind": self.kind,
-            "message": self.message,
-            "fix": self.fix,
-            "allowed": list(self.allowed),
-            "got": self.got,
-            "source": self.source,
-        }
-
-
-@dataclass
-class GnxError(Exception):
+class CommandError(GnxError):
     """A failure of a gnx command, with the kind its exit code follows from."""
 
-    message: str
-    kind: ErrorKind = "unknown"
-    fix: str = ""
-    problems: list[Problem] = field(default_factory=list)
-    details: dict[str, Any] = field(default_factory=dict)
-
-    def __str__(self) -> str:
-        return self.message
+    def __init__(self, message: str, *, kind: ErrorKind = "unknown", **rest: Any) -> None:
+        super().__init__(message, **rest)
+        self.kind = kind
 
     @property
     def exit_code(self) -> int:
         return EXIT_CODES[self.kind]
 
     def document(self) -> dict[str, Any]:
-        return {
-            "schema": "gnx.v1.error",
-            "error": {
-                "kind": self.kind,
-                "message": self.message,
-                "fix": self.fix,
-                "complete": True,
-                "problems": [p.document() for p in self.problems],
-                "details": self.details,
-            },
-        }
+        return self.payload("gnx.v1.error")

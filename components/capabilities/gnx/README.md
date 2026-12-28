@@ -1,6 +1,7 @@
 # gnx
 
-One command line for the gnx components installed beside it, and the catalog CLI.
+What every gnx component is built on, one command line for the components installed beside it, and
+the catalog CLI.
 
 Each installed component that declares a command adds `gnx <command>`: `gnx ix ...`,
 `gnx recon ...`, and so on. `gnx <command> ...` runs exactly what the component's own
@@ -40,11 +41,20 @@ uv --project components/capabilities run gnx build           # write plugins/ an
 To install the command on its own:
 
 ```bash
-uv tool install "git+https://github.com/mox-labs/gnx@gnx-v0.3.1#subdirectory=components/capabilities/gnx"
+uv tool install "git+https://github.com/mox-labs/gnx@gnx-v0.4.0#subdirectory=components/capabilities/gnx"
 ```
 
 Installed on its own, gnx has only `list` and `build`: a component's command appears when the
 component is installed in the same environment.
+
+## As a library
+
+A component imports what it shares with the others from here: the registry its extensions come
+through (`gnx.registry`, `gnx.extensions`), type URLs (`gnx.type_urls`), documents read as typed
+config (`gnx.config`, `gnx.files`), and the form a problem and an error take (`gnx.problems`,
+`gnx.errors`). Importing them loads nothing of the command line.
+[docs/reference/library.md](docs/reference/library.md) has each with an example, and
+[CONTRACT.md](CONTRACT.md) says what is promised.
 
 ## Add a command to gnx
 

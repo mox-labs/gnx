@@ -94,11 +94,12 @@ line together cite it. Files on disk, CSV, and what happens on a second run: the
   each stdout line that is a JSON object is a record, any other line is
   `{line_number, line}`. Convert in the command (the README shows how).
 - **It does not run JavaScript.** A page is one HTTP GET, converted to markdown.
-- **It only reads.** It writes to no remote system.
-- **It does not push.** Archives are read: followed as they are written (`recon watch`),
-  or what changed is read by a subscription, or handed to a command after a survey
-  (`recon deliver`). There is no broker and no daemon; a schedule runs on the operating
-  system's own scheduler.
+- **It writes to no source.** What it sends out is what changed, and only where a
+  subscription's `deliver:` says: a program you name, or a URL.
+- **It runs no broker and no daemon.** Archives are read: followed as they are written
+  (`recon watch`), or what changed is read by a subscription, or given to a command or a
+  webhook after a survey (`recon deliver`). A schedule runs on the operating system's own
+  scheduler.
 - **It does not sandbox commands.** A `cli` collector, an MCP server's command and a
   `deliver:` command run with your permissions: never take a mission from untrusted input
   ([SECURITY.md](../../SECURITY.md)).

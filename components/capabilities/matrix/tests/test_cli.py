@@ -7,24 +7,24 @@ from pathlib import Path
 from typing import Any, get_args
 
 import pytest
+from gnx.errors import ConfigError, GnxError
+from gnx.problems import PROBLEM_KINDS, Problem
+from gnx.registry import Registry
 
+import matrix
 from matrix import (
     EXIT_CODES,
     EXITS_AS,
     AgentRuntimeError,
     ComponentError,
-    ConfigError,
     ContractError,
     ErrorKind,
     MatrixError,
-    Problem,
-    Registry,
     StoreError,
     discover_sources,
     load_config,
 )
 from matrix.adapters._in.cli import main
-from matrix.domain.problems import PROBLEM_KINDS
 
 
 def test_every_error_kind_has_an_exit_code_and_a_payload() -> None:
@@ -40,7 +40,7 @@ def test_every_error_kind_has_an_exit_code_and_a_payload() -> None:
     assert EXITS_AS == {"contract": "run_failed", "component": "run_failed"}
     assert "spend" not in get_args(ErrorKind)
     error = ConfigError("bad", fix="do this", path="a.b")
-    assert error.payload() == {
+    assert matrix.error_envelope(error) == {
         "schema": "matrix.v1.error",
         "error": {
             "kind": "config",
@@ -51,12 +51,19 @@ def test_every_error_kind_has_an_exit_code_and_a_payload() -> None:
             "details": {"path": "a.b"},
         },
     }
-    shadowing = ConfigError("bad", kind="not the kind").payload()["error"]
+    shadowing = matrix.error_envelope(ConfigError("bad", kind="not the kind"))["error"]
     assert (shadowing["kind"], shadowing["details"]) == ("config", {"kind": "not the kind"})
-    assert (error.exit_code, AgentRuntimeError("x", reason="auth").exit_code) == (3, 6)
-    assert (StoreError("x").kind, StoreError("x").exit_code) == ("store", 9)
-    assert (ContractError("x").exit_code, ComponentError("x").exit_code) == (8, 8)
-    assert isinstance(error, MatrixError) and isinstance(error, ValueError)
+    codes = {
+        error: 3,
+        AgentRuntimeError("x", reason="auth"): 6,
+        StoreError("x"): 9,
+        ContractError("x"): 8,
+        ComponentError("x"): 8,
+        GnxError("of a kind matrix does not have"): 1,
+    }
+    assert {e: matrix.exit_code(e) for e in codes} == codes
+    assert StoreError("x").kind == "store" and isinstance(StoreError("x"), MatrixError)
+    assert isinstance(error, GnxError) and isinstance(error, ValueError)
 
 
 CONTRACTS = Path(__file__).resolve().parents[2]
@@ -77,12 +84,14 @@ def test_the_envelope_is_the_agreed_shape() -> None:
     error = ConfigError(
         "bad", problems=[Problem(path="a", kind="unknown_key", message="m")], complete=False
     )
-    body = error.payload()["error"]
+    body = matrix.error_envelope(error)["error"]
     assert set(body) == set(contract["envelope"]["error"])
     assert set(body["problems"][0]) == set(contract["problem"])
     assert body["complete"] is False
     assert set(contract["problem_kinds"]) == set(PROBLEM_KINDS)
-    assert MatrixError("x").payload()["error"]["fix"]  # never null: what to do next on its kind
+    assert matrix.error_envelope(MatrixError("x"))["error"][
+        "fix"
+    ]  # never null: what to do next on its kind
 
 
 def test_shared_and_tool_tiers_in_order(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -145,7 +154,7 @@ def test_a_runtime_says_which_distribution_it_drives(capsys: pytest.CaptureFixtu
     assert drives["matrix.v1.agent-runtime.mock"] == []
     code, data, _ = _cli(capsys, "describe", "matrix.v1.agent-runtime.claude-sdk", "--json")
     assert data["entries"][0]["drives"] == ["claude-agent-sdk"]
-    registry = Registry().register("component", "acme.v1.thing", object)
+    registry = Registry().add_point("component").register("component", "acme.v1.thing", object)
     assert registry.entry("component", "acme.v1.thing").drives == ()
 
 

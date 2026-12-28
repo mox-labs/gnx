@@ -1,5 +1,64 @@
 # Changelog — gnx
 
+## 0.4.0 — 2026-12-24
+
+gnx is what every component is built on, as well as the command line composed from them. What the
+components share moved here from matrix, so a component that needs a registry no longer installs an
+agent runtime.
+
+### Added
+
+- **`gnx.registry`, `gnx.extensions`, `gnx.installed`**: the registry every component's extensions
+  come through, how installed ones are found, and which distribution installs a package. A registry
+  starts with no point: each is declared by whoever it belongs to.
+- **What an entry says of itself is typed data.** `add_point(..., declares=AcmeSpec)` names a
+  pydantic model, `register(..., declares=AcmeSpec(...))` gives one, and `must_declare=True` makes a
+  point ask every entry for it. The registry holds a declaration to its type and knows nothing of
+  what it means.
+- **`Entry.validated(config)`** is a config as the entry's own type, with nothing built: a caller
+  asks that object what the entry would do under it.
+- **`Registry.close()`.** A closed registry refuses a registration, naming the module that made it.
+- **`gnx.type_urls`**, **`gnx.config`** and **`gnx.files`** (documents read as typed config; `Config`
+  is the base of a config type, frozen and refusing an unknown key), **`gnx.problems`** and
+  **`gnx.errors`** (the one `Problem` and the one error base, `GnxError`, that every component's
+  errors derive from), and **`gnx.testing`**. Importing them loads no click, rich or YAML;
+  `gnx.files` alone loads YAML.
+- `CONTRACT.md`, and [the library reference](docs/reference/library.md).
+
+### Changed
+
+- **What the command line is written over is `gnx.commandline`**, where it was `gnx` itself:
+  `gnx.components`, `gnx.commands`, `gnx.project`, `gnx.skill` and the rest are there, and `import
+  gnx` loads none of them.
+- **A gnx command's failure is a `CommandError`**, over `GnxError`. A problem's `source` is `""` in
+  `--json` where it was `null`.
+- **An extension waiting on a point is retried until nothing more loads**, where it was retried
+  once: the point's owner may itself be waiting for another's.
+- **A `config` type registered must refuse an unknown key** (`extra="forbid"`, as `gnx.config.Config`
+  does): one that does not is refused, whichever host loads it.
+- **A point the host declares itself is the host's.** An extension that declares it is refused, where
+  it took the point, with a port of its own; a host leaves a component's points to that component.
+- `gnx --version` and `gnx.__version__` read the distribution that installs gnx as every component
+  does, and say `0+unknown` when none does.
+
+### Fixed
+
+In what moved from matrix 0.12:
+
+- **A badly installed extension is said by every session**: one whose entry points cannot be read, or
+  are named with no point, was left out unsaid by a registry with a scope, which every tool's is.
+- **An entry never stays at a point that is gone.** When an extension was quarantined for taking
+  another's name, what others had registered at its points stayed (building it was a `KeyError`), and
+  what was registered at a point its owner took back was never held to the owner's port. The rest now
+  load again without it.
+- **A port may have attributes.** One with a property or an annotated attribute refused every class.
+- **A config section that is no mapping is a problem**: `acme: []`, `false`, `0` and `''` were read as
+  no settings, and one in a later file could end in a `TypeError`. A section with nothing under it
+  (`acme:`) no longer undoes what an earlier file set.
+- **A key written twice in a YAML mapping, and `body:` in a markdown file's frontmatter, are
+  problems.** The last one won, and the text after the frontmatter took the place of `body:`.
+- `Registry.add_point` declares no point outside the registry's scope.
+
 ## 0.3.1 — 2026-12-18
 
 ### Changed

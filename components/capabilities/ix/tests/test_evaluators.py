@@ -18,6 +18,7 @@ from typing import TYPE_CHECKING, Any
 import matrix
 import pytest
 import yaml
+from ix_fakes import made
 from matrix.adapters._out.observers.otel import OtelObserver
 from matrix.testing import AgentRuntimeConformance
 from opentelemetry import trace
@@ -30,16 +31,19 @@ from pydantic_ai.models.test import TestModel
 from pydantic_evals.evaluators import llm_as_a_judge
 from pydantic_evals.otel import _context_in_memory_span_exporter as capture
 
-import ix
-from ix.adapters._out.evaluators import KIND, EvaluatorSensor, NoSpansError
+from ix.adapters._out.evaluators import WATCHED, EvaluatorConfig, NoSpansError
 from ix.composition import Root
 from ix.composition.entry_point import register
 from ix.composition.settings import IxSettings
+from ix.domain.ports import StoodIn
 from ix.domain.run import Interaction, Target
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
+    from gnx.registry import Registry
+
+    import ix
     from ix.domain.ports import Sensed
 
 SCRIPTED = "acme.v1.agent-runtime.scripted"
@@ -76,8 +80,9 @@ class _Gives:
         return self.given
 
 
-def _sensor(judge_models: Any = None) -> EvaluatorSensor:
-    return EvaluatorSensor(_Runtimes(), judge_models or _Refused())  # type: ignore[arg-type]
+def _sensor(options: Mapping[str, Any], judge_models: Any = None) -> Any:
+    needs = {"runtimes": _Runtimes(), "judge_models": judge_models or _Refused()}
+    return made("sensor", "evaluator", options, **needs)
 
 
 def _trial(text: str, *, prompt: str = "What is 2 + 2?", watched: Any = None) -> Interaction:
@@ -89,7 +94,7 @@ def _trial(text: str, *, prompt: str = "What is 2 + 2?", watched: Any = None) ->
         started_ns=0,
         duration_ns=3_000_000_000,
         observations={"response": {"prompt": prompt, "text": text}},
-        watched={} if watched is None else {KIND: watched},
+        watched={} if watched is None else {WATCHED: watched},
     )
 
 
@@ -100,8 +105,7 @@ async def _read(
     *,
     judge_models: Any = None,
 ) -> Sensed:
-    sensed = await _sensor(judge_models).sense(interaction, truth=truth or {}, options=options)
-    assert not isinstance(sensed, dict)
+    sensed: Sensed = await _sensor(options, judge_models).sense(interaction, truth=truth or {})
     return sensed
 
 
@@ -166,7 +170,8 @@ async def _watched_run(
     agent = matrix.BoundAgent(
         matrix.AgentDefinition(name="coder"), Scripted(), observers=[observer]
     )
-    async with _sensor().watch(Target(subject="agent"), {}) as seen:
+    seen: dict[str, Any]
+    async with _sensor(_agentic("ToolCorrectness")).watch(Target(subject="agent")) as seen:
         if run:
             await agent.run("Fix main.")
     return seen
@@ -396,15 +401,13 @@ class TestTheJudgesModel:
             await _read({"evaluator": "GEval", "arguments": steps}, _trial("4"))
 
     def test_the_stand_in_puts_a_judge_on_mock_and_leaves_the_rest(self) -> None:
-        sensor = _sensor()
         judge = {"evaluator": "LLMJudge", "arguments": {"rubric": "r"},
                  "model_runtime": HARDLINE, "runtime_options": {"x": 1}}  # fmt: skip
-        stood = sensor.stand_in(judge)
-        assert stood.options == {"evaluator": "LLMJudge", "arguments": {"rubric": "r"},
-                                 "model_runtime": "mock"}  # fmt: skip
+        stood = _sensor(judge).stand_in()
+        assert stood.options == {"model_runtime": "mock"}
+        assert stood.without == ("runtime_options",)
         assert "TestModel" in stood.notes[0]
-        plain = _agentic("Equals", value="4")
-        assert sensor.stand_in(plain).options == plain and sensor.stand_in(plain).notes == ()
+        assert _sensor(_agentic("Equals", value="4")).stand_in() == StoodIn()
 
 
 # --- through validate, plan and run -------------------------------------------------------
@@ -426,7 +429,7 @@ class Oneshot:
         return matrix.ModelCall(text="4", name="one-1", model="one-1")
 
 
-def _registry(provider: TracerProvider | None = None) -> matrix.Registry:
+def _registry(provider: TracerProvider | None = None) -> Registry:
     """ix's adapters, matrix's built-ins, the scripted agent runtime, a model runtime that
     is no stand-in, and an ``otel`` observer on the test's provider, with content."""
     registry = matrix.default_registry(discover=False)
@@ -449,18 +452,18 @@ def _experiment(tmp_path: Path, **changes: Any) -> Path:
         "name": "fixes-main",
         "question": "Does the agent read the code before it fixes it?",
         "genre": "evaluate",
-        "subjects": {"agent": {"kind": "agent-session", "runtime": SCRIPTED}},
+        "subjects": {"agent": {"type": "agent-session", "runtime": SCRIPTED}},
         "probes": [
             {
                 "id": "fix",
-                "kind": "prompt",
+                "type": "prompt",
                 "prompt": "Fix main.",
                 "truth": {"expected_output": "Fixed: main now returns 0."},
             },
         ],  # fmt: skip
         "sensors": [
             {
-                "kind": "evaluator",
+                "type": "evaluator",
                 "evaluator": "ToolCorrectness",
                 "arguments": {"expected_tools": ["Read", "Grep", "Read"]},
             },
@@ -515,7 +518,7 @@ class TestValidate:
     def test_what_the_evaluator_would_refuse_is_a_problem(
         self, sensor: dict[str, Any], found: list[tuple[str, str]], tmp_path: Path
     ) -> None:
-        lab = _experiment(tmp_path, sensors=[{"kind": "evaluator", **sensor}])
+        lab = _experiment(tmp_path, sensors=[{"type": "evaluator", **sensor}])
         assert sorted(_problems(Root(registry=_registry(), settings=_settings()), lab)) == sorted(
             found
         )
@@ -525,9 +528,9 @@ class TestValidate:
     ) -> None:
         lab = _experiment(tmp_path, primary={"metric": "text_matched"},
                           metrics=["judged_eval_passed"],
-                          sensors=[{"kind": "evaluator", "evaluator": "Equals",
+                          sensors=[{"type": "evaluator", "evaluator": "Equals",
                                     "arguments": {"value": "4"}},
-                                   {"kind": "text-match", "contains": "Fixed"}])  # fmt: skip
+                                   {"type": "text-match", "contains": "Fixed"}])  # fmt: skip
         problems = Root(registry=_registry(), settings=_settings()).validate(lab).problems
         (wrong,) = [p for p in problems if p.kind == "metric_unprovided"]
         assert wrong.got == "judged_eval_passed" and "eval_passed" in wrong.fix
@@ -536,7 +539,7 @@ class TestValidate:
         """Review (ixian): a time read through ``eval_passed`` hid that the reading is
         contended. ``eval_passed`` from a MaxDuration entry is refused, its fix naming
         ``eval_duration_passed``; that one from any other evaluator is refused too."""
-        timed = {"kind": "evaluator", "evaluator": "MaxDuration", "arguments": {"seconds": 60}}
+        timed = {"type": "evaluator", "evaluator": "MaxDuration", "arguments": {"seconds": 60}}
         root = Root(registry=_registry(), settings=_settings())
         problems = root.validate(_experiment(tmp_path, sensors=[timed])).problems
         (wrong,) = [p for p in problems if p.kind == "metric_unprovided"]
@@ -544,13 +547,13 @@ class TestValidate:
         assert "eval_duration_passed" in wrong.fix
         passed = _experiment(tmp_path, sensors=[timed], primary={"metric": "eval_duration_passed"})
         assert root.validate(passed).problems == ()
-        equals = {"kind": "evaluator", "evaluator": "Equals", "arguments": {"value": "4"}}
+        equals = {"type": "evaluator", "evaluator": "Equals", "arguments": {"value": "4"}}
         other = _experiment(tmp_path, sensors=[equals], primary={"metric": "eval_duration_passed"})
         (wrong,) = [p for p in root.validate(other).problems if p.kind == "metric_unprovided"]
         assert wrong.got == "eval_duration_passed" and "eval_passed" in wrong.fix
 
     def test_a_decision_on_max_duration_is_refused_trials_in_flight(self, tmp_path: Path) -> None:
-        timed = {"kind": "evaluator", "evaluator": "MaxDuration", "arguments": {"seconds": 60}}
+        timed = {"type": "evaluator", "evaluator": "MaxDuration", "arguments": {"seconds": 60}}
         lab = _experiment(
             tmp_path, sensors=[timed], primary={"metric": "eval_duration_passed"},
             trials_in_flight=2,
@@ -582,11 +585,11 @@ def _judged_by_a_hardline_row(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -
         tmp_path,
         primary={"metric": "text_matched"},
         metrics=["judged_eval_passed"],
-        sensors=[{"kind": "evaluator", "evaluator": "LLMJudge",
+        sensors=[{"type": "evaluator", "evaluator": "LLMJudge",
                   "arguments": {"rubric": "Says it fixed main."},
                   "model_runtime": HARDLINE, "model": "grader",
                   "runtime_options": {"models": {"models": {"grader": row}}}},
-                 {"kind": "text-match", "contains": "Fixed"}],
+                 {"type": "text-match", "contains": "Fixed"}],
     )  # fmt: skip
     return Root(registry=_registry(), settings=_settings()), lab
 
@@ -651,10 +654,10 @@ class TestPlanAndRun:
             tmp_path,
             primary={"metric": "text_matched"},
             metrics=["judged_eval_passed"],
-            sensors=[{"kind": "evaluator", "evaluator": "LLMJudge",
+            sensors=[{"type": "evaluator", "evaluator": "LLMJudge",
                       "arguments": {"rubric": "Says it fixed main."},
                       "model_runtime": ONESHOT},
-                     {"kind": "text-match", "contains": "Fixed"}],
+                     {"type": "text-match", "contains": "Fixed"}],
         )  # fmt: skip
         plan = Root(registry=_registry(), settings=_settings()).plan(lab)
         (judge,) = [r for r in plan.requirements if "LLMJudge" in r.need]
@@ -680,7 +683,7 @@ class TestPlanAndRun:
             json.loads(line)
             for line in Path(report.tables["ix.v1.interaction"]).read_text().splitlines()
         ]
-        watched = interactions[0]["watched"][KIND]
+        watched = interactions[0]["watched"][WATCHED]
         assert watched["duration_s"] > 0
         # Each trial's spans are its own: one session, not every session so far.
         assert sum(s["name"].startswith("invoke_agent") for s in watched["spans"]) == 1
@@ -742,11 +745,11 @@ class TestPlanAndRun:
         named = {"runtime_options": {"models": {"models": rows}}}
         lab = _experiment(
             tmp_path,
-            subjects={"agent": {"kind": "model-call", "runtime": HARDLINE,
+            subjects={"agent": {"type": "model-call", "runtime": HARDLINE,
                                 "model": "answerer", **named}},
-            sensors=[{"kind": "evaluator", "evaluator": "MaxModelRequests",
+            sensors=[{"type": "evaluator", "evaluator": "MaxModelRequests",
                       "arguments": {"max_requests": 1}},
-                     {"kind": "judge", "rubric": "Says it fixed main.",
+                     {"type": "judge", "rubric": "Says it fixed main.",
                       "model_runtime": HARDLINE, "model": "grader", **named}],
             metrics=["judged_score"],
         )  # fmt: skip
@@ -761,7 +764,7 @@ class TestPlanAndRun:
         judged = [r for r in readings if r["metric"] == "judged_score"]
         assert len(judged) == 5 and all(r["value"] == 0.9 for r in judged)
         for interaction in _rows(report, "ix.v1.interaction"):
-            spans = interaction["watched"][KIND]["spans"]
+            spans = interaction["watched"][WATCHED]["spans"]
             rows_called = {s["attributes"].get("hardline.row") for s in spans} - {None}
             assert rows_called == {"answerer"}
             (call,) = [s for s in spans if s["name"] == "matrix.model"]
@@ -791,13 +794,13 @@ class TestPlanAndRun:
         monkeypatch.setattr(llm_as_a_judge, "_default_model", FunctionModel(refuse))
         lab = _experiment(
             tmp_path,
-            subjects={"agent": {"kind": "agent-session", "runtime": "claude-sdk"}},
+            subjects={"agent": {"type": "agent-session", "runtime": "claude-sdk"}},
             primary={"metric": "text_matched"},
             metrics=["judged_eval_passed"],
-            sensors=[{"kind": "evaluator", "evaluator": "LLMJudge",
+            sensors=[{"type": "evaluator", "evaluator": "LLMJudge",
                       "arguments": {"rubric": "Says it fixed main."},
                       "model_runtime": HARDLINE, "model": "judge"},
-                     {"kind": "text-match", "contains": "Fixed"}],
+                     {"type": "text-match", "contains": "Fixed"}],
         )  # fmt: skip
         report = Root(settings=_settings()).run(lab, dry_run=True)
         assert report.dry_run and report.exit_code == 0
@@ -810,12 +813,12 @@ class TestPlanAndRun:
         assert judged and all(r["failure"] is None for r in judged)
 
 
-def test_ix_starts_and_lists_its_kinds_without_pydantic_evals() -> None:
+def test_ix_starts_and_lists_its_types_without_pydantic_evals() -> None:
     """pydantic-evals and pydantic-ai are imported inside the adapter, when a reading needs
-    them: building every adapter, as ``ix kinds`` does, imports neither."""
+    them: listing every type, as ``ix types`` does, imports neither."""
     code = (
         "import sys, ix\n"
-        "ix.kinds()\n"
+        "ix.types()\n"
         "print(sorted(m for m in sys.modules if m.split('.')[0] in "
         "{'pydantic_evals', 'pydantic_ai'}))\n"
     )
@@ -824,14 +827,10 @@ def test_ix_starts_and_lists_its_kinds_without_pydantic_evals() -> None:
     assert result.stdout.strip() == "[]"
 
 
-def test_the_kind_says_what_a_judge_sends() -> None:
-    """The kind's own words: the judge's model is never the library's default."""
-    kind = ix.kinds().get("sensor", "evaluator")
-    assert kind is not None
-    assert (
-        "pydantic-evals' own default model is never used"
-        in kind.options["model_runtime"].description
-    )
+def test_its_options_say_what_a_judge_sends() -> None:
+    """In the config's own words: the judge's model is never the library's default."""
+    said = EvaluatorConfig.model_fields["model_runtime"].description
+    assert "pydantic-evals' own default model is never used" in (said or "")
 
 
 def test_the_evaluators_said_to_read_no_span_never_reach_for_one() -> None:
@@ -845,8 +844,8 @@ def test_the_evaluators_said_to_read_no_span_never_reach_for_one() -> None:
 
     for name, cls in evaluator_classes().items():
         assert ("span_tree" in inspect.getsource(cls)) == (name not in READS_NO_SPANS), name
-    assert _sensor().reads_spans({"evaluator": "ToolCorrectness"})
-    assert not _sensor().reads_spans({"evaluator": "LLMJudge"})
+    assert _sensor({"evaluator": "ToolCorrectness"}).reads_spans()
+    assert not _sensor({"evaluator": "LLMJudge"}).reads_spans()
 
 
 def _needs_a_function(cls: type) -> bool:

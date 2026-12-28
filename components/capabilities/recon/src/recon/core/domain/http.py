@@ -1,5 +1,5 @@
-"""HTTP in the domain: the HttpResponse value object, the Requester port, and how a request
-is reported.
+"""HTTP in the domain: the HttpResponse value object, the Requester and Post ports, and how a
+request is reported.
 
 Adapters construct HttpResponse from httpx2.Response (or any transport); collectors consume
 only the domain type and talk to the network only through a Requester. httpx2 stays in one
@@ -11,6 +11,7 @@ plan's runs, and both redact it the one way :func:`reported_url` does.
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Final, Protocol
 from urllib.parse import urlsplit, urlunsplit
 
@@ -19,7 +20,7 @@ from pydantic import BaseModel
 from recon.core.domain.capture import redact_query_params
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import Iterator, Mapping
 
     from recon.core.domain.models import SourceEntry
 
@@ -114,3 +115,52 @@ class Requester(Protocol):
         *,
         headers: dict[str, str] | None = ...,
     ) -> HttpResponse: ...
+
+
+#: The names of this machine that a POST may go to in clear.
+LOOPBACK = frozenset({"localhost", "127.0.0.1", "::1"})
+
+
+def post_refusal(url: str) -> str | None:
+    """Why recon sends no POST to ``url``, or None when it does: what is sent is a source's
+    content, so it leaves this machine encrypted or not at all. Never quotes ``url``, which may
+    hold a credential."""
+    if " " in url or not url.isprintable():  # which urlsplit drops, and the client refuses
+        return "it holds a space, a line break or another character no URL holds"
+    try:
+        parts = urlsplit(url)
+        host = parts.hostname
+        _ = parts.port  # raises for one that is no port
+    except ValueError:
+        return "it is not a URL"
+    if not host:
+        return "it names no host"
+    if "@" in parts.netloc:
+        return "it holds a user name or password, and a mission never holds a credential"
+    if parts.scheme == "https" or (parts.scheme == "http" and host in LOOPBACK):
+        return None
+    return f"it is neither https nor http to this machine ({', '.join(sorted(LOOPBACK))})"
+
+
+@dataclass(frozen=True)
+class Reply:
+    """What answered a :class:`Post`: its status, and for one that is not 2xx the start of its
+    body, the receiver's own text."""
+
+    status: int
+    said: str = ""
+
+
+class Post(Protocol):
+    """The port of one HTTP POST, sent once: for a deliverer, whose failed attempt recon gives
+    again itself, where a :class:`Requester` retries and follows redirects for a source."""
+
+    def __call__(
+        self, url: str, body: bytes, headers: Mapping[str, str], *, timeout_s: float
+    ) -> Reply:
+        """The reply to ``body`` sent to ``url``, which :func:`post_refusal` must not refuse.
+        A redirect is a reply like any other, never followed. It all takes at most
+        ``timeout_s`` seconds, looking the host up included, and reads a bounded part of the
+        reply. Raises CollectionError: ``config`` for a URL refused, ``transient`` when no
+        reply came in time; neither quotes more of the URL than its origin."""
+        ...

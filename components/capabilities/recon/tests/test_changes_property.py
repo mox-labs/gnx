@@ -1,4 +1,4 @@
-"""Change detection, property-based (ixian's round-4 C1-C9, rulings C2-C6 and the owner's ruling
+"""Change detection, property-based (ixian's round-4 C1-C9, rulings C2-C6 and yzavyas's ruling
 of 2026-10-24 on what was told): random histories of a small mailbox, checked against an
 oracle written apart from the code. The oracle keeps what it has told as a map of key to
 content and folds its own ops into it; the code keeps a told index of hashes, joined with each

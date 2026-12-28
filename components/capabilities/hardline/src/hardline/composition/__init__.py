@@ -27,6 +27,8 @@ from importlib.metadata import entry_points
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from gnx.problems import Problem
+
 from hardline.adapters._out.otel import (
     OtelCallObserver,
     Telemetry,
@@ -39,7 +41,6 @@ from hardline.domain.errors import ConfigError
 from hardline.domain.ports._out.backend import LocatedBackend, ModelBackend
 from hardline.domain.registry import ModelRegistry, models_not_a_mapping, unknown_keys
 from hardline.domain.runtime import ModelRuntime
-from hardline.domain.types import Problem
 
 if TYPE_CHECKING:
     import random

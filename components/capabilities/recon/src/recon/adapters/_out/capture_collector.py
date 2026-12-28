@@ -42,7 +42,7 @@ from __future__ import annotations
 from fnmatch import fnmatchcase
 from typing import TYPE_CHECKING, Any, Literal
 
-from pydantic import BaseModel, ConfigDict
+from gnx.config import Config
 
 from recon.core.domain.capture import CAPTURE_LOG_NAME
 from recon.core.domain.collector import Body
@@ -51,9 +51,10 @@ from recon.core.domain.errors import NoRecordsError
 if TYPE_CHECKING:
     from collections.abc import Iterator
 
+    from gnx.problems import Problem
+
     from recon.core.domain.capture import CaptureLogs
     from recon.core.domain.collector import Effect, Intent, Item, Position, RecordsKind, Run
-    from recon.core.domain.errors import Problem
     from recon.core.domain.models import SourceEntry
 
 #: The mission's external capture log, fed by ``recon capture``.
@@ -63,26 +64,22 @@ DEFAULT_CAPTURE_PATH = f"captures/{CAPTURE_LOG_NAME}"
 CAPTURE_SCOPE = "_capture"
 
 
-class CaptureMatch(BaseModel):
+class CaptureMatch(Config):
     """Filters a `capture` collector applies to capture-log lines.
 
     Each field is a shell-style glob (`fnmatch`) matched against the capture's field of the
     same name; an unset field matches everything.
     """
 
-    model_config = ConfigDict(frozen=True, extra="forbid")
-
     source: str | None = None
     collector: str | None = None
     kind: str | None = None
 
 
-class CaptureSettings(BaseModel):
+class CaptureSettings(Config):
     """A ``capture`` collector's own keys: ``path`` (a capture log, or a glob, relative to
     the mission), ``match`` and ``response_format`` (the bodies' format, when not their
     content type's)."""
-
-    model_config = ConfigDict(frozen=True, extra="forbid")
 
     path: str | None = None
     match: CaptureMatch | None = None

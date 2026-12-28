@@ -45,13 +45,14 @@ from dataclasses import field as _field
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
 
+from gnx.problems import Problem
 from opentelemetry import metrics, trace
 from opentelemetry.metrics import MeterProvider
 from opentelemetry.trace import SpanKind, Status, StatusCode, TracerProvider
 
 from hardline.adapters._out._installed import installed_version
 from hardline.domain.errors import BackendError
-from hardline.domain.types import AttemptFailed, FellBack, Problem, RawCompletion
+from hardline.domain.types import AttemptFailed, FellBack, RawCompletion
 
 if TYPE_CHECKING:
     from collections.abc import Mapping

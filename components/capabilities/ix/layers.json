@@ -11,12 +11,15 @@
       "files": [
         "src/ix/domain/__init__.py",
         "src/ix/domain/analysis.py",
+        "src/ix/domain/campaign.py",
+        "src/ix/domain/config.py",
         "src/ix/domain/design.py",
         "src/ix/domain/errors.py",
         "src/ix/domain/experiment.py",
+        "src/ix/domain/facets.py",
         "src/ix/domain/genre.py",
         "src/ix/domain/intervals.py",
-        "src/ix/domain/kind.py",
+        "src/ix/domain/placeholders.py",
         "src/ix/domain/plan.py",
         "src/ix/domain/problem.py",
         "src/ix/domain/provenance.py",
@@ -25,6 +28,7 @@
         "src/ix/domain/run.py",
         "src/ix/domain/schema.py",
         "src/ix/domain/summaries.py",
+        "src/ix/domain/types.py",
         "src/ix/domain/validation.py"
       ],
       "allow": [
@@ -33,6 +37,7 @@
         "contextlib",
         "dataclasses",
         "difflib",
+        "functools",
         "hashlib",
         "itertools",
         "json",
@@ -43,6 +48,9 @@
         "typing",
         "pydantic",
         "pydantic_core",
+        "gnx.config",
+        "gnx.errors",
+        "gnx.problems",
         "ix.domain"
       ],
       "forbid": [
@@ -54,6 +62,7 @@
       "why": {
         "stdlib": "pure computation only (test_layering's PURE_STDLIB): no clock, random source, filesystem or network",
         "pydantic, pydantic_core": "every record is a pydantic model, and PydanticCustomError is how a validator names the shape it refused",
+        "gnx.config, gnx.errors, gnx.problems": "the one closed config base, problem record and error base every component shares: pydantic and the standard library alone (gnx/layers.json)",
         "ix.domain": "domain/__init__ re-exports the ports, and the plan states what a port needs",
         "files by name": "domain/ports.py is a layer of its own, so the domain's files are named; a new domain module is added here on purpose",
         "forbid": "matrix runs an experiment and is named only by the root and the matrix_* adapters; OpenTelemetry is one adapter's; the builtin open is I/O no import shows"
@@ -70,6 +79,7 @@
         "contextlib",
         "dataclasses",
         "typing",
+        "gnx.problems",
         "ix.domain"
       ],
       "forbid": [
@@ -79,6 +89,7 @@
         "hardline"
       ],
       "why": {
+        "gnx.problems": "what a Review finds",
         "ix.domain": "a port is stated in the domain's types: Subject, Probe, Sensor, Environment, Scope and the optional Traced, Review, StandIn, Preflight and Liveness speak in experiments, runs and problems",
         "nothing else": "ix keeps its ports inside the domain package, so this layer is a file, not a folder"
       }
@@ -105,6 +116,7 @@
         "typing",
         "pydantic",
         "pydantic_core",
+        "gnx.problems",
         "ix.domain",
         "ix.application"
       ],
@@ -130,6 +142,8 @@
         "collections",
         "dataclasses",
         "typing",
+        "pydantic",
+        "gnx.config",
         "matrix",
         "ix.domain"
       ],
@@ -142,17 +156,8 @@
         "ix.domain": "the ports, records and errors an adapter speaks in are the domain's, published here under the one name an extension author imports",
         "asyncio, matrix": "type-only: a Launcher starts an asyncio subprocess, and Runtimes answers with matrix's AgentCapabilities, which ix does not wrap",
         "nothing else": "the contract declares; it implements nothing and wires nothing",
-        "dataclasses": "the records a mutant source returns (Mutation, Mutations, Unmade) are frozen dataclasses: the point is ix's, so its records are the contract's, not the domain's"
-      }
-    },
-    {
-      "name": "builtin_data",
-      "files": [
-        "src/ix/builtin/**/*.py"
-      ],
-      "allow": [],
-      "why": {
-        "nothing": "packages that hold the genre and kind YAML for the ix.genre and ix.kind entry points; importing one runs its __init__ (SECURITY.md), so it runs nothing"
+        "dataclasses": "the records a mutant source returns (Mutation, Mutations, Unmade) are frozen dataclasses: the point is ix's, so its records are the contract's, not the domain's",
+        "pydantic, gnx.config": "the published facet InspectScores names one tool's scores, so its record is the contract's and not the domain's; Feedback is part of what a probe asks a respondent, and of a probe's config"
       }
     },
     {
@@ -164,8 +169,12 @@
         "src/ix/adapters/_out/commands.py",
         "src/ix/adapters/_out/compose.py",
         "src/ix/adapters/_out/detached.py",
+        "src/ix/adapters/_out/documents.py",
         "src/ix/adapters/_out/environments.py",
         "src/ix/adapters/_out/evaluators.py",
+        "src/ix/adapters/_out/gnx_errors.py",
+        "src/ix/adapters/_out/fuzz/*.py",
+        "src/ix/adapters/_out/inspect_samples.py",
         "src/ix/adapters/_out/k6_load.py",
         "src/ix/adapters/_out/processes.py",
         "src/ix/adapters/_out/provenance.py",
@@ -183,14 +192,16 @@
       "forbid": [
         "matrix",
         "opentelemetry",
-        "hardline"
+        "hardline",
+        "hypothesis",
+        "inspect_ai"
       ],
       "why": {
-        "*": "one technology each: k6, ps, httpx2, child Python, docker compose, git and file digests, the registration file, pydantic-evals, a detached ix run",
+        "*": "one technology each: gnx's file source (documents, gnx_errors), k6, ps, httpx2, child Python, docker compose, git and file digests, the registration file, pydantic-evals, a detached ix run, Hypothesis, Schemathesis, libFuzzer's protocol, Inspect AI",
         "ix.domain": "the ports they implement and the types they speak in",
         "ix.extension": "what an adapter is handed (a Launcher, Runtimes, Sessions, JudgeModels) is the published contract a third party writes against too",
         "ix.adapters._out": "one adapter may build on another, a subject or the compose environment on the launcher's processes module; a deviation from the four places that test_layering allows on purpose",
-        "forbid": "matrix and OpenTelemetry each have adapter files of their own"
+        "forbid": "matrix and OpenTelemetry each have adapter files of their own; Hypothesis and Inspect are programs in a project's environment, imported only by the files that run there"
       }
     },
     {
@@ -217,6 +228,9 @@
         "tempfile",
         "time",
         "typing",
+        "pydantic",
+        "gnx.config",
+        "gnx.problems",
         "ix.extension",
         "ix.adapters._out.mutation"
       ],
@@ -228,7 +242,7 @@
         "cosmic_ray"
       ],
       "why": {
-        "stdlib, ix.extension": "the mutation kit stays liftable (ruling R8): it imports the published extension contract, the standard library and itself, nothing else of ix, so it could be a package of its own with no edit but the package's name",
+        "stdlib, pydantic, gnx.config, gnx.problems, ix.extension": "the mutation kit stays liftable (ruling R8): it imports the published extension contract, pydantic and the closed config base for its records, the problem a review returns, the standard library and itself, nothing else of ix, so it could be a package of its own with no edit but the package's name",
         "subprocess, shutil, tempfile": "the copy of the tree each trial runs in, and the quick check that the suite's Python has coverage.py",
         "random": "the seeded sample of the population",
         "forbid coverage, cosmic_ray": "coverage.py runs in the suite's interpreter (scripts/read_coverage.py), never in ix's; a mutant source is a package of its own at the ix.mutant-source point"
@@ -268,6 +282,44 @@
       }
     },
     {
+      "name": "property_suite_side",
+      "files": [
+        "src/ix/adapters/_out/fuzz/plugin/*.py"
+      ],
+      "allow": [
+        "__future__",
+        "json",
+        "os",
+        "typing",
+        "pytest",
+        "hypothesis"
+      ],
+      "why": {
+        "pytest, hypothesis": "ix's pytest plugin for one Hypothesis campaign, loaded into the project's own interpreter (-p ix_property_campaign): it imports nothing of ix"
+      }
+    },
+    {
+      "name": "inspect_task_side",
+      "files": [
+        "src/ix/adapters/_out/inspect_side/*.py"
+      ],
+      "allow": [
+        "__future__",
+        "base64",
+        "collections.abc",
+        "hashlib",
+        "json",
+        "math",
+        "os",
+        "sys",
+        "typing",
+        "inspect_ai"
+      ],
+      "why": {
+        "inspect_ai": "the one file that loads an Inspect task, run by the task's own Python and importing Inspect only then; ix imports its digest function, which is the standard library's"
+      }
+    },
+    {
       "name": "adapters_out_matrix",
       "files": [
         "src/ix/adapters/_out/matrix_*.py"
@@ -283,7 +335,7 @@
         "hardline"
       ],
       "why": {
-        "*": "matrix is their technology: agent runtimes and sessions (matrix_agents, matrix_calls, matrix_judge), the loader (matrix_documents), errors (matrix_errors), process groups (matrix_process), the run store and executor (matrix_runs)",
+        "*": "matrix is their technology: agent runtimes and sessions (matrix_agents, matrix_calls, matrix_judge), process groups (matrix_process), the run store and executor (matrix_runs)",
         "ix.adapters._out": "matrix_judge builds on matrix_agents and matrix_calls; matrix_runs brings the compose environment down with the run"
       }
     },
@@ -389,8 +441,8 @@
         "hardline"
       ],
       "why": {
-        "*, ix": "the root chooses adapters through matrix's registry, wires ports and holds settings: the one layer that reaches everything",
-        "forbid hardline": "ix names no model runtime, in any layer (review I-3): an experiment names one by its registered name, matrix's registry builds it, and its versions are recorded from what each runtime declares it drives"
+        "*, ix": "the root chooses adapters through the registry, wires ports and holds settings: the one layer that reaches everything",
+        "forbid hardline": "ix names no model runtime, in any layer (review I-3): an experiment names one by its registered name, the registry builds it, and its versions are recorded from what each runtime declares it drives"
       }
     }
   ],
@@ -418,6 +470,14 @@
     {
       "name": "coverage",
       "only": "src/ix/adapters/_out/mutation/scripts/read_coverage.py"
+    },
+    {
+      "name": "hypothesis",
+      "only": "src/ix/adapters/_out/fuzz/plugin/ix_property_campaign.py"
+    },
+    {
+      "name": "inspect_ai",
+      "only": "src/ix/adapters/_out/inspect_side/read_inspect_task.py"
     }
   ],
   "single_importer_why": "one file per technology: the OpenTelemetry API (the command installs a provider through matrix), the readiness probe's HTTP client, the command line, pydantic-evals' evaluators and the pydantic-ai model a dry-run judge evaluator stands in on (both imported inside the adapter's functions, so ix starts without them). docker and the launcher cannot be held here: docker is a program named in a string, and the launcher's technology is reached as 'from matrix import process', which an import check reads as 'matrix'. test_layering holds both"

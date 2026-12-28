@@ -28,6 +28,7 @@ from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Self, TypeVar
 
+from gnx.problems import Problem
 from pydantic import BaseModel, ValidationError
 
 from hardline.domain.digests import turns_digest
@@ -63,7 +64,6 @@ from hardline.domain.types import (
     FellBack,
     Message,
     ModelSpec,
-    Problem,
     RawCompletion,
     Request,
     RequestParams,

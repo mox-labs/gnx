@@ -85,9 +85,9 @@ smoke_ix() {
   ix run harness-integrity --dry-run --json | expect 'd["status"] == "completed"'
   mkdir on-claude
   printf '%s\n' 'name: on-claude' 'question: Does the agent name a fruit?' 'genre: evaluate' \
-    'subjects:' '  agent: {kind: agent-session, runtime: claude-sdk, runtime_options: {setting_sources: []}}' \
-    'probes:' '  - {id: ask, kind: prompt, prompt: "Name a fruit."}' \
-    'sensors:' '  - {kind: text-match, contains: banana}' \
+    'subjects:' '  agent: {type: agent-session, runtime: claude-sdk, runtime_options: {setting_sources: []}}' \
+    'probes:' '  - {id: ask, type: prompt, prompt: "Name a fruit."}' \
+    'sensors:' '  - {type: text-match, contains: banana}' \
     'primary: {metric: text_matched}' 'threshold: {op: ">=", value: 0.5}' > on-claude/experiment.yaml
   if [ -n "${SMOKE_EXTRAS:-}" ]; then
     OTEL_TRACES_EXPORTER=console OTEL_METRICS_EXPORTER=none ix plan on-claude --json \
@@ -99,9 +99,9 @@ smoke_ix() {
     > hardline.yaml
   mkdir on-model
   printf '%s\n' 'name: on-model' 'question: Does the model say hello?' 'genre: evaluate' \
-    'subjects:' '  it: {kind: model-call, runtime: hardline, model: echo}' \
-    'probes:' '  - {id: ask, kind: prompt, prompt: "Say hello."}' \
-    'sensors:' '  - {kind: text-match, contains: hello}' \
+    'subjects:' '  it: {type: model-call, runtime: hardline, model: echo}' \
+    'probes:' '  - {id: ask, type: prompt, prompt: "Say hello."}' \
+    'sensors:' '  - {type: text-match, contains: hello}' \
     'primary: {metric: text_matched}' 'threshold: {op: ">=", value: 0.5}' > on-model/experiment.yaml
   ix run on-model --exploratory --json | expect 'd["status"] == "completed" and d["simulated"] == "none" and [(e["metric"], e["value"]) for e in d["analysis"]["estimates"]] == [("text_matched", 1.0)]'
 }
@@ -112,7 +112,7 @@ smoke_ix-cosmic-ray() {
   printf '%s\n' 'from calc.core import small' '' '' 'def test_small():' \
     '    assert small(2) and not small(3)' > tree/tests/test_core.py
   printf '%s\n' 'name: calc' 'question: Do the tests catch a wrong comparison?' \
-    'genre: mutation-score' 'subjects:' '  suite:' '    kind: test-suite' '    root: ../tree' \
+    'genre: mutation-score' 'subjects:' '  suite:' '    type: test-suite' '    root: ../tree' \
     "    command: [\"$PWD/venv/bin/python\", -m, pytest, tests, -q, -p, no:cacheprovider]" \
     '    tests: [../tree/tests]' '    scope: [../tree/src/calc/core.py]' \
     '    map: mutation/suite.map.json' 'primary: {metric: killed}' > experiment/experiment.yaml

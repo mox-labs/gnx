@@ -14,8 +14,9 @@ from pathlib import Path
 from typing import Any, get_args
 
 import pytest
+from gnx.problems import Problem
 
-from hardline import ConfigError, Problem
+from hardline import ConfigError
 from hardline.adapters._in import cli
 from hardline.adapters._in.cli import (
     EXIT_CODES,

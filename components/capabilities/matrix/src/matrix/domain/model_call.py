@@ -20,7 +20,7 @@ own port (:class:`~matrix.domain.ports._out.model_runtime.ModelRuntime`), beside
 What only one runtime knows of a call (its retries, its fallbacks, its own record of what it
 sent) is not a field here, since every runtime knows different things: it is a document in
 ``provenance``, keyed by its type URL (``hardline.v1.call``), whose schema the runtime's
-package registers (``register_payload``), so a reader dispatches on the URL and validates
+package registers (at ``payload-type``), so a reader dispatches on the URL and validates
 against the schema.
 """
 
@@ -28,9 +28,8 @@ from __future__ import annotations
 
 from typing import Any, Literal
 
+from gnx.type_urls import versioned_problem
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
-
-from matrix.domain.ids import versioned_problem
 
 #: Why a reply ended, in matrix's own vocabulary; each runtime maps its provider's onto it
 #: and keeps the provider's own value beside it (``native_finish_reason``).

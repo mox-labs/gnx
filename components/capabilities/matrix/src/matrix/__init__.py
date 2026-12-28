@@ -1,4 +1,4 @@
-"""matrix: components wired by kind, a registry, and config.
+"""matrix: components wired by kind, a record of every run, and agents composed from config.
 
 * **Components** declare the kinds (type URLs) of data they require and provide. matrix
   infers the wiring, runs each component when what it requires is ready, and records every
@@ -10,18 +10,20 @@
   component, and :func:`pydantic_ai_model` makes any model runtime a pydantic-ai ``Model``.
   The ``hardline`` model runtime calls any model family hardline has a registry row for.
 * **Composition**: ``load_config`` reads the shared config tiers, ``compose`` builds runtimes,
-  agents, observers and the store from them, and the registry finds every extension
-  (built-ins too) through the ``gnx.extensions`` entry point. ``plan_config`` says what a
-  run would do; ``Container.run`` runs the configured components; ``list_runs`` lists the
-  runs a store keeps.
-* **Loading**: ``load`` and ``load_each`` read YAML and markdown documents as the pydantic
-  type the caller names, reporting every problem as a :class:`Problem` with its key path.
+  agents, observers and the store from them, and :func:`default_registry` holds every
+  installed extension of matrix's points (built-ins too). ``plan_config`` says what a run
+  would do; ``Container.run`` runs the configured components; ``list_runs`` lists the runs a
+  store keeps.
+
+What matrix shares with every component is gnx's: the registry and its extensions
+(:mod:`gnx.registry`, :mod:`gnx.extensions`), type URLs (:mod:`gnx.type_urls`), documents read
+as typed config (:mod:`gnx.config`, :mod:`gnx.files`), and the problems and errors a config is
+refused with (:mod:`gnx.problems`, :mod:`gnx.errors`).
 
 CONTRACT.md says which of these are promised: the component-author contract alone.
-
-A type URL is ``<namespace>.v<N>.<name>``: lowercase segments joined by dots, checked by
-:func:`check_type_url`.
 """
+
+from gnx.installed import distribution_of as _distribution_of
 
 from . import process
 from .adapters._in.signals import cancel_on_signals
@@ -34,8 +36,8 @@ from .composition.builtins import (
     observer_type_url,
     store_type_url,
 )
-from .composition.config import discover_sources, load, load_config, load_each
-from .composition.container import Container, compose, default_registry, load_extensions
+from .composition.config import discover_sources, load_config
+from .composition.container import Container, compose, default_registry
 from .composition.documents import (
     Agents,
     Catalog,
@@ -76,17 +78,17 @@ from .domain.errors import (
     AgentRuntimeError,
     CompilationError,
     ComponentError,
-    ConfigError,
     ContractError,
     ErrorKind,
     MatrixError,
     ModelRuntimeError,
-    NotFoundError,
     RunCancelled,
     RunError,
     RuntimeReason,
     StoreError,
     UsageError,
+    error_envelope,
+    exit_code,
 )
 from .domain.executor import (
     ComponentEnding,
@@ -100,8 +102,6 @@ from .domain.executor import (
     Reuse,
     Run,
 )
-from .domain.ids import TypeUrl, check_type_url, is_type_url, parse_type_url, type_url
-from .domain.loading import Accumulate, BesideFile, Loader
 from .domain.model_call import (
     FinishReason,
     ModelCall,
@@ -130,7 +130,13 @@ from .domain.observer import (
     SupportsAround,
     SupportsClose,
 )
-from .domain.optional import SupportsAclose, SupportsResolved, SupportsWarnings
+from .domain.optional import (
+    SupportsAclose,
+    SupportsCapabilities,
+    SupportsResolved,
+    SupportsWarnings,
+)
+from .domain.points import MATRIX_POINTS, RuntimeSpec, agent_capabilities, stands_in
 from .domain.ports._out.agent_runtime import RUNTIME_LOGGER, Agent, AgentRuntime
 from .domain.ports._out.construct_store import (
     ConstructStore,
@@ -139,11 +145,8 @@ from .domain.ports._out.construct_store import (
     SupportsEvents,
     SupportsLocation,
 )
-from .domain.ports._out.document_source import Document, DocumentSource
 from .domain.ports._out.model_runtime import ModelRuntime
-from .domain.problems import Problem
 from .domain.ref import REF, Ref
-from .domain.registry import MATRIX_POINTS, Entry, Extension, Failure, Registry
 from .domain.session import (
     SESSION,
     Attribution,
@@ -154,11 +157,10 @@ from .domain.session import (
     digest,
     record_session,
 )
-from .installed import distribution_of
 
 #: The version of the distribution that installs matrix (``gnx-sdk``'s, from its wheel);
 #: ``0+unknown`` from a source tree that was never installed.
-__version__: str = getattr(distribution_of("matrix"), "version", "0+unknown")
+__version__: str = getattr(_distribution_of("matrix"), "version", "0+unknown")
 
 
 def skill(reference: str | None = None) -> str:
@@ -187,7 +189,6 @@ __all__ = [
     "RUNTIME_LOGGER",
     "SESSION",
     "TASK",
-    "Accumulate",
     "Agent",
     "AgentCapabilities",
     "AgentConfig",
@@ -199,7 +200,6 @@ __all__ = [
     "AgentStepConfig",
     "Agents",
     "Attribution",
-    "BesideFile",
     "BoundAgent",
     "Catalog",
     "CheckReport",
@@ -212,7 +212,6 @@ __all__ = [
     "ComponentLimits",
     "ComponentStatus",
     "Config",
-    "ConfigError",
     "ConfigSources",
     "ConfigView",
     "Construct",
@@ -220,22 +219,16 @@ __all__ = [
     "Container",
     "Context",
     "ContractError",
-    "Document",
-    "DocumentSource",
-    "Entry",
     "ErrorKind",
     "Event",
     "EventPolicy",
     "Executor",
-    "Extension",
     "Extensions",
-    "Failure",
     "FinishReason",
     "Inputs",
     "JsonlConstructStore",
     "LedgerEntry",
     "Limits",
-    "Loader",
     "MatrixConfig",
     "MatrixError",
     "MemoryConstructStore",
@@ -247,14 +240,11 @@ __all__ = [
     "ModelStep",
     "ModelStepConfig",
     "Need",
-    "NotFoundError",
     "Observer",
     "ObserverConfig",
     "Plan",
-    "Problem",
     "RecordingObserver",
     "Ref",
-    "Registry",
     "ReleaseOutcome",
     "Retry",
     "Role",
@@ -267,11 +257,13 @@ __all__ = [
     "Runs",
     "RuntimeConfig",
     "RuntimeReason",
+    "RuntimeSpec",
     "Session",
     "StoreConfig",
     "StoreError",
     "SupportsAclose",
     "SupportsAround",
+    "SupportsCapabilities",
     "SupportsClose",
     "SupportsDamaged",
     "SupportsEvents",
@@ -283,11 +275,11 @@ __all__ = [
     "ToolCall",
     "ToolSpec",
     "Turn",
-    "TypeUrl",
     "Use",
     "UsageError",
     "Wiring",
     "__version__",
+    "agent_capabilities",
     "agent_session",
     "agent_runtime_type_url",
     "call_model",
@@ -296,7 +288,6 @@ __all__ = [
     "cancel_on_signals",
     "catalog",
     "check_config",
-    "check_type_url",
     "compose",
     "config_sources",
     "config_view",
@@ -304,24 +295,20 @@ __all__ = [
     "default_registry",
     "describe_extension",
     "digest",
-    "distribution_of",
     "discover_sources",
-    "is_type_url",
+    "error_envelope",
+    "exit_code",
     "list_agents",
     "list_runs",
-    "load",
     "load_config",
-    "load_each",
-    "load_extensions",
     "model_runtime_type_url",
     "observer_type_url",
-    "parse_type_url",
     "plan_config",
     "process",
     "pydantic_ai_model",
     "record_session",
     "skill",
+    "stands_in",
     "store_type_url",
-    "type_url",
     "wire",
 ]

@@ -252,7 +252,7 @@ class TestFixesNameRealCommands:
 
     def test_every_ix_command_in_a_message_is_a_real_command(self) -> None:
         mentioned = self._mentions()
-        assert {"validate", "register", "deviations", "genres", "kinds"} <= mentioned
+        assert {"validate", "register", "deviations", "genres", "types"} <= mentioned
         assert mentioned <= set(main.commands), mentioned - set(main.commands)
 
     def test_the_commands_are_these(self) -> None:
@@ -260,8 +260,8 @@ class TestFixesNameRealCommands:
         # events and stop. Changed requirement (ruling R2): mutation testing's provisional
         # group, `ix mutants sample|map|read`.
         assert sorted(main.commands) == [
-            "deviations", "events", "genres", "kinds", "mutants", "plan", "register", "report",
-            "run", "runs", "status", "stop", "validate",
+            "deviations", "events", "genres", "mutants", "plan", "register", "report",
+            "run", "runs", "status", "stop", "types", "validate",
         ]  # fmt: skip
         group = main.commands["mutants"]
         assert isinstance(group, click.Group) and sorted(group.commands) == [
@@ -386,17 +386,17 @@ class TestPlanCommand:
     ) -> None:
         """Ruling Q2: an agent session's ``tools`` left out is every tool its runtime offers
         (the semantics stay), and the plan says so, in the document and on the terminal, as
-        its kind's default; written, the subject's own value is shown instead."""
+        its config's default; written, the subject's own value is shown instead."""
         file: Path = write_experiment(evaluate_data)
         document = _json(_run("plan", str(file), "--json"))
         found = {value["path"]: value for value in document["provenance"]}
         tools = found["subjects.catalog.tools"]
         assert (tools["value"], tools["origin"], tools["note"]) == (
-            None, "kind", "every tool the runtime offers (default)",
+            None, "type", "every tool the runtime offers (default)",
         )  # fmt: skip
         wide = CliRunner(env={"COLUMNS": "200"}).invoke(main, ["plan", str(file)]).stdout
         line = next(line for line in wide.splitlines() if "subjects.catalog.tools" in line)
-        assert "every tool the runtime offers (default)" in line and "kind" in line
+        assert "every tool the runtime offers (default)" in line and "type" in line
         evaluate_data["subjects"]["catalog"]["tools"] = ["Skill"]
         written = _json(_run("plan", str(write_experiment(evaluate_data, "written")), "--json"))
         assert "subjects.catalog.tools" not in {v["path"] for v in written["provenance"]}
@@ -413,10 +413,10 @@ class TestPlanCommand:
             "question", "decides", "comparison", "guardrails", "verdict_form", "subjects",
             "control", "factors", "probes", "calibration", "trials", "schedule_digest", "duration",
             "order", "sensors", "requirements", "registration", "sensitivity", "work",
-            "provenance", "unimplemented", "notes", "overridden", "warnings", "runnable",
+            "provenance", "unbuildable", "waits", "notes", "overridden", "warnings", "runnable",
         ]  # fmt: skip
         assert re.fullmatch(r"[0-9a-f]{64}", document["schedule_digest"])
-        assert document["unimplemented"] == [] and document["overridden"] == []
+        assert document["unbuildable"] == [] and document["overridden"] == []
         # Its subjects run ./proxy, which is not there: the plan only shows, so it exits 0,
         # and says in the document as on the terminal that a run here would not start.
         (proxy,) = [r for r in document["requirements"] if not r["holds"]][:1]
@@ -428,7 +428,7 @@ class TestPlanCommand:
         assert document["schema"] == "ix.v1.plan"
         assert re.fullmatch(r"[0-9a-f]{64}", document["digest"])
         assert document["subjects"][0] == {
-            "subject": "buffered", "role": "control", "kind": "process",
+            "subject": "buffered", "role": "control", "type": "process",
         }  # fmt: skip
         assert set(document["trials"]) == {
             "subjects", "cells", "probes", "repeats", "measured", "calibration", "total",
@@ -440,9 +440,9 @@ class TestPlanCommand:
         }
         for value in document["provenance"]:
             assert set(value) == {"path", "value", "origin", "note"}
-            # Changed requirement: an option's default comes from its kind, and a value
+            # Changed requirement: an option's default comes from its config, and a value
             # left to the runtime is said to be the runtime's.
-            assert value["origin"] in ("experiment", "genre", "ix", "kind", "runtime")
+            assert value["origin"] in ("experiment", "genre", "ix", "type", "runtime")
         for required in document["requirements"]:
             assert set(required) == {"need", "holds", "why", "fix", "needed_by"}
 
@@ -505,7 +505,7 @@ class TestPlanCommand:
         assert all(len(line) <= int(columns) for line in lines if "│" in line)
         if columns == "50":
             assert "Design (setting: value (from))" in printed.stdout
-            assert "  probes.partially-correct.collect_limit: 1000000 (kind)" in lines
+            assert "  probes.partially-correct.collect_limit: 1000000 (type)" in lines
         else:
             assert "Design (setting" not in printed.stdout
 
@@ -571,7 +571,7 @@ class TestPlanCommand:
 
     def test_one_role_needs_no_role_column(self) -> None:
         text = _run("plan", str(_lab() / "catalog-routing")).stdout
-        header = next(line for line in text.splitlines() if "subject" in line and "kind" in line)
+        header = next(line for line in text.splitlines() if "subject" in line and "type" in line)
         assert "role" not in header
         assert "catalog has activated_correctly >= 0.9" in " ".join(text.split())
         assert "Control:" not in text and "Comparison:" not in text
@@ -602,7 +602,7 @@ class TestPlanCommand:
 
 
 class TestEightyColumns:
-    """``plan``, ``genres`` and ``kinds`` are read in a terminal: at 80 columns no table
+    """``plan``, ``genres`` and ``types`` are read in a terminal: at 80 columns no table
     overflows and nothing is cut off. Changed requirement: off a terminal a line of prose is
     not wrapped at all (a path split at column 80 cannot be copied), so only the tables are
     held to the width."""
@@ -612,7 +612,7 @@ class TestEightyColumns:
         [
             ("plan", "examples/proxy-streaming"),
             ("genres",),
-            ("kinds",),
+            ("types",),
         ],
     )
     def test_fits_and_truncates_nothing(
@@ -639,17 +639,17 @@ class TestEightyColumns:
         named = [line for line in result.stderr.splitlines() if "long-directory-name" in line]
         assert all(line.count("long-directory-name") == 6 for line in named), result.stderr
 
-    def test_kinds_shows_every_option_whole(self) -> None:
-        flat = "".join(_run("kinds").stdout.split())
-        for kind in ix.kinds().kinds.values():
-            for name, option in kind.options.items():
-                assert (name + "*" if option.required else name) in flat.replace("│", ""), name
+    def test_types_shows_every_option_whole(self) -> None:
+        flat = "".join(_run("types").stdout.split())
+        for one in ix.types().types.values():
+            for name in one.options:
+                assert (name + "*" if name in one.required else name) in flat.replace("│", ""), name
 
-    def test_kinds_shows_the_keys_each_environment_binds_a_service_with(self) -> None:
-        """Owner ruling 2026-10-22: an environment kind's ``service_keys`` are listed with it,
-        so an author reads which ``{<service>.<key>}`` a run fills."""
-        printed = _run("kinds").stdout
-        environments = printed[printed.index("Environment kinds") : printed.index("Metrics")]
+    def test_types_shows_the_keys_each_environment_binds_a_service_with(self) -> None:
+        """Ruling of 2026-10-22: an environment's ``service_keys`` are listed with it, so an
+        author reads which ``{<service>.<key>}`` a run fills."""
+        printed = _run("types").stdout
+        environments = printed[printed.index("Environment types") : printed.index("Metrics")]
         assert "service keys" in environments
         row = next(line for line in environments.splitlines() if "│ process" in line)
         assert "host, port, url" in row
@@ -774,10 +774,10 @@ class TestRegisterAndDeviationsCommands:
         assert "design.margin.value" in refused.stderr and "fix:" in refused.stderr
 
 
-# --- genres and kinds ------------------------------------------------------------------
+# --- genres and types ------------------------------------------------------------------
 
 
-class TestGenresAndKindsCommands:
+class TestGenresAndTypesCommands:
     def test_the_genres_document(self) -> None:
         result = _run("genres", "--json")
         assert result.exit_code == 0
@@ -792,75 +792,65 @@ class TestGenresAndKindsCommands:
         )
         assert compare["design"]["repeats"] == {"default": 10, "min": 5}
 
-    def test_the_kinds_document(self) -> None:
-        result = _run("kinds", "--json")
+    def test_the_types_document(self) -> None:
+        """What an agent reads before it writes a file: each type's options as a JSON schema,
+        with what ix knows of each beside it."""
+        result = _run("types", "--json")
         assert result.exit_code == 0
         document = _json(result)
-        assert list(document) == [
-            "schema", "kinds", "rejected", "runnable", "unbuildable", "quarantined",
-        ]  # fmt: skip
-        assert "ix.v1.probe.http-load" in document["runnable"]
-        assert "ix.v1.subject.agent-session" in document["runnable"]
-        assert "ix.v1.probe.inspect-task" not in document["runnable"]
-        assert document["schema"] == "ix.v1.kinds"
-        load = document["kinds"]["ix.v1.probe.http-load"]
-        assert load["schema"] == "ix.v1.kind"
-        assert load["options"]["duration"] == {
-            "type": "duration", "required": True, "allowed": [], "required_when": {},
-            "choices": {}, "within": "", "binds": [], "text": False, "default": None,
-            "default_by": None, "default_from": [], "left_out": "", "fields": {},
-            "entries": None, "description": "how long the measured load lasts",
-        }  # fmt: skip
-        # Each default is the declaration's, in the document an agent reads.
-        assert load["options"]["timeout"]["default"] == "60s"
-        session = document["kinds"]["ix.v1.subject.agent-session"]["options"]
-        assert session["max_turns"]["default_from"] == ["runtime"]
-        command = document["kinds"]["ix.v1.subject.process"]["options"]["command"]
-        assert (command["type"], command["within"]) == ("command", "cwd")
-        runtime = document["kinds"]["ix.v1.subject.agent-session"]["options"]["runtime"]
-        assert runtime["required"]
-        assert set(runtime["choices"]) == {"claude-sdk", "pydantic-ai", "mock"}
-        runtime = document["kinds"]["ix.v1.subject.model-call"]["options"]["runtime"]
-        assert runtime["required"] and set(runtime["choices"]) == {
-            "hardline",
-            "mock",
-        }
-        assert load["options"]["rate"]["required_when"] == {"load_model": "open"}
+        assert list(document) == ["schema", "types", "unusable", "quarantined"]
+        assert document["schema"] == "ix.v1.types"
+        load = document["types"]["ix.v1.probe.http-load"]
         assert (load["needs"], load["offers"]) == (["url"], ["load"])
-        judge = document["kinds"]["ix.v1.sensor.judge"]
+        options = load["config"]["properties"]
+        assert options["duration"]["description"] == "how long the measured load lasts"
+        assert (options["duration"]["format"], options["timeout"]["default"]) == ("duration", 60)
+        assert options["concurrency"]["ix-defaultby"] == {
+            "option": "load_model", "values": {"closed": 1, "open": 100},
+        }  # fmt: skip
+        session = document["types"]["ix.v1.subject.agent-session"]["config"]
+        assert session["properties"]["max_turns"]["ix-defaultfrom"] == {"options": ["runtime"]}
+        runtimes = {"agent-session": {"claude-sdk", "pydantic-ai", "mock"},
+                    "model-call": {"hardline", "mock"}}  # fmt: skip
+        for name, choices in runtimes.items():
+            config = document["types"][f"ix.v1.subject.{name}"]["config"]
+            assert "runtime" in config["required"]
+            assert set(config["properties"]["runtime"]["ix-choices"]["meanings"]) == choices
+        command = document["types"]["ix.v1.subject.process"]["config"]["properties"]["command"]
+        assert (command["format"], command["ix-within"]) == ("command", {"directory": "cwd"})
+        judge = document["types"]["ix.v1.sensor.judge"]
         assert [m["judged"] for m in judge["metrics"]] == [True, True, True, True, False]
-        # Owner ruling 2026-10-22: an environment's keys are its service_keys; no binds.
-        process = document["kinds"]["ix.v1.environment.process"]
-        assert process["service_keys"] == ["host", "port", "url"] and "binds" not in process
-        # Review D5: a kind's document holds its own family's fields and no other's.
-        subject = document["kinds"]["ix.v1.subject.process"]
+        process = document["types"]["ix.v1.environment.process"]
+        assert process["service_keys"] == ["host", "port", "url"]
+        # Each document holds its own port's spec and no other's.
+        subject = document["types"]["ix.v1.subject.process"]
         assert not {"metrics", "truth", "duration", "confusion", "service_keys"} & set(subject)
-        found = ix.kinds()
-        for name, kind in found.kinds.items():
-            assert document["kinds"][name]["overlap"] == kind.overlap
+        found = ix.types()
+        for name, one in found.types.items():
+            assert document["types"][name]["overlap"] == one.spec.overlap
         for sensor in found.of("sensor"):
-            shown_metrics = document["kinds"][sensor.name]["metrics"]
-            for shown, metric in zip(shown_metrics, sensor.metrics, strict=True):
+            shown_metrics = document["types"][sensor.name]["metrics"]
+            for shown, metric in zip(shown_metrics, sensor.spec.metrics, strict=True):
                 assert (shown["name"], shown["contended"]) == (metric.name, metric.contended)
 
-    def test_kinds_shows_each_kinds_overlap_and_each_metrics_contended(self) -> None:
-        """Review (Ace 6): ``trials_in_flight_refused`` sends the author to ``ix kinds``
-        for each kind's overlap, and the table did not have it, nor whether a metric is
-        contended. Each kind's row says its ``overlap``, each metric's row whether it is
-        ``judged`` and ``contended``, as the declarations do."""
-        tables = _tables(_run("kinds").stdout)
-        for family in ("Subject", "Probe", "Sensor", "Environment"):
-            header, _ = tables[f"{family} kinds"]
+    def test_types_shows_each_types_overlap_and_each_metrics_contended(self) -> None:
+        """Review (Ace 6): ``trials_in_flight_refused`` sends the author to ``ix types``
+        for each type's overlap, and the table did not have it, nor whether a metric is
+        contended. Each type's row says its ``overlap``, each metric's row whether it is
+        ``judged`` and ``contended``, as the registrations do."""
+        tables = _tables(_run("types").stdout)
+        for port in ("Subject", "Probe", "Sensor", "Environment"):
+            header, _ = tables[f"{port} types"]
             assert header[-2:] == ["overlap", "runs"], header
         header, metrics = tables["Metrics"]
         assert header[-2:] == ["judged", "contended"]
-        found = ix.kinds()
-        for kind in found.kinds.values():
-            _, rows = tables[f"{kind.family.capitalize()} kinds"]
-            (row,) = [row for row in rows if row[0] == kind.label]
-            assert row[-2] == kind.overlap, (kind.label, row)
+        found = ix.types()
+        for one in found.types.values():
+            _, rows = tables[f"{one.port.capitalize()} types"]
+            (row,) = [row for row in rows if row[0] == one.label]
+            assert row[-2] == one.spec.overlap, (one.label, row)
         for sensor in found.of("sensor"):
-            for metric in sensor.metrics:
+            for metric in sensor.spec.metrics:
                 (row,) = [row for row in metrics if row[0] == metric.name]
                 expected = ["yes" if metric.judged else "no", "yes" if metric.contended else "no"]
                 assert row[-2:] == expected, (metric.name, row)
@@ -870,40 +860,33 @@ class TestGenresAndKindsCommands:
     ) -> None:
         file: Path = write_experiment(compare_data)
         (file.parent / "genres").mkdir()
-        (file.parent / "kinds").mkdir()
         loose = {"name": "lab.v1.genre.loose", "extends": "compare", "verdict_form": "none"}
         (file.parent / "genres" / "loose.yaml").write_text(yaml.safe_dump(loose))
-        (file.parent / "kinds" / "bad.yaml").write_text("name: lab.v1.sensor.bad\nsummary: s\n")
         lab = str(file.parent)
         genres = _json(_run("genres", "--lab", lab, "--json"))
         assert [p["kind"] for p in genres["rejected"]["lab.v1.genre.loose"]] == ["genre_narrowing"]
-        kinds = _json(_run("kinds", "--lab", lab, "--json"))
-        # Changed requirement (review D5): a sensor kind's metrics are a key its record
-        # requires, so a file without them is refused as any missing key is.
-        refused = kinds["rejected"]["lab.v1.sensor.bad"]
-        assert [(p["kind"], p["path"]) for p in refused] == [("missing_key", "metrics")]
         assert "refused lab.v1.genre.loose" in " ".join(_run("genres", "--lab", lab).stdout.split())
 
-    def test_a_kind_named_with_a_segment_the_registry_forbids_is_refused(
+    def test_a_genre_named_with_a_segment_the_registry_forbids_is_refused(
         self, compare_data: dict[str, Any], write_experiment: Write
     ) -> None:
-        """One grammar: a kind ix accepted that matrix's registry could never register would
-        be a kind no adapter can serve. ``agent`` is a component kind in matrix's grammar."""
+        """One grammar: a name ix accepted that the registry could never register would be one
+        no package could ship. ``agent`` is a component's segment in matrix's grammar."""
         file: Path = write_experiment(compare_data)
-        (file.parent / "kinds").mkdir()
-        (file.parent / "kinds" / "agent.yaml").write_text(
-            "name: lab.v1.subject.agent\nsummary: s\n"
+        (file.parent / "genres").mkdir()
+        (file.parent / "genres" / "agent.yaml").write_text(
+            "name: lab.v1.genre.agent\nextends: compare\n"
         )
         lab = str(file.parent)
-        document = _json(_run("kinds", "--lab", lab, "--json"))
-        assert "lab.v1.subject.agent" not in document["kinds"]
-        (refused,) = document["rejected"]["lab.v1.subject.agent"]
+        document = _json(_run("genres", "--lab", lab, "--json"))
+        assert "lab.v1.genre.agent" not in document["genres"]
+        (refused,) = document["rejected"]["lab.v1.genre.agent"]
         assert (refused["kind"], refused["path"], refused["got"]) == (
-            "kind_invalid", "name", "lab.v1.subject.agent",
+            "genre_invalid", "name", "lab.v1.genre.agent",
         )  # fmt: skip
         assert "segment 'agent'" in refused["message"] and "rename" in refused["fix"]
-        printed = " ".join(_run("kinds", "--lab", lab).stdout.split())
-        assert "refused lab.v1.subject.agent" in printed and "segment 'agent'" in printed
+        printed = " ".join(_run("genres", "--lab", lab).stdout.split())
+        assert "refused lab.v1.genre.agent" in printed and "segment 'agent'" in printed
 
 
 # --- the checked-in examples and the lab -----------------------------------------------
@@ -935,9 +918,9 @@ class TestExamplesAndLab:
         assert planned.exit_code == 0, planned.stderr
         plan = _json(planned)
         assert plan["experiment"] == example
-        # Every kind they use has an adapter here; whether this host can start them (./proxy,
+        # Every type they use has an adapter here; whether this host can start them (./proxy,
         # k6, the claude CLI) is the plan's requirements.
-        assert document["warnings"] == [] and plan["unimplemented"] == []
+        assert document["warnings"] == [] and plan["unbuildable"] == []
         assert plan["runnable"] is all(r["holds"] for r in plan["requirements"])
 
     def test_the_proxy_comparison(self) -> None:
@@ -1060,7 +1043,7 @@ class TestExamplesAndLab:
             assert plan.trials.total == plan.probes.count * plan.trials.repeats
             # Every kind it uses has an adapter here; whether this host can start them (the
             # claude CLI) is the plan's requirements.
-            assert plan.unimplemented == ()
+            assert plan.unbuildable == ()
             assert plan.runnable is all(r.holds for r in plan.requirements)
 
     def test_the_labs_routing_experiment(self) -> None:
@@ -1093,7 +1076,7 @@ class TestRunReportAndRunsCommands:
         assert f"ix register {file}" in error["fix"] and "--exploratory" in error["fix"]
         assert not (file.parent / ".ix").exists()
 
-    def test_run_refuses_an_invalid_experiment_and_a_kind_it_has_no_adapter_for(
+    def test_run_refuses_an_invalid_experiment_and_a_type_it_does_not_have(
         self, compare_data: dict[str, Any], evaluate_data: dict[str, Any], write_experiment: Write
     ) -> None:
         del compare_data["margin"]
@@ -1101,13 +1084,14 @@ class TestRunReportAndRunsCommands:
         assert invalid.exit_code == 3
         assert _error(invalid)["problems"][0]["kind"] == "margin_required"
         evaluate_data["probes"][0] = {
-            "id": "ask", "kind": "inspect-task", "task": "humaneval",
+            "id": "ask", "type": "lab.v1.probe.ask",
             "truth": {"expectation": "must_trigger", "expected_skill": "review"},
         }  # fmt: skip
-        other = str(write_experiment(evaluate_data, "agent"))
-        agent = _run("run", other, "--exploratory", "--json")
-        assert agent.exit_code == 3 and "no adapter for" in _error(agent)["message"]
-        assert "ix.v1.probe.inspect-task" in _error(agent)["message"]
+        other = write_experiment(evaluate_data, "agent")
+        agent = _run("run", str(other), "--exploratory", "--json")
+        assert agent.exit_code == 3
+        (unknown, *_) = _error(agent)["problems"]
+        assert (unknown["kind"], unknown["got"]) == ("name_unknown", "lab.v1.probe.ask")
 
     def test_report_and_runs_before_any_run(
         self, compare_data: dict[str, Any], write_experiment: Write

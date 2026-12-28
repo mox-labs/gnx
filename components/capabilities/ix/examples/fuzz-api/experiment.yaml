@@ -1,0 +1,15 @@
+# An API searched for a request, made from its own specification, that makes it fail. Needs
+# `schemathesis` on PATH (uv tool install schemathesis).
+name: fuzz-api
+question: Is there a request the specification describes that makes the service fail?
+genre: fuzz
+subjects:
+  api:
+    type: process
+    command: [python3, api.py, "18090"]
+    url: http://127.0.0.1:18090
+    ready: http://127.0.0.1:18090/openapi.json
+probes:
+  - {id: every-operation, type: api-fuzz, spec: "{url}/openapi.json"}
+primary: {metric: property_held}
+repeats: 3

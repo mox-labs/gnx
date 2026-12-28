@@ -26,19 +26,19 @@ it cannot (a domain function that shells out through a helper, a port that leaks
 adapter's type).
 
 **H3. One registry, composed from config.** Everything that plugs in registers through the
-one registry (matrix's `Registry`, discovered from the `gnx.extensions` entry point)
+one registry (gnx's `Registry`, discovered from the `gnx.extensions` entry point)
 under a point its namespace owns. The composition root builds what config names by
 resolving it through the registry. A hard-coded table of adapters in a composition root is
 a fail: it makes the package unextensible without editing it.
-Ruled exception (the owner, 2026-10-14, under H6): genre and kind *declarations* are data,
-not components. They stay YAML files found through ix's `ix.genre` / `ix.kind` entry
-points, are only ever parsed, and meet the registry's adapters in ix's one composition
-seam. Do not report this as an H3 failure; report only if that seam leaks.
+Ruled exception (2026-10-14, under H6): a *genre* is data, not a component. It stays a YAML
+file, which a package registers at ix's `ix.genre` point and a lab keeps in its own folder, is
+only ever parsed, and meets the registry's adapters in ix's one composition seam. Do not report
+this as an H3 failure; report only if that seam leaks.
 Ruled exception (the owner, 2026-10-22): hardline's backends register through hardline's own
-`hardline.backends` entry points, its built-ins included, since matrix depends on hardline and
-hardline cannot use matrix's `Registry` without a cycle. Composition discovers them like a
-third party's; no table names them. It moves to slick's registry later, like the others. Do
-not report this as an H3 failure; report a hard-coded backend table, or a discovery that lets
+`hardline.backends` entry points, its built-ins included. The reason given, a cycle through
+matrix's registry, ended when the registry moved to gnx, and the group ends in step 3 of gnx's
+design record of 2026-12-24. Until then, composition discovers them like a third party's; no table
+names them. Do not report this as an H3 failure; report a hard-coded backend table, or a discovery that lets
 one broken entry point fail the rows of another.
 
 **H6. Architect for evolution: no unexamined one-way doors.** The owner's main goal. A
@@ -48,8 +48,8 @@ an entry-point group, a registry point name, a CLI flag or exit code, and the `-
 agents learn from. Each new one must be needed now, named and versioned, and as small as
 the need. Everything else stays internal (underscore, out of `__all__`). The registry and
 some core APIs will move to slick: a package reaches the registry through one seam in its
-composition root, so the swap is one change in one place, and builds nothing on matrix's
-registry beyond what it uses today.
+composition root and by its methods alone, so the swap is one change in one place, and builds
+nothing on gnx's registry beyond what it uses today.
 
 **H4. Tests verify requirements.** No test is weakened, skipped or deleted to make a change
 pass. A changed requirement is named as such. A new bug gets a regression test that fails

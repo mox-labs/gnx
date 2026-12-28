@@ -12,6 +12,8 @@ from __future__ import annotations
 from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 
+from gnx.problems import Problem
+
 from recon.core import (
     READ_MAX_BYTES,
     READ_MAX_RECORDS,
@@ -22,7 +24,6 @@ from recon.core import (
     NotFoundError,
     PlanDocument,
     PlanWrites,
-    Problem,
     SourcedValue,
     Span,
     StreamDocument,
@@ -54,6 +55,7 @@ if TYPE_CHECKING:
         ConfigFile,
         ConfigGiven,
         DeliverDocument,
+        DeliverSpec,
         EventCallback,
         Hold,
         Interval,
@@ -75,8 +77,9 @@ if TYPE_CHECKING:
         WindowSpec,
     )
     from recon.core import Collection as CoreCollection
+    from recon.observe.application.deliverers import Give
     from recon.observe.application.ranges import RangeRuns
-    from recon.observe.domain.delivery import Deliverer, SubscriptionStore
+    from recon.observe.domain.delivery import SubscriptionStore
     from recon.observe.domain.joins import KeyJoin
     from recon.observe.domain.scheduling import ScheduleHost, Scheduler, ScheduleStore
 
@@ -98,7 +101,7 @@ class Observation:
         key_join: Callable[[str], KeyJoin] | None = None,
         memory_keys: int = MEMORY_KEYS,
         subscriptions: SubscriptionStore | None = None,
-        deliverer: Deliverer | None = None,
+        giving: Callable[[str, DeliverSpec], Give] | None = None,
     ) -> None:
         """``schedulers`` makes the operating system's scheduler of a platform (None: the
         host's own), which ``schedule_*`` run through, with the ``schedule_store`` beside each
@@ -107,8 +110,8 @@ class Observation:
         ``key_join`` gives the join of a mission's change detection's comparisons of more than
         ``memory_keys`` keys, by the mission's name (None: all in memory). ``subscriptions``
         keeps what each subscription acked (None: the ``subscribe``, ``ack``, ``unsubscribe``
-        and ``deliver`` operations are refused); ``deliverer`` gives a subscription's
-        deliveries to its ``command:`` (None: ``deliver`` is refused)."""
+        and ``deliver`` operations are refused); ``giving`` is what gives a delivery as
+        a mission's ``deliver:`` says (None: ``deliver`` is refused)."""
         self._collection = collection
         self._missions = missions
         self._archives = archives
@@ -132,14 +135,13 @@ class Observation:
         )
         self._subscriptions = (
             None
-            if subscriptions is None or deliverer is None
+            if subscriptions is None or giving is None
             else Subscriptions(
                 store=subscriptions,
                 clock=clock,
                 prepare=self._prepare,
                 reader=self._follow.change_reader,
-                deliverer=deliverer,
-                project=missions.project,
+                giving=giving,
             )
         )
         self._retention = Retention(archives, clock, self._subscriptions)
@@ -504,8 +506,8 @@ class Observation:
             except Exception as exc:  # a receiver that fails is said, never the stream's end
                 started.append(
                     Problem(
-                        "",
-                        f"telemetry stopped going to a receiver that failed: {exc!r}",
+                        path="",
+                        message=f"telemetry stopped going to a receiver that failed: {exc!r}",
                         kind="telemetry_failed",
                         fix="the collected data is unaffected; fix the on_event callback",
                     )
@@ -662,9 +664,9 @@ class Observation:
 
     def deliver(self, name: str, *, subscription: str | None = None) -> DeliverDocument:
         """Give each subscription with ``deliver:`` (or the one named) the rows it has not
-        acked, to its command: at most ``max_per_tick`` one at a time, the rest as one row
-        counting them, all within its ``deadline``. A row a command fails is given again next
-        time and set aside after ``attempts``, each said as a warning, never raised. Raises
+        acked, to its deliverer: at most ``max_per_tick`` one at a time, the rest as one row
+        counting them, all within its ``deadline``. A row that fails is given again next time
+        and set aside after ``attempts``, each said as a warning, never raised. Raises
         NotFoundError for a subscription the config does not declare, UsageError for one with
         no ``deliver:``."""
         return self._subscribing().deliver(name, subscription)

@@ -18,8 +18,10 @@ from ix.domain.analysis import (
     Finding,
     Interval,
     Outcome,
+    Searched,
     Spread,
 )
+from ix.domain.campaign import Campaign, Counterexample
 from ix.domain.design import RoleAssignment, SelectedSensor, SourcedValue
 from ix.domain.experiment import (
     EnvironmentConfig,
@@ -36,16 +38,6 @@ from ix.domain.experiment import (
     Threshold,
 )
 from ix.domain.genre import AnalysisRef, GenreDesign, Repeats, Role
-from ix.domain.kind import (
-    Confusion,
-    DefaultBy,
-    EnvironmentKind,
-    Metric,
-    Option,
-    ProbeKind,
-    SensorKind,
-    SubjectKind,
-)
 from ix.domain.plan import (
     Duration,
     ModelCallCount,
@@ -62,21 +54,32 @@ from ix.domain.registration import Amendment, Deviation, Registration
 from ix.domain.report import RunSummary, TrialCounts
 from ix.domain.run import Failure, Interaction, Reading, Trial
 from ix.domain.summaries import ConfusionTable, LabelScore, ProbeScreen
+from ix.domain.types import (
+    AdapterType,
+    Confusion,
+    EnvironmentSpec,
+    Metric,
+    ProbeSpec,
+    SensorSpec,
+    SubjectSpec,
+)
 
 __all__ = [
+    "AdapterType",
     "Amendment",
     "Analysis",
     "AnalysisRef",
     "CalibrationCheck",
+    "Campaign",
     "Confusion",
     "ConfusionTable",
     "Content",
+    "Counterexample",
     "Decision",
-    "DefaultBy",
     "Deviation",
     "Duration",
     "EnvironmentConfig",
-    "EnvironmentKind",
+    "EnvironmentSpec",
     "Estimate",
     "Failure",
     "FailureCount",
@@ -92,13 +95,12 @@ __all__ = [
     "MetricExpectation",
     "MetricRef",
     "ModelCallCount",
-    "Option",
     "OrderPlan",
     "Outcome",
     "PlannedProbes",
     "ProbeConfig",
     "ProbeFile",
-    "ProbeKind",
+    "ProbeSpec",
     "ProbeScreen",
     "Provenance",
     "Reading",
@@ -110,15 +112,16 @@ __all__ = [
     "RoleAssignment",
     "RunSummary",
     "RuntimeOrigin",
+    "Searched",
     "SelectedSensor",
     "Sensitivity",
     "SensorConfig",
-    "SensorKind",
+    "SensorSpec",
     "Shape",
     "SourcedValue",
     "Spread",
     "SubjectConfig",
-    "SubjectKind",
+    "SubjectSpec",
     "Threshold",
     "Trial",
     "TrialCounts",

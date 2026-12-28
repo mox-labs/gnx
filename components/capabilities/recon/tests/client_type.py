@@ -13,6 +13,7 @@ import json
 import threading
 from typing import TYPE_CHECKING, Any
 
+from gnx.problems import Problem
 from pydantic import BaseModel, ConfigDict
 
 from recon.extension import (
@@ -23,7 +24,6 @@ from recon.extension import (
     Item,
     Page,
     Position,
-    Problem,
     Record,
     RecordsKind,
     Run,
@@ -54,7 +54,14 @@ class PagesCollector:
     def check(self, run: Run) -> list[Problem]:
         settings = run.settings_as(PagesSettings)
         if settings.size < 1:
-            return [Problem("size", "a page holds one item at least", fix="size: 1 or more")]
+            return [
+                Problem(
+                    path="size",
+                    message="a page holds one item at least",
+                    kind="invalid_value",
+                    fix="size: 1 or more",
+                )
+            ]
         return []
 
     def collect(self, run: Run, resume: Position | None) -> Iterator[Item]:

@@ -55,7 +55,7 @@ uv --project components/capabilities run ix mutants sample <experiment> --n 5 --
 Each drawn mutant is pinned as a probe file:
 
 ```yaml
-kind: mutant
+type: mutant
 options:
   file: "src/calc/ops.py"
   start: [11, 18]

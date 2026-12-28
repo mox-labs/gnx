@@ -158,7 +158,6 @@ def test_the_public_names_are_as_promised() -> None:
             "ModelRegistry",
             "ModelRuntime",
             "ModelSpec",
-            "Problem",
             "RawCompletion",
             "Reason",
             "Request",

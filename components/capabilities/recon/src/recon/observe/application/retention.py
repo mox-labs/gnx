@@ -15,7 +15,9 @@ import contextlib
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
-from recon.core import ARCHIVE_ID_FORMAT, Problem, kept_in_tombstone, window_opened
+from gnx.problems import Problem
+
+from recon.core import ARCHIVE_ID_FORMAT, kept_in_tombstone, window_opened
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -186,8 +188,8 @@ class Retention:
                     continue
                 problems.append(
                     Problem(
-                        f"subscriptions.{index}",
-                        f"subscription {subscription} has not acked change rows in {count} "
+                        path=f"subscriptions.{index}",
+                        message=f"subscription {subscription} has not acked change rows in {count} "
                         f"archive(s) retain: would remove, so they are kept until it does",
                         kind="subscription_behind",
                         fix=f"read and ack them (recon subscribe {name} {subscription}, then "

@@ -13,7 +13,7 @@ from typing import Any
 import yaml
 
 from gnx.domain.catalog import Component
-from gnx.domain.errors import GnxError
+from gnx.domain.errors import CommandError
 
 
 def load_components(root: Path) -> list[Component]:
@@ -46,12 +46,12 @@ def load_bundles(root: Path) -> dict[str, Any]:
     path = root / "components" / "bundles.yaml"
     fix = "run gnx from the root of a repository whose components/bundles.yaml declares plugins"
     if not path.exists():
-        raise GnxError(
+        raise CommandError(
             "components/bundles.yaml not found — it declares the plugin projections",
             kind="config",
             fix=fix,
         )
     doc: dict[str, Any] = yaml.safe_load(path.read_text()) or {}
     if not doc.get("plugins"):
-        raise GnxError("components/bundles.yaml declares no plugins", kind="config", fix=fix)
+        raise CommandError("components/bundles.yaml declares no plugins", kind="config", fix=fix)
     return doc

@@ -87,6 +87,7 @@ recon = "recon.adapters._in.cli:main"
 "hardline.payload-type" = "hardline._matrix:register"
 "ix.component" = "ix.composition.entry_point:register"
 "ix.ix.environment" = "ix.composition.entry_point:register"
+"ix.ix.genre" = "ix.composition.entry_point:register"
 "ix.ix.mutant-source" = "ix.composition.entry_point:register"
 "ix.ix.probe" = "ix.composition.entry_point:register"
 "ix.ix.sensor" = "ix.composition.entry_point:register"
@@ -101,21 +102,16 @@ recon = "recon.adapters._in.cli:main"
 "matrix.store" = "matrix.composition.builtins:register"
 "recon.component" = "recon._matrix:register"
 "recon.payload-type" = "recon._matrix:register"
-"recon.recon.collector" = "recon._matrix:register"
-"recon.recon.converter" = "recon._matrix:register"
-"recon.recon.source" = "recon._matrix:register"
-"recon.recon.transform" = "recon._matrix:register"
+"recon.recon.collector" = "recon._registry:register"
+"recon.recon.converter" = "recon._registry:register"
+"recon.recon.deliverer" = "recon._registry:register"
+"recon.recon.source" = "recon._registry:register"
+"recon.recon.transform" = "recon._registry:register"
 
 [project.entry-points."hardline.backends"]
 anthropic = "hardline.adapters._out.anthropic_native:AnthropicBackend"
 mock = "hardline.adapters._out.mock:MockBackend"
 openai-compat = "hardline.adapters._out.openai_compat:OpenAICompatBackend"
-
-[project.entry-points."ix.genre"]
-ix = "ix.builtin.genres"
-
-[project.entry-points."ix.kind"]
-ix = "ix.builtin.kinds"
 
 [build-system]
 requires = [

@@ -23,19 +23,19 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 import yaml
-from ix_fakes import LOG, FakeLoad, carried, experiment, fake_registry
+from ix_fakes import LOG, FakeLoad, experiment, fake_registry, made, stand_for
 
 from ix.adapters._out.compose import ComposeEnvironment, ownership_file
 from ix.adapters._out.matrix_process import MatrixLauncher
 from ix.application import running
+from ix.application.experiments import examine
 from ix.composition import Root
 from ix.domain import schema
-from ix.domain.experiment import EnvironmentConfig
 from ix.domain.run import HarnessError
-from ix.extension import POINTS
+from ix.extension import StoodIn
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator, Mapping
+    from collections.abc import Iterator
 
     from ix.domain.run import Target
 
@@ -185,14 +185,16 @@ class Scope:
             await release()
 
 
-def _compose(tmp_path: Path, **options: Any) -> EnvironmentConfig:
+def _compose(tmp_path: Path, **options: Any) -> ComposeEnvironment:
+    """The ``compose`` environment of the file in ``tmp_path``, which it writes."""
     (tmp_path / "compose.yaml").write_text("services: {}\n")
+    return _environment(**options)
+
+
+def _environment(**options: Any) -> ComposeEnvironment:
     written = {"file": "compose.yaml", **options}
-    return EnvironmentConfig(kind="compose", options=carried("environment", "compose", written))
-
-
-def _environment() -> ComposeEnvironment:
-    return ComposeEnvironment(MatrixLauncher())
+    found: ComposeEnvironment = made("environment", "compose", written, launcher=MatrixLauncher())
+    return found
 
 
 class TestUpAndDown:
@@ -200,7 +202,7 @@ class TestUpAndDown:
         self, docker: Docker, tmp_path: Path
     ) -> None:
         scope = Scope()
-        bindings = await _environment().up(_compose(tmp_path), base=str(tmp_path), scope=scope)
+        bindings = await _compose(tmp_path).up(base=str(tmp_path), scope=scope)
         assert bindings == {
             "db": {"image": "postgres:17", "image_id": "sha256:def456"},
             "web": {
@@ -233,7 +235,7 @@ class TestUpAndDown:
         docker.set(up_exit=1)
         scope = Scope()
         with pytest.raises(HarnessError) as failed:
-            await _environment().up(_compose(tmp_path), base=str(tmp_path), scope=scope)
+            await _compose(tmp_path).up(base=str(tmp_path), scope=scope)
         assert failed.value.reason == "not_ready" and "unhealthy" in str(failed.value)
         await scope.release()
         assert docker.state["down"] == 1
@@ -243,9 +245,7 @@ class TestUpAndDown:
     ) -> None:
         docker.set(up_sleep=30)
         scope = Scope()
-        bringing = asyncio.ensure_future(
-            _environment().up(_compose(tmp_path), base=str(tmp_path), scope=scope)
-        )
+        bringing = asyncio.ensure_future(_compose(tmp_path).up(base=str(tmp_path), scope=scope))
         while "up_pid" not in docker.state:
             await asyncio.sleep(0.02)
         bringing.cancel()
@@ -268,7 +268,7 @@ class TestUpAndDown:
             build=True,
             pull="never",
         )
-        await _environment().up(environment, base=str(tmp_path), scope=Scope())
+        await environment.up(base=str(tmp_path), scope=Scope())
         up = next(argv for argv in docker.calls if "up" in argv)
         assert up[3:] == [
             "-p", "mine", "--profile", "debug", "--env-file", str(tmp_path / "ci.env"),
@@ -283,9 +283,7 @@ class TestTheProject:
         docker.set(existing="3f2a9c1d")
         scope = Scope()
         with pytest.raises(HarnessError) as refused:
-            await _environment().up(
-                _compose(tmp_path, project="mine"), base=str(tmp_path), scope=scope
-            )
+            await _compose(tmp_path, project="mine").up(base=str(tmp_path), scope=scope)
         assert refused.value.reason == "address_in_use" and "down -v" in str(refused.value)
         assert "up" not in docker.verbs() and scope.releases == []
 
@@ -311,7 +309,7 @@ class TestTheProject:
             ]
         )
         scope = Scope()
-        await _environment().up(_compose(tmp_path), base=str(tmp_path), scope=scope)
+        await _compose(tmp_path).up(base=str(tmp_path), scope=scope)
         swept = [argv for argv in docker.calls if "down" in argv]
         assert swept == [
             ["compose", "-p", f"ix-killed-run-{gone.pid}", "down", "-v", "--remove-orphans"]
@@ -325,8 +323,8 @@ class TestLiveness:
     async def test_a_service_that_stopped_or_turned_unhealthy_is_lost(
         self, docker: Docker, tmp_path: Path
     ) -> None:
-        provider = _environment()
-        bindings = await provider.up(_compose(tmp_path), base=str(tmp_path), scope=Scope())
+        provider = _compose(tmp_path)
+        bindings = await provider.up(base=str(tmp_path), scope=Scope())
         assert await provider.lost(bindings) is None
         docker.set(containers=[_WEB, {**_DB, "Health": "unhealthy"}])
         assert await provider.lost(bindings) == "service db is unhealthy"
@@ -340,8 +338,8 @@ class TestLiveness:
     ) -> None:
         """Regression: ``ps`` rows were keyed by service, so a replica that stopped was
         hidden by another listed after it."""
-        provider = _environment()
-        bindings = await provider.up(_compose(tmp_path), base=str(tmp_path), scope=Scope())
+        provider = _compose(tmp_path)
+        bindings = await provider.up(base=str(tmp_path), scope=Scope())
         stopped = {**_WEB, "State": "exited", "ExitCode": 1}
         docker.set(containers=[stopped, _WEB, _DB])
         assert await provider.lost(bindings) == "service web is exited (exit code 1)"
@@ -351,10 +349,8 @@ class TestPreflight:
     def test_what_the_host_lacks_is_told_before_anything_starts(
         self, docker: Docker, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        provider = _environment()
-
         def told(**options: Any) -> dict[str, tuple[bool, str]]:
-            found = provider.requirements({"file": "compose.yaml", **options}, base=str(tmp_path))
+            found = _environment(**options).requirements(base=str(tmp_path))
             return {r.need: (r.holds, r.why) for r in found}
 
         assert told()["the compose file 'compose.yaml' is there"] == (
@@ -380,27 +376,20 @@ class TestPreflight:
 
 
 class _Aiming(FakeLoad):
-    async def apply(
-        self, options: Mapping[str, Any], target: Target, *, seed: int
-    ) -> Mapping[str, Mapping[str, Any]]:
-        LOG.append(f"target {options['target']}")
-        return await super().apply(options, target, seed=seed)
+    async def apply(self, target: Target, *, seed: int) -> Any:
+        LOG.append(f"target {self._config.target}")
+        return await super().apply(target, seed=seed)
 
 
 def _registry() -> Any:
     registry = fake_registry(probe=_Aiming)
-    registry.register(
-        POINTS["environment"],
-        schema.url("environment", "compose"),
-        lambda *, launcher: ComposeEnvironment(launcher),
-        needs={"launcher"},
-    )
+    stand_for(registry, "environment", "compose", ComposeEnvironment, needs={"launcher"})
     return registry
 
 
 def _lab(write_experiment: Write, target: str = "{web.url}/x") -> Path:
     data = experiment(repeats=5)
-    data["environment"] = {"kind": "compose", "file": "compose.yaml"}
+    data["environment"] = {"type": "compose", "file": "compose.yaml"}
     data["probes"][0]["target"] = target
     file: Path = write_experiment(data)
     (file.parent / "compose.yaml").write_text(yaml.safe_dump({"services": {"web": {}}}))
@@ -451,21 +440,19 @@ class TestARun:
     def test_a_dry_run_says_the_stack_is_brought_up_for_real(
         self, docker: Docker, write_experiment: Write
     ) -> None:
+        class Stands:
+            def stand_in(self) -> StoodIn:
+                return StoodIn()
+
         file = _lab(write_experiment)
-        experiment_ = Root(registry=_registry()).load(file)
+        vocabulary = Root(registry=_registry()).vocabulary()
+        examined = examine(yaml.safe_load(file.read_text()), vocabulary)
         stood, notes = running.stand_in(
-            experiment_.model_copy(update={"subjects": {}}),
-            _probes(experiment_),
-            lambda kind: ComposeEnvironment(MatrixLauncher()) if "compose" in kind else None,
+            examined, lambda name, config: Stands() if ".subject." in name else None
         )
         assert "environment: compose is brought up for real; it has no stand-in" in notes
-        assert stood.environment == experiment_.environment
-
-
-def _probes(found: Any) -> Any:
-    from ix.domain.experiment import probe_set
-
-    return probe_set(found.probes)
+        assert examined.experiment is not None
+        assert stood.environment == examined.experiment.environment
 
 
 class _Traced(Scope):
@@ -503,26 +490,25 @@ class _Traced(Scope):
 class TestTracing:
     def _bring_up(self, environment: Any, scope: _Traced) -> None:
         kit = running.Kit(
-            subjects={}, probes={}, sensors={},
-            environments={schema.url("environment", "none"): environment}, clock_ns=lambda: 0,
-        )  # fmt: skip
+            types={}, build=lambda name, config: None, clock_ns=lambda: 0, environment=environment
+        )
         asyncio.run(running.bring_up(running.setup_of(_manifest()), kit, scope))
 
     def test_bringing_the_environment_up_is_a_span(self) -> None:
         class Up:
-            async def up(self, environment: Any, *, base: str, scope: Any) -> Any:
+            async def up(self, *, base: str, scope: Any) -> Any:
                 return {"web": {"url": "http://127.0.0.1:1"}}
 
         scope = _Traced()
         self._bring_up(Up(), scope)
         ((name, attributes),) = scope.spans
         assert name == "ix.environment"
-        assert attributes["ix.environment.kind"] == "none"
+        assert attributes["ix.environment.type"] == "none"
         assert attributes["ix.environment.services"] == ["web"]
 
     def test_a_bring_up_that_fails_marks_its_span_failed(self) -> None:
         class Down:
-            async def up(self, environment: Any, *, base: str, scope: Any) -> Any:
+            async def up(self, *, base: str, scope: Any) -> Any:
                 raise HarnessError("not_ready", "the stack did not come up")
 
         scope = _Traced()
@@ -582,13 +568,10 @@ async def test_a_real_stack_comes_up_bound_is_watched_and_comes_down(tmp_path: P
             """
         )
     )
-    provider = ComposeEnvironment(MatrixLauncher())
+    provider = _environment()
     scope = Scope(run_id=f"live-{os.getpid()}")
     try:
         bindings = await provider.up(
-            EnvironmentConfig(
-                kind="compose", options=carried("environment", "compose", {"file": "compose.yaml"})
-            ),
             base=str(tmp_path),
             scope=scope,
         )

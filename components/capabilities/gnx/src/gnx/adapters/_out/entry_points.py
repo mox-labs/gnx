@@ -14,7 +14,7 @@ from importlib.metadata import EntryPoint, distributions
 from typing import TYPE_CHECKING
 
 from gnx.domain.commands import UNREADABLE, Declaration
-from gnx.domain.errors import GnxError
+from gnx.domain.errors import CommandError
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -61,13 +61,14 @@ def run(declaration: Declaration, prog: str, args: Sequence[str], *, quiet: bool
     try:
         target = EntryPoint(declaration.name, declaration.value, GROUP).load()
     except Exception as error:
-        raise GnxError(
+        raise CommandError(
             f"{declaration.distribution} declares the command {declaration.name!r} as "
             f"{declaration.value}, which does not load: {type(error).__name__}: {error}",
             kind="unloadable",
             fix=f"reinstall {declaration.distribution}, or report it to its maintainer; "
             "every other gnx command still works",
-            details={"distribution": declaration.distribution, "value": declaration.value},
+            distribution=declaration.distribution,
+            value=declaration.value,
         ) from error
     saved = sys.argv
     sys.argv = [prog, *args]
@@ -76,11 +77,11 @@ def run(declaration: Declaration, prog: str, args: Sequence[str], *, quiet: bool
     except Exception as error:  # a defect in the command: said as one envelope, attributed
         if not quiet:
             traceback.print_exc()
-        raise GnxError(
+        raise CommandError(
             f"{declaration.distribution}'s command {declaration.name!r} raised "
             f"{type(error).__name__}: {error}",
             fix=f"report this as a bug in {declaration.distribution}, with the command",
-            details={"distribution": declaration.distribution},
+            distribution=declaration.distribution,
         ) from error
     finally:
         sys.argv = saved

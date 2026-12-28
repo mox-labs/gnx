@@ -17,7 +17,7 @@ genre: evaluate
 
 subjects:
   catalog:
-    kind: agent-session
+    type: agent-session
     description: The gnx marketplace as shipped, loaded into a real agent session.
     runtime: claude-sdk
     # One turn: the Skill call happens in the first assistant turn, and stopping there

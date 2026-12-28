@@ -10,18 +10,23 @@ import subprocess
 from typing import TYPE_CHECKING, Any
 
 import pytest
-from pydantic import ValidationError
+import yaml
+from ix_fakes import shipped_types
 
+import ix
 from ix.adapters._out.provenance import checkout, contents, digest
-from ix.domain.experiment import Experiment
-from ix.domain.kind import Kind, check_options, kind_of
+from ix.application.experiments import examine
+from ix.domain.config import read
 from ix.domain.provenance import Content, Named, named_files
 from ix.domain.registration import Registration, deviations
 
 if TYPE_CHECKING:
     from pathlib import Path
 
-    from ix.domain.kind import Kinds
+    from gnx.problems import Problem
+
+    from ix.application.experiments import Vocabulary
+    from ix.domain.types import Port
 
 
 def _folder(root: Path, files: dict[str, str]) -> Path:
@@ -54,76 +59,93 @@ class TestTheDigestRule:
         assert len(digest(folder)) == 64
 
 
+def _named(experiment: dict[str, Any], vocabulary: Vocabulary) -> tuple[Named, ...]:
+    return named_files(examine(experiment, vocabulary).entries)
+
+
+def _problems(port: Port, name: str, options: dict[str, Any]) -> list[Problem]:
+    one = shipped_types().get(port, name)
+    assert one is not None
+    return list(read(one.config, options, "s", f"{port} {name}", whole=False).problems)
+
+
 class TestTheFilesAnExperimentNames:
     def test_each_option_of_a_path_type_names_its_files_in_every_cell(
-        self, builtin_kinds: Kinds
+        self, vocabulary: Vocabulary
     ) -> None:
-        experiment = Experiment.model_validate(
-            {
-                "name": "variants",
-                "question": "Which skill fires?",
-                "genre": "evaluate",
-                "factors": {"variant": ["terse", "verbose"]},
-                "subjects": {
-                    "agent": {
-                        "kind": "agent-session",
-                        "runtime": "mock",
-                        "skills": ["skills/{variant}"],
-                        "plugins": [{"type": "local", "path": "plugins/lint"}],
-                        "model": "not-a-path",
-                    }
-                },
-                "sensors": [{"kind": "judge", "rubric_file": "rubric.md", "model_runtime": "mock"}],
-            }
-        )
-        assert named_files(experiment, builtin_kinds) == (
+        experiment: dict[str, Any] = {
+            "name": "variants",
+            "question": "Which skill fires?",
+            "genre": "evaluate",
+            "factors": {"variant": ["terse", "verbose"]},
+            "subjects": {
+                "agent": {
+                    "type": "agent-session",
+                    "runtime": "mock",
+                    "skills": ["skills/{variant}"],
+                    "plugins": [{"type": "local", "path": "plugins/lint"}],
+                    "model": "not-a-path",
+                }
+            },
+            "sensors": [{"type": "judge", "rubric_file": "rubric.md", "model_runtime": "mock"}],
+        }
+        assert _named(experiment, vocabulary) == (
             Named("subjects.agent", "plugins", "plugins/lint", "plugin"),
             Named("subjects.agent", "skills", "skills/terse", "skill"),
             Named("subjects.agent", "skills", "skills/verbose", "skill"),
-            Named("sensors.0", "rubric_file", "rubric.md", "rubric file"),
+            Named("sensors.judge", "rubric_file", "rubric.md", "rubric file"),
         )
 
     def test_a_paths_option_holds_paths_or_mappings_that_hold_one(
-        self, builtin_kinds: Kinds
+        self, vocabulary: Vocabulary
     ) -> None:
-        session = builtin_kinds.get("subject", "agent-session")
-        assert session is not None
         plugin = {"type": "local", "path": "plugins/lint"}
-        assert check_options(session, {"runtime": "mock", "plugins": [plugin]}, "s") == []
-        (problem,) = check_options(session, {"runtime": "mock", "skills": [{}]}, "s")
-        assert (problem.path, problem.kind) == ("s.skills", "option_invalid")
-        assert "a list of paths" in problem.message
+        options: dict[str, Any] = {"runtime": "mock", "plugins": [plugin]}
+        assert _problems("subject", "agent-session", options) == []
+        (problem,) = _problems("subject", "agent-session", {"runtime": "mock", "skills": [{}]})
+        assert (problem.path, problem.kind) == ("s.skills.0", "option_invalid")
+
+    def test_what_is_wrong_in_one_entry_hides_no_file_of_another(
+        self, vocabulary: Vocabulary
+    ) -> None:
+        experiment = {
+            "name": "x", "question": "?", "genre": "evaluate",
+            "subjects": {"a": {"type": "agent-session", "runtime": "mock", "skills": ["s"]},
+                         "b": {"type": "agent-session", "skils": ["t"]}},
+        }  # fmt: skip
+        assert [n.path for n in _named(experiment, vocabulary)] == ["s"]
 
 
 class TestTheFilesACommandNames:
     def test_each_item_is_an_argument_relative_to_what_within_names(
-        self, builtin_kinds: Kinds, tmp_path: Path
+        self, vocabulary: Vocabulary, tmp_path: Path
     ) -> None:
         """The program and each argument are candidates, relative to ``cwd`` for a process
         and to the experiment for a session's ``setup``; only those that name a file are
-        digested, never expanded; a level that is a number (``{port}``) is no path."""
-        experiment = Experiment.model_validate(
+        digested, never expanded."""
+        experiment: dict[str, Any] = (
             {
                 "name": "commands",
                 "question": "Which is faster?",
                 "genre": "characterize",
-                "factors": {"port": [1, 2]},
+                "factors": {"mode": ["slow", "fast"]},
                 "subjects": {
                     "server": {
-                        "kind": "process",
-                        "command": ["./serve", "conf/*.yaml", "--port", "{port}", 8080],
+                        "type": "process",
+                        "command": ["./serve", "conf/*.yaml", "--mode={mode}"],
                         "cwd": "app",
                     },
-                    "agent": {"kind": "agent-session", "runtime": "mock",
+                    "agent": {"type": "agent-session", "runtime": "mock",
                               "setup": ["python3", "seed.py"]},
                 },
             }
         )  # fmt: skip
-        named = named_files(experiment, builtin_kinds)
+        named = _named(experiment, vocabulary)
         assert [(n.entry, n.option, n.path, n.noun, n.argument) for n in named] == [
             ("subjects.server", "command", "app/serve", "program", True),
             ("subjects.server", "command", "app/conf/*.yaml", "file", True),
-            ("subjects.server", "command", "app/--port", "file", True),
+            ("subjects.server", "command", "app/--mode=slow", "file", True),
+            ("subjects.server", "command", "app/--mode=fast", "file", True),
             ("subjects.agent", "setup", "python3", "program", True),
             ("subjects.agent", "setup", "seed.py", "file", True),
         ]
@@ -135,37 +157,91 @@ class TestTheFilesACommandNames:
             ("seed.py", "file seed.py"),
         ]
 
-    def test_a_command_is_a_non_empty_list_of_text(self, builtin_kinds: Kinds) -> None:
-        process = builtin_kinds.get("subject", "process")
-        assert process is not None
+    def test_a_command_is_a_non_empty_list_of_text(self) -> None:
         for wrong in ([], "python3 server.py", [["nested"]], [True]):
-            options = {"command": wrong}
-            assert [p.kind for p in check_options(process, options, "subjects.s")] == [
-                "option_invalid"
-            ], wrong
-        assert check_options(process, {"command": ["./p", 80, 1.5, "{x}"]}, "subjects.s") == []
-
-    def test_within_names_an_option_and_only_a_command_has_one(self) -> None:
-        def kind(**option: Any) -> Kind:
-            return kind_of(
-                {"name": "acme.v1.subject.x", "summary": "x",
-                 "options": {"run": option, "dir": {"type": "string"}}}
-            )  # fmt: skip
-
-        assert kind(type="command", within="dir").options["run"].within == "dir"
-        for wrong in ({"type": "command", "within": "nowhere"}, {"type": "list", "within": "dir"}):
-            with pytest.raises(ValidationError, match="within"):
-                kind(**wrong)
+            found = _problems("subject", "process", {"command": wrong})
+            assert {p.kind for p in found} == {"option_invalid"}, wrong
+        assert _problems("subject", "process", {"command": ["./p", 80, 1.5, "{x}"]}) == []
 
 
-def test_a_registration_that_froze_no_contents_is_not_compared() -> None:
-    """A registration an earlier ix wrote holds no contents: nothing is compared, as a
-    design value only one of two records holds is not."""
-    skill = Content(entry="subjects.a", option="skills", path="s", label="skill s", digest="1")
-    assert (
-        deviations(Registration(experiment="e"), Registration(experiment="e", contents=(skill,)))
-        == ()
-    )
+class TestAFileEditedAfterRegistration:
+    """What a run reads and an entry names is frozen, wherever in the entry it is named."""
+
+    def _edited(self, lab: Path, data: dict[str, Any], file: str) -> set[str]:
+        """What the deviations of ``data`` are at once ``file``, there when it was registered,
+        says something else."""
+        lab.mkdir()
+        (lab / file).parent.mkdir(parents=True, exist_ok=True)
+        (lab / file).write_text("before\n")
+        (lab / "experiment.yaml").write_text(yaml.safe_dump(data))
+        ix.register(lab)
+        assert ix.deviations(lab).deviations == ()
+        (lab / file).write_text("after\n")
+        return {found.field for found in ix.deviations(lab).deviations}
+
+    def test_a_service_s_script(self, tmp_path: Path) -> None:
+        services = {"api": {"command": ["python3", "stub.py"], "cwd": "app"}}
+        data = {
+            "name": "x", "question": "?", "genre": "characterize", "factors": {"n": [1, 2]},
+            "environment": {"type": "process", "services": services},
+            "subjects": {"a": {"type": "http", "url": "http://127.0.0.1:1"}},
+            "probes": [{"type": "http-load", "target": "{url}/", "load_model": "closed",
+                        "duration": "1s", "concurrency": "{n}"}],
+            "primary": {"metric": "error_rate"},
+        }  # fmt: skip
+        assert self._edited(tmp_path / "lab", data, "app/stub.py") == {
+            "environment.services.api.command[app/stub.py]"
+        }
+
+    def test_an_api_s_specification_that_is_a_file(self, tmp_path: Path) -> None:
+        data = {
+            "name": "x", "question": "?", "genre": "fuzz",
+            "subjects": {"a": {"type": "http", "url": "http://127.0.0.1:1"}},
+            "probes": [{"id": "p", "type": "api-fuzz", "spec": "openapi.json", "cwd": "api"}],
+            "primary": {"metric": "property_held"},
+        }  # fmt: skip
+        assert self._edited(tmp_path / "lab", data, "api/openapi.json") == {
+            "probes.p.spec[api/openapi.json]"
+        }
+        data["probes"] = [{"id": "p", "type": "api-fuzz", "spec": "{url}/openapi.json"}]
+        assert self._edited(tmp_path / "served", data, "openapi.json") == set()
+
+    def test_the_test_a_campaign_runs(self, tmp_path: Path) -> None:
+        data = {
+            "name": "x", "question": "?", "genre": "fuzz",
+            "subjects": {"a": {"type": "code", "files": ["src"]}},
+            "probes": [{"id": "p", "type": "property", "test": "tests/test_x.py::test_y"}],
+            "primary": {"metric": "property_held"},
+        }  # fmt: skip
+        assert self._edited(tmp_path / "lab", data, "tests/test_x.py") == {
+            "probes.p.test[tests/test_x.py]"
+        }
+
+    @pytest.mark.parametrize("cwd", [".", "tasks"])
+    def test_an_inspect_task_and_a_solver(self, tmp_path: Path, cwd: str) -> None:
+        """Regression: each was digested only when ``files`` named it too."""
+        data: dict[str, Any] = {
+            "name": "x", "question": "?", "genre": "evaluate",
+            "subjects": {"m": {"type": "inspect", "model": "mockllm/model",
+                               "solver": "solve.py@react"}},
+            "probes": [{"id": "s", "type": "inspect-sample", "task": "sums.py@sums",
+                        "sample": "1", "cwd": cwd},
+                       {"id": "t", "type": "inspect-sample", "task": "inspect_evals/gsm8k",
+                        "sample": "1", "cwd": cwd}],
+            "sensors": [{"type": "inspect-score", "scorer": "match"}],
+            "primary": {"metric": "inspect_passed"}, "threshold": {"op": ">=", "value": 0.5},
+        }  # fmt: skip
+        at = "" if cwd == "." else f"{cwd}/"
+        for file, where in (("sums.py", "probes.s.task"), ("solve.py", "subjects.m.solver")):
+            assert self._edited(tmp_path / file, data, f"{at}{file}") == {f"{where}[{at}{file}]"}
+
+    def test_the_first_file_a_glob_finds(self, tmp_path: Path) -> None:
+        """Regression: a registration that named files and found none was compared on none."""
+        skill = Content(entry="subjects.a", option="skills", path="s", label="skill s", digest="1")
+        (found,) = deviations(
+            Registration(experiment="e"), Registration(experiment="e", contents=(skill,))
+        )
+        assert found.message == "skill s was added to the experiment after registration"
 
 
 class TestTheCommit:

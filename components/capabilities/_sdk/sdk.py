@@ -410,8 +410,8 @@ def compare(directory: Path) -> int:
 
 
 def installed() -> int:
-    """Every top-level module gnx-sdk installs comes from gnx-sdk alone, and matrix's
-    registry loads every installed extension without a failure."""
+    """Every top-level module gnx-sdk installs comes from gnx-sdk alone, and the registry
+    loads every installed extension without a failure."""
     from importlib.metadata import distribution, packages_distributions
 
     tops = {f.parts[0] for f in distribution(NAME).files or [] if len(f.parts) > 1}
@@ -422,14 +422,15 @@ def installed() -> int:
         for m in modules
         if [canonical(d) for d in providers.get(m, [])] != [NAME]
     }
-    from matrix import default_registry
+    from gnx.extensions import load_extensions
+    from gnx.registry import Registry
 
-    failures = default_registry().failures
+    failures = load_extensions(Registry()).failures()
     print(f"{NAME} provides {', '.join(modules)}")
     for module, by in shared.items():
         print(f"  {module} comes from {by}, not {NAME} alone")
     for failure in failures:
-        print(f"  matrix's registry: {failure}")
+        print(f"  the registry: {failure}")
     return 1 if shared or failures or not modules else 0
 
 
