@@ -1441,16 +1441,16 @@ def _changes_problems(i: int, entry: CollectorEntry, is_stream: bool) -> list[Pr
     columns = tuple(entry.normalize or ())
     if columns:
         for name in ("key", "volatile"):
-            for position, field in enumerate(getattr(spec, name)):
-                if field not in columns:
+            for position, column in enumerate(getattr(spec, name)):
+                if column not in columns:
                     problems.append(
                         Problem(
                             path=f"{at}.{name}.{position}",
-                            message=f"{field} is not a column normalize: makes, so no record has "
+                            message=f"{column} is not a column normalize: makes, so no record has "
                             f"it",
                             kind="name_unknown",
                             fix=f"name a column of normalize: in changes.{name}",
-                            got=field,
+                            got=column,
                             allowed=columns,
                         )
                     )

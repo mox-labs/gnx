@@ -21,6 +21,8 @@
   scorer not known to call no model is read as judged, and never decides; the model under test never
   grades itself; a `local` sandbox is refused unless the subject names it. ix depends on none of
   Inspect, Hypothesis and Schemathesis.
+- **pydantic-evals' `StructuredJudge`** (its 2.81 on) is one of the `evaluator` sensor's judges: it
+  asks several questions in one model call, on the model runtime the sensor names.
 - **A command's wall time**: the `command` probe keeps `duration_s` in its `output`, and the new
   sensor `wall-time` reads it as `wall_time`, in ms. `timing` still reads a load probe alone.
 - **Every facet is a closed, versioned record** (`ix.extension.Facet`; `FACETS`: `load`, `output`,

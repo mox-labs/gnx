@@ -594,7 +594,7 @@ read as an agent that called no tool. A judge's own model calls are made while t
 read, after the trial's spans were kept, so they never count among the trial's. The spans are kept
 in each trial's interaction, so `ix report` reads them later without OpenTelemetry.
 
-**An evaluator that calls a model** (`LLMJudge`, `GEval`) is a judge: its metrics are
+**An evaluator that calls a model** (`LLMJudge`, `GEval`, `StructuredJudge`) is a judge: its metrics are
 `judged_eval_passed` and `judged_eval_score`, reported and never deciding, as the `judge`
 sensor's are. Its model comes from the matrix model runtime the sensor names with
 `model_runtime` (and `model`, `runtime_options`), never from its `arguments`. It never comes

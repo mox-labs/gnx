@@ -57,7 +57,7 @@ it at a service you can lose; whatever Inspect sends to the model providers a ta
 scorer names; readiness checks to
 `ready` and `url`; each prompt, and what the session does, to the model provider of the
 session's or the call's runtime; each reply and its rubric to the judge's model provider;
-for a pydantic-evals judge evaluator (`LLMJudge`, `GEval`), each reply and its rubric or
+for a pydantic-evals judge evaluator (`LLMJudge`, `GEval`, `StructuredJudge`), each reply and its rubric or
 criteria, with the prompt when its `include_input` is set and the probe's `expected_output`
 when its `include_expected_output` is, to the model provider of the model runtime the
 sensor's `model_runtime` names, and never to pydantic-evals' default model (an `evaluator`
