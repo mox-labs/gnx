@@ -567,8 +567,8 @@ class TestTheCommandLine:
 
 
 def _follow(project: Path, go: threading.Event, states: list[str]) -> None:
-    """Follow the stream with the library's watch, as an agent would; once it has read a
-    record, let the paused feed go on, so the rest is read as it is written."""
+    """Follow the stream with the library's watch, as an agent would; once it has read the
+    window being written, let the paused feed go on, so the rest is read as it is written."""
     import time
 
     started = time.monotonic()
@@ -576,7 +576,7 @@ def _follow(project: Path, go: threading.Event, states: list[str]) -> None:
         try:
             for read in recon.watch("m", stream="events", interval_s=0.01, root=project):
                 states.append(read.state)
-                if read.count:
+                if read.state == "writing":
                     go.set()
             return
         except recon.NotFoundError:

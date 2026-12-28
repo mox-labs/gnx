@@ -30,8 +30,8 @@ not let that through. An evaluator that reads no span (``Equals``) reads as usua
 (text), each under a name. ``eval_passed`` is whether every assertion held, and
 ``eval_score`` the one score; ``result`` names the one to read when there are more.
 Labels are kept in the readings' ``detail`` with every result and its reason. An evaluator
-that calls a model (one with a ``model`` field: ``LLMJudge``, ``GEval``) gives the
-``judged_`` metrics instead, which never decide a verdict.
+that calls a model (one with a ``model`` field: ``LLMJudge``, ``GEval``,
+``StructuredJudge``) gives the ``judged_`` metrics instead, which never decide a verdict.
 
 **The judge's model is the composition root's.** It comes from the matrix model runtime the
 options name (``model_runtime``, ``model``, ``runtime_options``), never from the evaluator's
@@ -103,7 +103,16 @@ READS_DURATION = frozenset({"MaxDuration"})
 #: pydantic-evals' evaluators that read no span: the reply, the probe's truth, its duration,
 #: or a model's judgement of them. Any other is taken to read the trial's spans.
 READS_NO_SPANS = frozenset(
-    {"Equals", "EqualsExpected", "Contains", "IsInstance", "MaxDuration", "LLMJudge", "GEval"}
+    {
+        "Equals",
+        "EqualsExpected",
+        "Contains",
+        "IsInstance",
+        "MaxDuration",
+        "LLMJudge",
+        "GEval",
+        "StructuredJudge",
+    }
 )
 
 #: pydantic-evals' evaluators that take a Python function as an argument, which a spec, written
@@ -120,8 +129,8 @@ class EvaluatorConfig(Config):
     evaluator: str = Field(
         description="the pydantic-evals evaluator, by its name: Equals, EqualsExpected, Contains, "
         "IsInstance, MaxDuration, HasMatchingSpan, ToolCorrectness, TrajectoryMatch, "
-        "ArgumentCorrectness, MaxToolCalls and MaxModelRequests call no model; LLMJudge and GEval "
-        "call one"
+        "ArgumentCorrectness, MaxToolCalls and MaxModelRequests call no model; LLMJudge, GEval "
+        "and StructuredJudge (pydantic-evals 2.81 on) call one"
     )
     arguments: dict[str, Any] = Field(
         default={},
@@ -136,10 +145,11 @@ class EvaluatorConfig(Config):
     )
     model_runtime: str | None = Field(
         default=None,
-        description="for an evaluator that calls a model (LLMJudge, GEval): the matrix model "
-        "runtime its model comes from, as pydantic-ai's model over that runtime (on hardline's, "
-        "the registry row `model` names). There is no default, and pydantic-evals' own default "
-        "model is never used, so a model provider is never called implicitly",
+        description="for an evaluator that calls a model (LLMJudge, GEval, StructuredJudge): the "
+        "matrix model runtime its model comes from, as pydantic-ai's model over that runtime "
+        "(on hardline's, the registry row `model` names). There is no default, and "
+        "pydantic-evals' own default model is never used, so a model provider is "
+        "never called implicitly",
     )
     model: Annotated[str | None, DefaultFrom(("model_runtime",))] = Field(
         default=None,

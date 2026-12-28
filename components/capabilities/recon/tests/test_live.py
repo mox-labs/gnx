@@ -461,14 +461,16 @@ class TestNoReceiverSlowsTheWrite:
     def test_a_slow_receiver_changes_no_byte_and_no_time_and_its_losses_are_counted(
         self, tmp_path: Path
     ) -> None:
+        one_event_s = 1.0
+
         def slow(event: dict[str, Any]) -> None:
-            time.sleep(1.0)
+            time.sleep(one_event_s)
 
         alone, alone_files, alone_s = self._survey(tmp_path / "alone", None)
         slowed, slowed_files, slowed_s = self._survey(tmp_path / "slowed", slow)
 
         assert slowed_files == alone_files, "the archive is the same, byte for byte"
-        assert slowed_s <= alone_s * 1.05, (slowed_s, alone_s)
+        assert slowed_s - alone_s < one_event_s, "the writing waited for no event's receiver"
         [dropped] = [w for w in slowed.warnings if w["kind"] == "events_dropped"]
         assert dropped["got"] > 0 and "dropped" in dropped["message"]
         assert dropped["fix"]

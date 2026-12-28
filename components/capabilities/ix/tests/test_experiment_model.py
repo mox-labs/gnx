@@ -229,7 +229,11 @@ class TestDigestIsOverMeaning:
         self, compare_data: dict[str, Any]
     ) -> None:
         one = _load(compare_data)
-        reworded = dict(compare_data, question="Does streaming hold up?", rationale="A hunch.")
+        reworded: dict[str, Any] = {
+            **compare_data,
+            "question": "Does streaming hold up?",
+            "rationale": "A hunch.",
+        }
         reworded["subjects"]["buffered"]["description"] = "the build in production"
         other = _load(reworded)
         assert other.digest() != one.digest()

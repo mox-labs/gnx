@@ -174,7 +174,7 @@ async def _watched_run(
     async with _sensor(_agentic("ToolCorrectness")).watch(Target(subject="agent")) as seen:
         if run:
             await agent.run("Fix main.")
-    return seen
+    return dict(seen)
 
 
 def _agentic(evaluator: str, **arguments: Any) -> dict[str, Any]:
@@ -386,6 +386,18 @@ class TestTheJudgesModel:
         assert set((await _read(only, _trial("4"), judge_models=_Gives(TestModel()))).values) == {
             "judged_eval_score"
         }
+
+    async def test_every_question_of_a_structured_judge_is_judged(self) -> None:
+        model = TestModel(custom_output_args={"says_four": True, "is_brief": False})
+        options = {
+            "evaluator": "StructuredJudge",
+            "arguments": {"questions": {"says_four": "Says four.", "is_brief": "Is brief."}},
+            "model_runtime": "oneshot",
+        }
+        sensed = await _read(options, _trial("4"), judge_models=_Gives(model))
+        assert set(sensed.values) == {"judged_eval_passed"}
+        assert not sensed.values["judged_eval_passed"], "one question failed"
+        assert set(sensed.detail["results"]) == {"says_four", "is_brief"}
 
     async def test_a_stand_in_runtime_judges_on_test_model_and_asks_the_root_nothing(
         self,
