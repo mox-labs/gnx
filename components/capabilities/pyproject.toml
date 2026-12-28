@@ -40,8 +40,8 @@ dev = [
     # under them, as `ix mutants sample` does in a suite's own environment. ix itself does not
     # depend on either; a suite ix samples needs them in its environment.
     "pytest-cov>=7.0",
-    "ruff>=0.17.5",
-    "mypy>=2.4.1",
+    "ruff>=0.17.8",
+    "mypy>=2.5.0",
     "types-PyYAML",  # gnx + harness parse YAML; strict mypy needs the stubs
     # The members, each with every dependency it has, its extras among them: the tests cover
     # the `claude-sdk` runtime and the document converter.
