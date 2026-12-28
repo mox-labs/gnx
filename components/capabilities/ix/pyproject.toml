@@ -33,7 +33,7 @@ dependencies = [
     "matrix>=0.14,<0.15",
     # Pydantic's maintained continuation of httpx, the stack's one HTTP client; bounded to
     # the major tested.
-    "httpx2>=2.12,<3",
+    "httpx2>=2.18.1,<3",
     "opentelemetry-api>=1.45.1",
     # The SDK's tracer provider, which a run whose sensors read spans installs, with no
     # exporter, when none is installed. Imported only then.
