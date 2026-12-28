@@ -90,7 +90,7 @@ jobs:
       # `actions/upload-artifact@v4` by tag, and sha_pinning_required rejected the run at
       # job setup for a reference this file never made. v5 pins its own internals
       # (upload-artifact@bbbca2dd, v7.0.0). This is the SHA vaani uses under the same policy.
-      - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+      - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
         with:
           path: docs/experience/build
 
