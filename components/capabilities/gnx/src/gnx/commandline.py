@@ -3,28 +3,48 @@ it, composed into one command line, and the catalog of this repository's compone
 projection into Claude Code plugins.
 """
 
-from gnx.composition import commands, components, project, run_command, version
+from gnx.composition import (
+    check_plugins,
+    commands,
+    components,
+    install,
+    invocation,
+    plan_install,
+    plugins,
+    project,
+    run_command,
+    version,
+)
 from gnx.domain.catalog import Component, check_layout
 from gnx.domain.commands import Commands, Declaration, refusal
 from gnx.domain.errors import EXIT_CODES, EXIT_MEANINGS, EXIT_NEXT, CommandError
+from gnx.domain.local import Report, Step, unmet
 from gnx.domain.routes import PURPOSE
 from gnx.skill import skill
 
 __all__ = [
-    "EXIT_CODES",
-    "EXIT_MEANINGS",
-    "EXIT_NEXT",
-    "PURPOSE",
     "CommandError",
     "Commands",
     "Component",
     "Declaration",
+    "EXIT_CODES",
+    "EXIT_MEANINGS",
+    "EXIT_NEXT",
+    "PURPOSE",
+    "Report",
+    "Step",
     "check_layout",
+    "check_plugins",
     "commands",
     "components",
+    "install",
+    "invocation",
+    "plan_install",
+    "plugins",
     "project",
     "refusal",
     "run_command",
     "skill",
+    "unmet",
     "version",
 ]

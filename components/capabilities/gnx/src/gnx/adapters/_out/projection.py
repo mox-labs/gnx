@@ -1,8 +1,10 @@
-"""The projection: components/ → Claude Code plugins (plugins/ + .claude-plugin/marketplace.json),
-and the index of them that gnx carries.
+"""The projection: a catalog → Claude Code plugins (plugins/ + .claude-plugin/marketplace.json).
+
+:func:`render` is the one projector. ``gnx build`` renders the repository's catalog into the
+repository; ``gnx plugin install`` renders the one gnx carries into a folder of the person's.
 
 Projection grain: components are per-unit (D21/D23), plugins are coarser. The regrouping
-is declared in components/bundles.yaml, never inferred — see that file's header. plugins/
+is declared in bundles.yaml, never inferred — see that file's header. plugins/
 is generated output: committed, never hand-authored.
 """
 
@@ -13,18 +15,36 @@ import json
 import re
 import shutil
 import tempfile
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 import yaml
 
-from gnx.domain.plugins import Bundles, Defaults, Index, Plugin
+from gnx.domain.plugins import Bundles, Defaults, PackagedSkill, Plugin
 from gnx.problems import Problem
 
 MARKETPLACE = ".claude-plugin/marketplace.json"
-#: Where the index goes: this package's own source, so its wheel carries it.
-INDEX = "components/capabilities/gnx/src/gnx/assets/plugins.json"
+
+
+@dataclass(frozen=True)
+class Catalog:
+    """Where the components are: ``root`` has bundles.yaml, agents/ and skills/, and ``package``
+    finds the directory of a Python package that carries a skill of its own."""
+
+    root: Path
+    package: Callable[[str], Path | None]
+
+    def agent(self, slug: str) -> Path:
+        return self.root / "agents" / slug / "agent.md"
+
+    def skill(self, slug: str) -> Path:
+        return self.root / "skills" / slug
+
+    def packaged(self, skill: PackagedSkill) -> Path | None:
+        found = self.package(skill.package)
+        return found / skill.path if found else None
 
 
 def _frontmatter(md: str) -> dict[str, object]:
@@ -48,47 +68,34 @@ def _copy_tree(src: Path, dst: Path) -> None:
     shutil.copytree(src, dst, dirs_exist_ok=True)
 
 
-def missing_components(root: Path, bundles: Bundles) -> list[Problem]:
+def missing_components(catalog: Catalog, bundles: Bundles) -> list[Problem]:
     """Every agent and skill a plugin names that is not where it would be copied from."""
-    found: list[Problem] = []
-    for i, plugin in enumerate(bundles.plugins):
-        payloads = [
-            *((f"agents.{j}", _agent(slug)) for j, slug in enumerate(plugin.agents)),
-            *((f"skills.{j}", f"{_skill(slug)}/SKILL.md") for j, slug in enumerate(plugin.skills)),
-            *(
-                (f"external_skills.{j}.path", f"{skill.path}/SKILL.md")
-                for j, skill in enumerate(plugin.external_skills)
-            ),
-        ]
-        found += [
-            Problem(
-                path=f"plugins.{i}.{at}",
-                kind="name_unknown",
-                message=f"{plugin.name} names a component with no {payload}",
-                fix="correct the name, or add the component",
-            )
-            for at, payload in payloads
-            if not (root / payload).is_file()
-        ]
-    return found
+    return [
+        Problem(
+            path=f"plugins.{i}.{key}.{j}",
+            kind="name_unknown",
+            message=f"{plugin.name} names a component with no {at or 'package installed'}",
+            fix="correct the name, or add the component",
+        )
+        for i, plugin in enumerate(bundles.plugins)
+        for key, files in (
+            ("agents", [catalog.agent(slug) for slug in plugin.agents]),
+            ("skills", [catalog.skill(slug) / "SKILL.md" for slug in plugin.skills]),
+            ("external_skills", [catalog.packaged(skill) for skill in plugin.external_skills]),
+        )
+        for j, at in enumerate(files)
+        if at is None or not (at.is_file() or (at / "SKILL.md").is_file())
+    ]
 
 
-def _agent(slug: str) -> str:
-    return f"components/agents/{slug}/agent.md"
-
-
-def _skill(slug: str) -> str:
-    return f"components/skills/{slug}"
-
-
-def build_plugin(root: Path, plugin: Plugin, defaults: Defaults, out: Path) -> dict[str, Any]:
+def build_plugin(catalog: Catalog, plugin: Plugin, defaults: Defaults, out: Path) -> dict[str, Any]:
     """Write one plugin projection into `out`, and return its marketplace entry."""
     pdir = out / plugin.name
     (pdir / ".claude-plugin").mkdir(parents=True, exist_ok=True)
 
-    # --- agents: components/agents/<slug>/agent.md -> agents/<agent-name>.md
+    # --- agents: agents/<slug>/agent.md -> agents/<agent-name>.md
     for slug in plugin.agents:
-        src = root / _agent(slug)
+        src = catalog.agent(slug)
         fm = _frontmatter(src.read_text())
         # The CC-facing filename follows the agent's own `name`, which is allowed to
         # differ from the component directory (claim-extraction ships `extract`).
@@ -96,9 +103,9 @@ def build_plugin(root: Path, plugin: Plugin, defaults: Defaults, out: Path) -> d
         (pdir / "agents").mkdir(parents=True, exist_ok=True)
         shutil.copy2(src, pdir / "agents" / f"{agent_name}.md")
 
-    # --- skills: components/skills/<slug>/ -> skills/<slug>/ (whole tree)
+    # --- skills: skills/<slug>/ -> skills/<slug>/ (whole tree)
     for slug in plugin.skills:
-        _copy_tree(root / _skill(slug), pdir / "skills" / slug)
+        _copy_tree(catalog.skill(slug), pdir / "skills" / slug)
         # The manifest is catalog-side metadata and overview.md the component's page on the
         # docsite: neither is part of the installed plugin.
         for catalog_side in ("manifest.yaml", "overview.md"):
@@ -108,7 +115,8 @@ def build_plugin(root: Path, plugin: Plugin, defaults: Defaults, out: Path) -> d
 
     # --- external skills: a Capability's in-package semantic surface
     for skill in plugin.external_skills:
-        _copy_tree(root / skill.path, pdir / "skills" / skill.name)
+        if at := catalog.packaged(skill):
+            _copy_tree(at, pdir / "skills" / skill.name)
 
     author = plugin.author or defaults.author
     said = {
@@ -117,8 +125,7 @@ def build_plugin(root: Path, plugin: Plugin, defaults: Defaults, out: Path) -> d
         "license": plugin.license or defaults.license,
         "keywords": list(plugin.keywords),
     }
-    # `needs` has no key here: a manifest declares no program, and `claude plugin validate
-    # --strict` refuses a key it does not know. The index carries them.
+    # `needs` has no key here: `claude plugin validate --strict` refuses one it does not know.
     manifest = {
         "name": plugin.name,
         # Claude Code's cache key: an update is picked up only when it changes.
@@ -201,8 +208,8 @@ def check_links(plugin_dir: Path) -> list[str]:
     return problems
 
 
-def _tree_differs(a: Path, b: Path) -> list[str]:
-    """Paths differing between two trees. Used by --check to detect real drift."""
+def tree_differs(a: Path, b: Path) -> list[str]:
+    """Paths differing between two trees. How real drift is detected."""
     diffs: list[str] = []
 
     def walk(d: Path) -> set[str]:
@@ -249,60 +256,49 @@ class Projection:
     counts: dict[str, list[str]] = field(default_factory=dict)
 
 
-def project(root: Path, bundles: Bundles, distribution: str, check: bool) -> Projection:
-    """Build every plugin ``bundles`` declares, and their index; with ``check``, diff against
-    what is committed, else replace it."""
-    market = bundles.marketplace
+def render(catalog: Catalog, bundles: Bundles, name: str, out: Path) -> Projection:
+    """Write every plugin ``bundles`` declares into ``out``, as the marketplace ``name``."""
     result = Projection()
+    for plugin in bundles.plugins:
+        result.entries.append(build_plugin(catalog, plugin, bundles.defaults, out / "plugins"))
+        result.link_problems += check_links(out / "plugins" / plugin.name)
+    market = bundles.marketplace
+    about = {"description": _one_line(market.metadata.description)} if market.metadata else None
+    (out / MARKETPLACE).parent.mkdir(parents=True)
+    (out / MARKETPLACE).write_text(
+        _json(
+            {
+                "name": name,
+                "owner": market.owner.model_dump(exclude_none=True) if market.owner else None,
+                "metadata": about,
+                "plugins": result.entries,
+            }
+        )
+    )
+    return result
 
+
+def project(root: Path, catalog: Catalog, bundles: Bundles, check: bool) -> Projection:
+    """Render ``catalog`` for the repository at ``root``; with ``check``, diff against what is
+    committed, else replace it."""
     # Build into a staging directory, then swap. The previous implementation rmtree'd
     # plugins/ up front, so any failure mid-build left the repo with no projection at all.
     staging = Path(tempfile.mkdtemp(prefix="gnx-build-", dir=_git_dir(root)))
     try:
-        stage_plugins = staging / "plugins"
-        stage_plugins.mkdir(parents=True)
-
-        for plugin in bundles.plugins:
-            entry = build_plugin(root, plugin, bundles.defaults, stage_plugins)
-            result.entries.append(entry)
-            result.link_problems += check_links(stage_plugins / plugin.name)
-
-        about = {"description": _one_line(market.metadata.description)} if market.metadata else None
-        index = Index(
-            marketplace=market.name,
-            source=market.source,
-            distribution=distribution,
-            plugins=bundles.plugins,
-        )
-        written = {
-            MARKETPLACE: _json(
-                {
-                    "name": market.name,
-                    "owner": market.owner.model_dump(exclude_none=True) if market.owner else None,
-                    "metadata": about,
-                    "plugins": result.entries,
-                }
-            ),
-            INDEX: _json(
-                {"schema": index.schema_, **index.model_dump(mode="json", exclude_defaults=True)}
-            ),
-        }
-
-        live_plugins = root / "plugins"
+        result = render(catalog, bundles, bundles.marketplace.name, staging)
+        live_plugins, live_market = root / "plugins", root / MARKETPLACE
+        market = (staging / MARKETPLACE).read_text()
         if check:
-            result.drift = _tree_differs(live_plugins, stage_plugins)
-            for name, text in written.items():
-                live = root / name
-                if not live.exists() or live.read_text() != text:
-                    result.drift.append(f"changed: {name}")
+            result.drift = tree_differs(live_plugins, staging / "plugins")
+            if not live_market.exists() or live_market.read_text() != market:
+                result.drift.append(f"changed: {MARKETPLACE}")
             return result
 
         if live_plugins.exists():
             shutil.rmtree(live_plugins)
-        shutil.move(str(stage_plugins), str(live_plugins))
-        for name, text in written.items():
-            (root / name).parent.mkdir(parents=True, exist_ok=True)
-            (root / name).write_text(text)
+        shutil.move(str(staging / "plugins"), str(live_plugins))
+        live_market.parent.mkdir(parents=True, exist_ok=True)
+        live_market.write_text(market)
     finally:
         shutil.rmtree(staging, ignore_errors=True)
 

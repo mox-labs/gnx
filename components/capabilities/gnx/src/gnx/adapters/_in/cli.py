@@ -16,6 +16,7 @@ from __future__ import annotations
 import json
 import sys
 import traceback
+from dataclasses import asdict
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, NoReturn
 
@@ -164,7 +165,8 @@ def main(ctx: click.Context, skill: bool) -> None:
     is for and how to start; `gnx <command> --skill` prints that tool's guide.
 
     Each command an installed distribution declares runs exactly as its own executable does.
-    `list` and `build` are for a clone of the gnx repository.
+    `plugin` installs the catalog's Claude Code plugins. `list` and `build` are for a clone of the
+    gnx repository.
     """
     if skill:
         click.echo(commandline.skill(main._found(ctx)), nl=False)
@@ -251,6 +253,136 @@ def build_cmd(check: bool) -> None:
     )
     for name, counts in outcome.counts.items():
         console.print(f"  • {name:<20} [dim]{', '.join(counts) or 'no components'}[/]")
+
+
+@main.group("plugin", invoke_without_command=True)
+@click.pass_context
+def plugin_group(ctx: click.Context) -> None:
+    """List, install and check the Claude Code plugins this gnx carries."""
+    if ctx.invoked_subcommand is None:
+        click.echo(ctx.get_help())
+
+
+_json_option = click.option(
+    "--json", "as_json", is_flag=True, help="One JSON document on stdout; errors as JSON on stderr"
+)
+
+
+@plugin_group.command("list")
+@_json_option
+def plugin_list(as_json: bool) -> None:
+    """List the plugins, what each holds and the commands it calls."""
+    bundles = commandline.plugins()
+    rows = [
+        {
+            "name": p.name,
+            "version": p.version,
+            "description": " ".join(p.description.split()),
+            "agents": p.agents,
+            "skills": p.skill_names,
+            "requires": p.requires,
+            "needs": p.needs,
+        }
+        for p in bundles.plugins
+    ]
+    if as_json:
+        click.echo(json.dumps({"schema": "gnx.v1.plugins", "plugins": rows}, indent=2))
+        return
+    for row in rows:
+        click.echo(f"{row['name']} {row['version']}\n  {row['description']}")
+        for key in ("agents", "skills", "requires", "needs"):
+            if row[key]:
+                click.echo(f"  {key}: {', '.join(row[key])}")
+
+
+@plugin_group.command("install")
+@click.argument("name")
+@click.option(
+    "--scope",
+    type=click.Choice(["user", "project", "local"]),
+    default="user",
+    show_default=True,
+    help="Claude Code's scope: every project of yours, this project's settings, or yours alone in "
+    "this project",
+)
+@click.option("--yes", is_flag=True, help="Go ahead: the person has seen the plan and agreed")
+@_json_option
+def plugin_install(name: str, scope: str, yes: bool, as_json: bool) -> None:
+    """Install a plugin from this gnx, once you approve the steps it shows.
+
+    At a terminal it asks once. Anywhere else, and with --json, it changes nothing and exits 12
+    unless --yes is given. Run again after gnx is upgraded, it brings every plugin up to date.
+    """
+    steps = commandline.plan_install(name, scope)
+
+    def say(status: str, report: commandline.Report | None = None) -> None:
+        if as_json:
+            shown = [{"does": step.does, "command": step.command} for step in steps]
+            document = {"schema": "gnx.v1.plugin-install", "status": status, "steps": shown}
+            click.echo(json.dumps(document | (_report(report) if report else {}), indent=2))
+
+    if steps and not as_json:
+        click.echo(f"To install {name}, gnx will:")
+        for i, step in enumerate(steps, start=1):
+            click.echo(f"  {i}. {step.does}" + (f"\n     {step.command}" if step.command else ""))
+    if steps and not yes and (as_json or not _agreed()):
+        say("not_approved")
+        again = f"{commandline.invocation()} plugin install {name} --scope {scope} --yes"
+        raise commandline.CommandError(
+            "this needs a person's approval; nothing was changed",
+            kind="not_approved",
+            fix=f"show the person these steps; once they agree, run `{again}`",
+        )
+    try:
+        report = commandline.install(
+            name, steps, lambda step: None if as_json else click.echo(f"... {step.does}")
+        )
+    except commandline.CommandError:
+        say("failed")
+        raise
+    say("done" if steps else "nothing_to_do", report)
+    _finish(report, as_json=as_json)
+
+
+def _agreed() -> bool:
+    """One question to a person at a terminal, whose default is no; no one else is asked."""
+    if not (sys.stdin.isatty() and sys.stdout.isatty()):
+        return False
+    return click.confirm("Go ahead?", default=False)
+
+
+@plugin_group.command("check")
+@click.argument("name", required=False)
+@_json_option
+def plugin_check(name: str | None, as_json: bool) -> None:
+    """Check a plugin, or every one installed from this gnx. Changes nothing."""
+    report = commandline.check_plugins(name)
+    if as_json:
+        click.echo(json.dumps({"schema": "gnx.v1.plugin-check"} | _report(report), indent=2))
+    _finish(report, as_json=as_json)
+
+
+def _report(report: commandline.Report) -> dict[str, Any]:
+    return {
+        "plugins": [asdict(plugin) for plugin in report.plugins],
+        "problems": [p.document() for p in report.problems],
+        "warnings": [p.document() for p in report.warnings],
+    }
+
+
+def _finish(report: commandline.Report, *, as_json: bool) -> None:
+    if not as_json:
+        for plugin in report.plugins:
+            at = ", ".join(f"{i.version} ({i.scope})" for i in plugin.installed)
+            click.echo(f"{plugin.name}: {f'installed {at}' if at else 'not installed'}")
+            for command, where in plugin.needs.items():
+                click.echo(f"  {command}: {where or 'not on PATH'}")
+        for warning in report.warnings:
+            click.echo(f"warning: {warning.message}\n  {warning.fix}")
+        if not (report.plugins or report.problems):
+            click.echo("no plugin is installed from this gnx")
+    if report.problems:
+        raise commandline.unmet(report)
 
 
 def sdk() -> None:

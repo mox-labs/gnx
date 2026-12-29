@@ -1,6 +1,5 @@
 """The catalog as the repository holds it: components/<kind-plural>/<slug>/manifest.yaml, and
-components/bundles.yaml, which declares the plugin projections; and the index of its plugins that
-the package carries.
+components/bundles.yaml, which declares the plugin projections; and as the gnx package carries it.
 
 slick manifests are parsed as YAML directly (slickit's Python binding is broken upstream;
 ground-truth §3).
@@ -9,20 +8,39 @@ ground-truth §3).
 from __future__ import annotations
 
 import tomllib
+from importlib.machinery import PathFinder
 from importlib.resources import files
 from pathlib import Path
 
 import yaml
 
+from gnx.adapters._out.projection import Catalog
 from gnx.domain.catalog import Component
 from gnx.domain.errors import CommandError
-from gnx.domain.plugins import Bundles, Index, Release
+from gnx.domain.plugins import Bundles
 from gnx.errors import ConfigError, NotFoundError
 from gnx.files import load
 
 RELEASE = "components/capabilities/_sdk/pyproject.toml"
-#: The index ``gnx build`` writes into this package's source, and its wheel carries.
-INDEX = files("gnx").joinpath("assets/plugins.json")
+#: ``bundles.yaml`` and the components it names, linked here and so in this package's wheel.
+CARRIED = Path(str(files("gnx"))) / "assets" / "catalog"
+
+
+def in_clone(root: Path) -> Catalog:
+    """The catalog of the repository at ``root``, whatever is installed."""
+    members = root / "components" / "capabilities"
+    return Catalog(root / "components", lambda name: next(members.glob(f"*/src/{name}"), None))
+
+
+def installed() -> Catalog:
+    """The catalog gnx carries, with the packages installed beside it."""
+
+    def package(name: str) -> Path | None:
+        spec = PathFinder.find_spec(name)  # finds a package and runs none of it
+        places = spec.submodule_search_locations if spec else None
+        return Path(next(iter(places))) if places else None
+
+    return Catalog(CARRIED, package)
 
 
 def load_components(root: Path) -> list[Component]:
@@ -51,10 +69,9 @@ def load_components(root: Path) -> list[Component]:
     return comps
 
 
-def load_bundles(root: Path) -> Bundles:
-    path = root / "components" / "bundles.yaml"
+def load_bundles(catalog: Catalog) -> Bundles:
     try:
-        return load(Bundles, path)
+        return load(Bundles, catalog.root / "bundles.yaml")
     except NotFoundError:
         raise CommandError(
             "components/bundles.yaml not found — it declares the plugin projections",
@@ -68,17 +85,12 @@ def load_bundles(root: Path) -> Bundles:
         ) from None
 
 
-def load_release(root: Path) -> Release:
-    """The distribution the workspace's members are released in, from its generated
-    ``pyproject.toml``: the union of theirs, which ``just sdk-check`` holds it to."""
-    path = root / RELEASE
+def load_commands(root: Path) -> list[str]:
+    """The commands the workspace's members declare, from the generated ``pyproject.toml`` of
+    the distribution they are released in: the union of theirs, held to it by ``sdk-check``."""
     try:
-        project = tomllib.loads(path.read_text(encoding="utf-8"))["project"]
-        return Release(
-            name=project["name"],
-            version=project["version"],
-            commands=tuple(project.get("scripts", {})),
-            extras=tuple(project.get("optional-dependencies", {})),
+        return list(
+            tomllib.loads((root / RELEASE).read_text(encoding="utf-8"))["project"]["scripts"]
         )
     except (OSError, ValueError, KeyError) as e:
         raise CommandError(
@@ -87,8 +99,3 @@ def load_release(root: Path) -> Release:
             kind="config",
             fix="write it with `just sdk-write`",
         ) from e
-
-
-def load_index() -> Index:
-    """The catalog's plugins as this gnx carries them."""
-    return load(Index, INDEX)

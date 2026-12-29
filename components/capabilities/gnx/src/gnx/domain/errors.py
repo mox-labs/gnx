@@ -11,15 +11,30 @@ from typing import Any, Literal
 
 from gnx.errors import GnxError
 
-ErrorKind = Literal["unknown", "usage", "config", "conflict", "unloadable", "interrupted"]
+ErrorKind = Literal[
+    "unknown",
+    "usage",
+    "config",
+    "not_found",
+    "conflict",
+    "run_failed",
+    "unloadable",
+    "unmet",
+    "not_approved",
+    "interrupted",
+]
 
 EXIT_CODES: dict[str, int] = {
     "ok": 0,
     "unknown": 1,
     "usage": 2,
     "config": 3,
+    "not_found": 4,
     "conflict": 7,
+    "run_failed": 8,
     "unloadable": 10,
+    "unmet": 11,
+    "not_approved": 12,
     "interrupted": 130,
 }
 
@@ -29,8 +44,12 @@ EXIT_MEANINGS: dict[str, str] = {
     "distribution declares",
     "usage": "a bad command, flag or argument",
     "config": "components/bundles.yaml is missing, or declares what gnx cannot project",
+    "not_found": "the catalog has no plugin of that name",
     "conflict": "two or more installed distributions declare one command name",
+    "run_failed": "a step of an install failed; the error says which, and what was done before it",
     "unloadable": "an installed distribution declares a command that does not import",
+    "unmet": "a plugin, or something it takes, is not here as it should be",
+    "not_approved": "an install needs a person's approval; nothing was changed",
     "interrupted": "Ctrl-C before the command finished",
 }
 
@@ -40,10 +59,14 @@ EXIT_NEXT: dict[str, str] = {
     "usage": "correct the command; `gnx --help` lists the commands",
     "config": "correct each problem the error lists, or run gnx from the root of a repository "
     "that has components/bundles.yaml",
+    "not_found": "use one of the names the error lists",
+    "run_failed": "do what the message in the error says, then run the same install again",
     "conflict": "uninstall all but one of the distributions the error names, or run the "
     "command by its own executable",
     "unloadable": "reinstall the distribution the error names, or report it to its "
     "maintainer; every other command still works",
+    "unmet": "do what `fix` says",
+    "not_approved": "show the person the plan; once they agree, run the command `fix` gives",
     "interrupted": "run the command again",
 }
 

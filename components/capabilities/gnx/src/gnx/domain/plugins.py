@@ -1,51 +1,30 @@
-"""A plugin: the components it is projected from, the plugins it requires, and the programs its
+"""A plugin: the components it is projected from, the plugins it requires, and the commands its
 text calls.
 
-:class:`Plugin` is the one schema of an entry in ``components/bundles.yaml``. ``gnx build``
-projects each into a Claude Code plugin and carries them all in the :class:`Index`, which is how
-an installed gnx knows the catalog with no clone beside it.
-
-A **need** is a command, and the versions of the distribution every component is released in
-that have it as the plugin's text describes it. The range is over that distribution, because it
-is what a person installs and what each of its commands reports as its version.
+:class:`Plugin` is the one schema of an entry in ``bundles.yaml``, the manifest gnx projects
+plugins from: into this repository (``gnx build``), and into a folder on a person's machine
+(``gnx plugin install``).
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass
-from typing import Annotated, Literal
+from collections.abc import Collection
+from typing import Annotated
 
-from packaging.specifiers import SpecifierSet
 from pydantic import AfterValidator, Field
 
 from gnx.config import Config
 from gnx.problems import Problem, problem
 
-
-def _range(text: str) -> str:
-    if not text.strip():
-        raise ValueError("a version range is needed, such as '>=0.1'")
-    SpecifierSet(text)  # its error is a ValueError that quotes the text
-    return text
-
-
 #: A name that is also a directory and an argument of a command, so never a path or an option.
 Name = Annotated[str, Field(pattern=r"^[a-z0-9]+(-[a-z0-9]+)*$")]
-VersionRange = Annotated[str, AfterValidator(_range)]
-
-
-class Need(Config):
-    """A command the plugin's text calls, and the releases it calls it in."""
-
-    command: Name
-    version: VersionRange
-    extra: Name | None = None
 
 
 class PackagedSkill(Config):
-    """A skill a capability's package carries, at ``path`` from the repository's root."""
+    """A skill a Python package carries, at ``path`` inside the package."""
 
     name: Name
+    package: Annotated[str, Field(pattern=r"^[a-z_][a-z0-9_]*$")]
     path: str
 
 
@@ -65,7 +44,8 @@ class Plugin(Config):
     external_skills: tuple[PackagedSkill, ...] = ()
     #: Other plugins of this catalog, which the host installs with this one.
     requires: tuple[Name, ...] = ()
-    needs: tuple[Need, ...] = ()
+    #: Commands its text calls, which gnx's own distribution has.
+    needs: tuple[Name, ...] = ()
     author: Author | None = None
     license: str | None = None
     homepage: str | None = None
@@ -82,8 +62,6 @@ class About(Config):
 
 class Marketplace(Config):
     name: Name
-    #: Where a host installs from: a GitHub ``owner/repo``.
-    source: Annotated[str, Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9._-]+$")]
     owner: Author | None = None
     metadata: About | None = None
 
@@ -102,38 +80,31 @@ def _some(plugins: tuple[Plugin, ...]) -> tuple[Plugin, ...]:
 
 
 class Bundles(Config):
-    """``components/bundles.yaml``."""
+    """``bundles.yaml``."""
 
     marketplace: Marketplace
     defaults: Defaults = Defaults()
     # No `min_length`: pydantic would report it too whenever a plugin is refused.
     plugins: Annotated[tuple[Plugin, ...], AfterValidator(_some)]
 
+    @property
+    def local(self) -> str:
+        """The marketplace's name on a person's machine. A host knows a marketplace by its name
+        and lets a second of one name replace the first, so it is not the public one's."""
+        return f"{self.marketplace.name}-local"
 
-class Index(Config):
-    """The catalog's plugins, as the package carries them."""
-
-    schema_: Annotated[Literal["gnx.v1.plugins"], Field(alias="schema")] = "gnx.v1.plugins"
-    marketplace: Name
-    source: str
-    #: What the needs' version ranges are over, and what is installed to meet them.
-    distribution: str
-    plugins: tuple[Plugin, ...]
-
-
-@dataclass(frozen=True)
-class Release:
-    """The one distribution the workspace's members are released in."""
-
-    name: str
-    version: str
-    commands: tuple[str, ...]
-    extras: tuple[str, ...]
+    def with_required(self, name: str) -> tuple[Plugin, ...]:
+        """The plugin ``name``, then every one it requires, those of the required included."""
+        named = {plugin.name: plugin for plugin in self.plugins}
+        found = [name]
+        for each in found:
+            found += [other for other in named[each].requires if other not in found]
+        return tuple(named[each] for each in found)
 
 
-def check_bundles(bundles: Bundles, release: Release) -> list[Problem]:
+def check_bundles(bundles: Bundles, commands: Collection[str]) -> list[Problem]:
     """What no one entry shows: a name used twice, a plugin required that is not here, and a
-    need the release does not meet."""
+    need for a command that is not among ``commands``, the workspace's."""
     found: list[Problem] = []
     names = tuple(plugin.name for plugin in bundles.plugins)
     for i, plugin in enumerate(bundles.plugins):
@@ -144,50 +115,19 @@ def check_bundles(bundles: Bundles, release: Release) -> list[Problem]:
                 problem(f"{at}.name", "name_taken", message, fix="rename or remove one of them")
             )
         others = tuple(name for name in names if name != plugin.name)
-        for j, other in enumerate(plugin.requires):
-            if other not in others:
-                message = f"{plugin.name} requires {other!r}, which is no other plugin here"
-                found.append(
-                    problem(
-                        f"{at}.requires.{j}", "name_unknown", message, allowed=others, got=other
-                    )
+        for key, given, allowed, what in (
+            ("requires", plugin.requires, others, "other plugin here"),
+            ("needs", plugin.needs, tuple(commands), "command a workspace member declares"),
+        ):
+            found += [
+                problem(
+                    f"{at}.{key}.{j}",
+                    "name_unknown",
+                    f"{plugin.name} {key} {name!r}, which is no {what}",
+                    allowed=allowed,
+                    got=name,
                 )
-        for j, need in enumerate(plugin.needs):
-            where = f"{at}.needs.{j}"
-            if need.command not in release.commands:
-                message = f"no workspace member declares the command {need.command!r}"
-                found.append(
-                    problem(
-                        f"{where}.command",
-                        "name_unknown",
-                        message,
-                        allowed=release.commands,
-                        got=need.command,
-                    )
-                )
-            if need.extra is not None and need.extra not in release.extras:
-                message = f"no workspace member declares the extra {need.extra!r}"
-                found.append(
-                    problem(
-                        f"{where}.extra",
-                        "name_unknown",
-                        message,
-                        allowed=release.extras,
-                        got=need.extra,
-                    )
-                )
-            if not _holds(need.version, release.version):
-                found.append(
-                    problem(
-                        f"{where}.version",
-                        "invalid_value",
-                        f"{release.name} here is {release.version}, outside {need.version}",
-                        fix=f"give a range of {release.name} versions that has {release.version}",
-                        got=need.version,
-                    )
-                )
+                for j, name in enumerate(given)
+                if name not in allowed
+            ]
     return found
-
-
-def _holds(version_range: str, version: str) -> bool:
-    return SpecifierSet(version_range).contains(version, prereleases=True)

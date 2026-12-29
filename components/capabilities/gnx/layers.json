@@ -51,13 +51,11 @@
     {
       "name": "domain",
       "files": ["src/gnx/domain/**/*.py"],
-      "allow": ["__future__", "collections", "dataclasses", "pathlib", "shlex", "typing", "packaging", "pydantic",
+      "allow": ["__future__", "collections", "dataclasses", "pathlib", "typing", "pydantic",
                 "gnx.config", "gnx.domain", "gnx.errors", "gnx.problems"],
       "forbid": ["click", "rich", "yaml", "importlib", "open"],
       "why": {
-        "allow": "the catalog's model, a plugin and whether its needs are met, the rule that settles a contested command name, and the error kinds: data and decisions, no I/O",
-        "packaging": "version ranges, compared as the installer that would meet them compares them",
-        "shlex": "the command a person is told to run, quoted",
+        "allow": "the catalog's model, a plugin and what installing one takes, the rule that settles a contested command name, and the error kinds: data and decisions, no I/O",
         "pathlib": "a component knows the directory it was read from, as a value",
         "forbid": "no command line, no file format, no installed metadata, no file read"
       }
@@ -65,12 +63,13 @@
     {
       "name": "driven",
       "files": ["src/gnx/adapters/__init__.py", "src/gnx/adapters/_out/**/*.py"],
-      "allow": ["*", "gnx.domain", "gnx.errors", "gnx.files", "gnx.problems"],
+      "allow": ["*", "gnx.adapters._out", "gnx.domain", "gnx.errors", "gnx.files", "gnx.problems"],
       "forbid": ["click", "rich"],
       "why": {
         "*": "the file system, YAML and importlib.metadata are what these adapters are for",
         "gnx.files": "the catalog's documents are read as typed config, by the kernel's own reader",
-        "gnx.domain": "each returns the domain's values; none reaches another adapter or the command line"
+        "gnx.adapters._out": "both catalogs are one projector's input, and the two programs gnx drives are run one way",
+        "gnx.domain": "each returns the domain's values; none reaches the command line"
       }
     },
     {

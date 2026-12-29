@@ -12,7 +12,7 @@ from gnx.adapters._in.cli import main
 from gnx.commandline import CommandError, project
 
 BUNDLES = """\
-marketplace: {name: demo-market, source: acme/demo}
+marketplace: {name: demo-market}
 defaults: {author: {name: someone}, license: MIT}
 plugins:
   - name: demo
@@ -28,10 +28,7 @@ name = "acme-sdk"
 version = "2.4.0"
 [project.scripts]
 tool = "tool:main"
-[project.optional-dependencies]
-docs = ["heavy"]
 """
-INDEX = Path("components/capabilities/gnx/src/gnx/assets/plugins.json")
 
 
 @pytest.fixture
@@ -77,10 +74,10 @@ def test_check_fails_on_a_projection_edited_by_hand(repo: Path) -> None:
     assert "changed: demo/skills/demo/SKILL.md" in checked.stdout
 
 
-def test_a_plugin_s_requirement_and_need_reach_claude_code_and_the_index(repo: Path) -> None:
-    needs = "    needs: [{command: tool, version: '>=2', extra: docs}]\n    requires: [base]\n"
+def test_what_a_plugin_requires_reaches_claude_code_and_what_it_needs_does_not(repo: Path) -> None:
+    more = "    needs: [tool]\n    requires: [base]\n"
     base = "  - {name: base, version: 0.1.0, description: A base.}\n"
-    (repo / "components" / "bundles.yaml").write_text(BUNDLES + needs + base)
+    (repo / "components" / "bundles.yaml").write_text(BUNDLES + more + base)
 
     assert gnx("build").exit_code == 0
 
@@ -88,18 +85,19 @@ def test_a_plugin_s_requirement_and_need_reach_claude_code_and_the_index(repo: P
     assert manifest["dependencies"] == ["base"]
     # `claude plugin validate --strict` refuses a manifest key it does not know.
     assert "needs" not in manifest and "requires" not in manifest
-    index = json.loads((repo / INDEX).read_text())
-    assert (index["source"], index["distribution"]) == ("acme/demo", "acme-sdk")
-    assert index["plugins"][0]["needs"] == [{"command": "tool", "version": ">=2", "extra": "docs"}]
 
 
-def test_check_fails_when_the_index_gnx_carries_is_not_the_catalog_s(repo: Path) -> None:
+def test_a_skill_a_package_carries_is_found_in_the_clone(repo: Path) -> None:
+    more = "    external_skills: [{name: own, package: tool, path: assets/own}]\n"
+    (repo / "components" / "bundles.yaml").write_text(BUNDLES + more)
+    assert "package installed" in gnx("build").stderr
+
+    own = repo / "components" / "capabilities" / "a-tool" / "src" / "tool" / "assets" / "own"
+    own.mkdir(parents=True)
+    (own / "SKILL.md").write_text("---\nname: own\n---\n")
+
     assert gnx("build").exit_code == 0
-    (repo / INDEX).write_text((repo / INDEX).read_text().replace("A demo", "Another"))
-
-    checked = gnx("build", "--check")
-
-    assert checked.exit_code == 1 and f"changed: {INDEX}" in " ".join(checked.stdout.split())
+    assert (repo / "plugins/demo/skills/own/SKILL.md").exists()
 
 
 @pytest.mark.parametrize(
@@ -109,30 +107,7 @@ def test_check_fails_when_the_index_gnx_carries_is_not_the_catalog_s(repo: Path)
         ("agents: [ghost]", "plugins.0.agents.0", "name_unknown", "add the component"),
         ("requires: [ghost]", "plugins.0.requires.0", "name_unknown", ""),
         ("requires: [demo]", "plugins.0.requires.0", "name_unknown", ""),
-        (
-            "needs: [{command: ghost, version: '>=2'}]",
-            "plugins.0.needs.0.command",
-            "name_unknown",
-            "tool",
-        ),
-        (
-            "needs: [{command: tool, version: '>=2', extra: ghost}]",
-            "plugins.0.needs.0.extra",
-            "name_unknown",
-            "docs",
-        ),
-        (
-            "needs: [{command: tool, version: '>=3'}]",
-            "plugins.0.needs.0.version",
-            "invalid_value",
-            "2.4.0",
-        ),
-        (
-            "needs: [{command: tool, version: latest}]",
-            "plugins.0.needs.0.version",
-            "invalid_value",
-            "latest",
-        ),
+        ("needs: [ghost]", "plugins.0.needs.0", "name_unknown", "tool"),
     ],
 )
 def test_a_plugin_that_cannot_be_right_is_refused_with_a_fix_and_nothing_is_written(
@@ -148,11 +123,11 @@ def test_a_plugin_that_cannot_be_right_is_refused_with_a_fix_and_nothing_is_writ
     assert problem.fix and fix in problem.fix
     built = gnx("build")
     assert built.exit_code == 3 and problem.fix in built.stderr
-    assert not (repo / "plugins").exists() and not (repo / INDEX).exists()
+    assert not (repo / "plugins").exists()
 
 
 def test_every_problem_is_said_at_once_with_its_own_fix(repo: Path) -> None:
-    wrong = "    agents: [ghost]\n    needs: [{command: tool, version: '>=3'}]\n"
+    wrong = "    agents: [ghost]\n    needs: [ghost]\n"
     (repo / "components" / "bundles.yaml").write_text(BUNDLES + wrong)
     said = gnx("build").stderr
     assert "2 problems" in said and said.count("fix: ") == 2
