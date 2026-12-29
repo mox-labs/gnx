@@ -205,6 +205,8 @@ A `Problem` is one thing wrong: `path` (dotted from the document's root), `kind`
 and `source` (the file, when it is not the one the command was given). `document()` is its JSON.
 `PROBLEM_KINDS` are the kinds the capability tools share; a component adds its own, and a consumer
 tolerates one it does not know. `from_validation_error(error)` turns pydantic's errors into them.
+A validator that raises a `PydanticCustomError` whose type is one of `PROBLEM_KINDS` gives the problem
+that kind, and its context's `allowed` and `fix`.
 
 Every error raised on purpose is a `GnxError`: `message`, `kind`, `fix`, `problems`, `complete`
 (false when checking stopped before every problem was found) and `details`. `payload(schema)` is

@@ -17,7 +17,8 @@ skills shipped as Claude Code plugins. Stewarded by yzavyas, built mostly by Cla
 | compose components and agents, with every row recorded | `matrix` | `matrix --skill` |
 | make one model call to any model family | `hardline` | `hardline --skill` |
 | audit a project's agent organization (`.claude/`, `CLAUDE.md`) | `dao` | `dao check <project>`; `dao --help` lists the rest |
-| change which components ship as plugins | `gnx` | `gnx --help` |
+| install one of the catalog's Claude Code plugins, or check the installed ones | `gnx plugin` | `gnx --skill` |
+| change which components ship as plugins | `gnx build` | `gnx --help` |
 
 Read the `--skill` text before writing a config: it matches the installed version, where a
 README may be ahead of it. `ix-cosmic-ray` is a library with no command; its README says when
@@ -47,7 +48,7 @@ projects. Every component is released together in one distribution, `gnx-sdk`; t
 | Its trust boundaries | `components/capabilities/<pkg>/SECURITY.md` |
 | What changed, per release | `components/capabilities/<pkg>/CHANGELOG.md` |
 | Why it is built the way it is | `components/capabilities/<pkg>/docs/design/` (hardline, matrix, ix, recon) |
-| Which components ship in which plugin | `components/bundles.yaml` |
+| Which components ship in which plugin | `components/bundles.yaml`, a link into the gnx package |
 | The gates | `justfile` |
 | How to contribute | [CONTRIBUTING.md](CONTRIBUTING.md) |
 
