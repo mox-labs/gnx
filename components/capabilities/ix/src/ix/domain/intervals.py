@@ -35,7 +35,6 @@ The methods, and why each:
   intervals (Newcombe 1998, method 10; generalised as the method of variance estimates
   recovery by Zou and Donner 2008). It is used for two pooled counts, whose units do not
   pair.
-* :func:`unseen`: any of the above for a rate, widened to what the probes not drawn could be.
 * :func:`clean_limit`: the upper confidence limit on a chance after nothing was seen in ``n``
   tries, one-sided: the exact (Clopper-Pearson) limit at 0 of ``n``.
 """
@@ -264,45 +263,6 @@ class Span:
         )
 
 
-def point(value: float) -> Span:
-    """The span of a value read the same every time, which alone bounds nothing."""
-    return Span(
-        lambda alpha: (value, value),
-        lambda bound: 0.0 if value > bound else math.inf,
-        lambda bound: 0.0 if value < bound else math.inf,
-    )
-
-
-def unseen(span: Span, value: float, units: int, least: float) -> Span:
-    """``span``, of a mean ``value`` between ``least`` and 1 over ``units`` drawn at random, never
-    narrower than the units not drawn allow.
-
-    The spread of the units drawn says nothing of a kind that was not among them: eight probes
-    that all pass leave 95% confidence only that some 68% of such probes would. That share is the
-    low end of :func:`wilson` at ``units`` of ``units``. The rest may read ``least``, or 1, so the
-    ends lie at least as far out as such a mixture's mean. At a perfect score this is Wilson's
-    interval over the units; where nothing differs, Tango's."""
-    all_alike = wilson(units, units)
-
-    def at(alpha: float) -> Ends:
-        low, high = span(alpha)
-        share = all_alike(alpha)[0]
-        floor, ceiling = least + (value - least) * share, 1 - (1 - value) * share
-        return max(least, min(low, floor)), min(1.0, max(high, ceiling))
-
-    def above(bound: float) -> float:
-        if not least <= bound < value:
-            return span.above(bound)
-        return max(span.above(bound), all_alike.above((bound - least) / (value - least)))
-
-    def below(bound: float) -> float:
-        if not value < bound <= 1:
-            return span.below(bound)
-        return max(span.below(bound), all_alike.above((1 - bound) / (1 - value)))
-
-    return Span(at, above, below)
-
-
 def _p_two_sided(statistic: float, df: float | None) -> float:
     """The two-sided level at which ``|statistic|`` is the critical value: t with ``df``
     degrees of freedom, or normal when ``df`` is None."""
@@ -399,7 +359,9 @@ def _wilson_ends(rate: float, n: float, z: float) -> Ends:
 
 
 def wilson(successes: float, n: int) -> Span:
-    """The Wilson score interval for ``successes`` out of ``n`` independent trials."""
+    """The Wilson score interval for ``successes`` out of ``n`` independent trials. A trial may
+    succeed in part: a share in [0, 1] varies no more than a success or failure of the same
+    mean, so the interval is then no narrower than it need be."""
     rate = successes / n
     return Span(
         lambda alpha: _wilson_ends(rate, n, z_quantile(1 - alpha / 2)),
@@ -493,7 +455,7 @@ def difference(first: Span, second: Span, first_value: float, second_value: floa
     return Span(at)
 
 
-def _paired_statistic(only_first: int, only_second: int, n: int, bound: float) -> float:
+def _paired_statistic(only_first: float, only_second: float, n: int, bound: float) -> float:
     """Tango's score statistic for ``p1 - p2 = bound``, two rates read in the same ``n``
     blocks: ``(b - c - n * bound) / sqrt(n * (2 q + bound - bound^2))``, where ``b`` blocks
     read true on the first side alone, ``c`` on the second alone, and ``q`` is the
@@ -510,14 +472,14 @@ def _paired_statistic(only_first: int, only_second: int, n: int, bound: float) -
     return gap / math.sqrt(variance)
 
 
-def paired_difference(only_first: int, only_second: int, n: int) -> Span:
+def paired_difference(only_first: float, only_second: float, n: int) -> Span:
     """The interval of ``p1 - p2``, two rates read in the same ``n`` blocks: ``only_first``
     blocks read true on the first side alone and ``only_second`` on the second alone (the
     discordant cells of the paired 2x2 table; the concordant ones move neither end). It is
     Tango's (1998) score interval, the set of differences the score test of the paired
     table does not reject, so each end's level is that test's p-value in closed form. Zero
     discordant blocks bound the difference by about ``z^2 / (n + z^2)`` on each side, never
-    at zero width."""
+    at zero width. Blocks may differ in part, by a share each, as in :func:`wilson`."""
     delta = (only_first - only_second) / n
 
     def statistic(bound: float) -> float:

@@ -57,12 +57,14 @@ every verdict.
    every deciding metric is a pass rate, it is one failure in the rate, for every subject, the
    control too: 39 passes and a crash are 39 of 40, and a crash the variant no longer has is a
    gain. A block both sides fail reads as agreement, which would help a claim of "no worse" or
-   "the same". So when the control failed a trial, such a claim is read twice, with those blocks
-   counted and left out, and is decided only if both readings decide it the same way. Where a
-   number or a count decides there is no value to give a failed trial: one fails the cell, and
-   one of the control's makes it inconclusive, whatever the variant did. The finding says how
-   many there were. A model-judged metric never decides. ix's analyses take no parameters: a
-   genre that gives one is warned about (`analysis_unimplemented`) and refused by `ix run`.
+   "the same". So such a claim that would hold is read again without the blocks the control
+   failed, and holds only if both readings do; the weaker is the one shown, and says so. A claim
+   that fails stands: the control's failures cannot make a loss, and a gain they make is real.
+   Where a number or a count decides there is no value to give a failed trial: one fails the
+   cell, and one of the control's makes it inconclusive, whatever the variant did. The finding
+   says how many there were. A model-judged metric never decides. ix's analyses take no
+   parameters: a genre that gives one is warned about (`analysis_unimplemented`) and refused by
+   `ix run`.
 8. **A search is read another way.** `fuzz` estimates nothing over the inputs a tool tried: it
    picks each from what the earlier ones did, so they are not independent draws. Campaigns from
    different seeds that share nothing are. One input that broke the property twice falsifies. After
@@ -78,26 +80,29 @@ An experiment says which its hypothesis is about, with `covers`. `these-probes`,
 claims the probes in it and nothing past them: the block is the unit of evidence, as above.
 `probes-like-these` claims every probe these are a fair sample of. Repeating a task ten times
 says a great deal about that task and nothing about the next one, so the probe is the unit: its
-repeats are combined into one number, and the methods above read one number a probe. Two booleans
-then differ by a share per probe, so their difference gets the t interval, or Tango's where each
-probe was read once.
+repeats are combined into one number, and the methods above read one number a probe.
 
-One thing no spread shows is a kind of probe that was not drawn: ten tasks that all pass say
-little of the one task in twenty that never does. So the interval of a rate, or of a difference
-of two, is never narrower than that leaves open: with `m` probes, a share `z² / (m + z²)` of all
-such probes (28% at 10, 16% at 20, 7% at 50) may do as badly, or as well, as can be. For a score
-that is perfect this is Wilson's interval over the probes.
+For a rate that number is a share, and it is read as if it were one trial: Wilson's interval over
+the probes' shares, and Tango's over their differences, a count's too. A share varies no more than
+one trial does, so this claims no more than it should, and repeating a probe that never varies
+changes nothing. It also leaves room for the kind of probe that was not drawn: ten tasks that all
+pass still leave 28% of such tasks free to fail (`z² / (m + z²)` of them; 16% at 20 probes, 7% at
+50). The rate is then the mean of the probes' own rates. For a count that differs from the rate
+over all requests, since a probe weighs the same however many it sent.
 
 The report shows both ranges: 40 passes in 50, eight tasks of ten that always pass and two that
-never do, is [0.67, 0.89] for these probes and [0.43, 0.96] for probes like these. The verdict
+never do, is [0.67, 0.89] for these probes and [0.49, 0.94] for probes like these. The verdict
 rests on the one claimed. The A/A check asks about the run, so it always reads blocks. ix cannot
 check that the probes are a fair sample, and warns under 20 probes (`few_probes`), a convention.
 
-In simulations of agents whose tasks differ (1,500 runs each: tasks of varying difficulty, tasks
-that always fail, changes that break some tasks only; 5 to 50 probes, 5 to 20 repeats), the 95%
-interval by probe missed the truth in at most 5.7% of runs. The interval by block, read as a claim
-about such tasks, missed it in up to 99%. The price is width: where nothing differs between tasks
-the interval by probe almost never misses, so a small margin needs many probes.
+The price is width. Where probes are alike and noisy, the interval is wider than it need be, more
+repeats do not narrow it, and a small margin or a small error rate needs many probes.
+
+In simulations of whole designs whose claim was false by a tenth of a point (4,000 runs each, with
+crashes and losses, and probes that break entirely), a false `holds` came at most 2.3% of the time
+where 2.5% is stated. The other side is looser where few probes fail: Tango's interval ended below
+the truth up to 4.7% of the time, one repeat or many, so a `superiority` or a `fails` there is wrong
+a little more often than stated.
 
 ## What the simulations show
 

@@ -24,8 +24,9 @@
   on the other 3.
 - **In a pass rate, a trial the subject failed is one failure**, for every subject, the control too.
   It used to fail the whole finding, and one of the control's left a comparison `inconclusive`. A
-  claim within a margin is also read without the blocks the control failed, and both readings must
-  agree. Where a number or a count decides, the old rule stands.
+  claim within a margin holds only if it also holds without the blocks the control failed. Where a
+  number or a count decides, the old rule stands, and where nothing does (`characterize`,
+  `mutation-score`) every rate leaves such trials out, as before.
 
 ### Fixed
 

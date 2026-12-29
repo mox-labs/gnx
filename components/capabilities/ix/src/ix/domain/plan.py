@@ -554,11 +554,6 @@ def sensitivity(design: Design, blocks: int, spread: Spread | None) -> Sensitivi
         * spread.sd
         / math.sqrt(blocks)
     )
-    metric = design.metric(design.primary.metric) if design.primary else None
-    if design.covers != "these-probes" and metric and metric.shape in ("boolean", "count"):
-        # The interval of a rate is never narrower than what so few probes leave unseen.
-        least = 1 - intervals.wilson(blocks, blocks)(_ALPHA)[0]
-        detectable = max(detectable, least * (100 if spread.unit == "pp" else 1))
     size, chance = _number(detectable, spread.unit), f"{POWER:.0%} of the time"
     margin = design.margin.value if design.margin else 0.0
     match design.comparison if design.control else None:

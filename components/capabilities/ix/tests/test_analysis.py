@@ -621,7 +621,7 @@ class TestACrashInAPassRate:
         found = _passes(evaluate_data, vocabulary, rows, genre="regress", margin="5pp")
         (decision,) = found.findings[0].decisions
         assert decision.outcome == "inconclusive" and decision.decided_at is None
-        assert "depends on whether those blocks are counted" in decision.reason
+        assert "only by counting the 60 block(s)" in decision.reason
 
     def test_beside_a_number_that_decides_still_fails_the_finding(
         self, evaluate_data: dict[str, Any], vocabulary: Vocabulary
@@ -634,6 +634,84 @@ class TestACrashInAPassRate:
         assert found.outcome == "fails"
         assert found.findings[0].reason == "the subject failed 1 of 40 trial(s)"
         assert found.estimates[0].n == 39
+
+
+class TestACrashNeverHelps:
+    @pytest.mark.parametrize("op", ["<=", ">="])
+    def test_it_reads_as_what_fails_the_threshold(
+        self, op: str, evaluate_data: dict[str, Any], vocabulary: Vocabulary
+    ) -> None:
+        """Regression: it read as the worse value by the metric's direction, so 40 crashes of 40
+        held ``<= 0.1`` on a metric where higher is better."""
+        bar = {"op": op, "value": 0.1}
+        found = _passes(evaluate_data, vocabulary, {"subject": "c" * 40}, threshold=bar)
+        assert found.outcome == "fails"
+
+    def test_where_two_decisions_want_opposite_values_one_crash_fails_the_finding(
+        self, evaluate_data: dict[str, Any], vocabulary: Vocabulary
+    ) -> None:
+        capped = [{**evaluate_data["primary"], "threshold": {"op": "<=", "value": 0.99}}]
+        rows = {"subject": "p" * 30 + "f" * 9 + "c"}
+        bar = {"op": ">=", "value": 0.5}
+        found = _passes(evaluate_data, vocabulary, rows, threshold=bar, guardrails=capped)
+        assert found.outcome == "fails"
+        assert found.findings[0].reason == "the subject failed 1 of 40 trial(s)"
+
+    @pytest.mark.parametrize(
+        ("control", "variant", "asked"),
+        [
+            # 19 blocks of 29 read are losses; without the 10 crashes, 19 of 40 are read.
+            ("c" * 10 + "x" * 21 + "p" * 19, "c" * 10 + "x" * 21 + "f" * 19, "non-inferiority"),
+            # The sides lost 5 and 6; without the control's crashes, 5 and none.
+            ("c" * 6 + "x" * 5 + "p" * 39, "x" * 6 + "f" * 44, "non-inferiority"),
+            # 4% against 100%: two blocks are left without the control's crashes.
+            ("c" * 48 + "p" * 2, "p" * 50, "equivalence"),
+        ],
+    )
+    def test_of_the_control_hides_no_failure(
+        self,
+        control: str,
+        variant: str,
+        asked: str,
+        evaluate_data: dict[str, Any],
+        vocabulary: Vocabulary,
+    ) -> None:
+        """Regression: reading without the control's crashes undid a difference beyond the
+        margin, and judged what was lost against fewer blocks than were planned."""
+        rows = {"control": control, "variant": variant}
+        shape = {"genre": "compare", "comparison": asked, "margin": "5pp"}
+        found = _passes(evaluate_data, vocabulary, rows, **shape)
+        assert found.findings[0].outcome == "fails"
+
+    def test_what_was_lost_is_judged_once_on_the_blocks_planned(
+        self, evaluate_data: dict[str, Any], vocabulary: Vocabulary
+    ) -> None:
+        row = "c" * 10 + "x" * 21 + "p" * 19
+        rows = {"control": row, "variant": row}
+        found = _passes(evaluate_data, vocabulary, rows, genre="regress", margin="20pp")
+        (decision,) = found.findings[0].decisions
+        assert (decision.outcome, decision.n) == ("holds", 19)
+
+    def test_of_the_control_left_out_of_the_reading_shown_is_said(
+        self, evaluate_data: dict[str, Any], vocabulary: Vocabulary
+    ) -> None:
+        rows = {"control": "c" * 10 + "p" * 90, "variant": "p" * 100}
+        for margin, outcome in (("5pp", "holds"), ("4pp", "inconclusive")):
+            found = _passes(evaluate_data, vocabulary, rows, genre="regress", margin=margin)
+            (decision,) = found.findings[0].decisions
+            assert (decision.outcome, decision.n) == (outcome, 90)
+            assert "without the 10 block(s) in which the control failed" in decision.reason
+            assert ("crosses" in decision.reason) == (outcome == "inconclusive")
+
+    def test_where_nothing_decides_every_rate_leaves_it_out(
+        self, evaluate_data: dict[str, Any], vocabulary: Vocabulary
+    ) -> None:
+        """The primary counted it and the other rates of the same report did not."""
+        del evaluate_data["threshold"]
+        rows = {"subject": "c" + "p" * 9}
+        found = _passes(evaluate_data, vocabulary, rows, genre="mutation-score")
+        assert (found.estimates[0].value, found.estimates[0].n) == (1.0, 9)
+        assert found.failures[0].count == 1
 
 
 class TestWhatTheClaimCovers:
@@ -711,16 +789,53 @@ class TestWhatTheClaimCovers:
         assert (these.n, like.n) == (50, 5)
         assert like.difference == pytest.approx(these.difference) and like.other == these.interval
 
-    @pytest.mark.parametrize("value", [0.4, 0.9, 1.0])
-    @pytest.mark.parametrize("bound", [-0.5, 0.1, 0.3, 0.6, 0.85])
-    def test_a_level_is_the_least_at_which_the_interval_excludes_the_bound(
-        self, value: float, bound: float
+    @pytest.mark.parametrize("genre", ["evaluate", "regress"])
+    def test_repeating_a_probe_that_never_varies_changes_nothing(
+        self, genre: str, evaluate_data: dict[str, Any], vocabulary: Vocabulary
     ) -> None:
-        span = intervals.unseen(intervals.point(value), value, 12, -1.0)
-        level = min(span.above(bound), span.below(bound))
-        for alpha in (level * 0.99, min(1.0, level * 1.01)):
-            low, high = span(alpha)
-            assert (bound < low or bound > high) == (alpha > level)
+        """Regression: read twice, ten probes of which one always fails gave a low end of -35.0
+        points where read once they gave -40.4, and held a margin of 35."""
+
+        def low(repeats: int) -> float:
+            row = "f" * repeats + "p" * 9 * repeats
+            rows = {"control": "p" * 10 * repeats, "variant": row}
+            asked = {"genre": genre, "margin": "35pp"}
+            if genre == "evaluate":
+                rows, asked = {"subject": row}, {}
+            claimed = {"covers": "probes-like-these", "repeats": repeats}
+            found = _passes(evaluate_data, vocabulary, rows, **claimed, **asked)
+            (decision,) = found.findings[0].decisions
+            assert decision.interval is not None and decision.outcome == "inconclusive"
+            return decision.interval.low
+
+        assert low(2) == low(5) == pytest.approx(low(1))
+
+    def test_two_counts_are_paired_by_probe(
+        self, compare_data: dict[str, Any], vocabulary: Vocabulary
+    ) -> None:
+        """Regression: ten probes that read half on both sides leave as much unseen as ten that
+        pass on both, 27.8 points; combining the sides' own ranges gave 19.6, and held 20."""
+        probe = compare_data["probes"][0]
+        compare_data |= {
+            "probes": [{**probe, "id": f"p{i}"} for i in range(10)],
+            "primary": {"metric": "error_rate"},
+            "margin": "20pp",
+            "repeats": 2,
+            "covers": "probes-like-these",
+        }
+        tables = Tables(compare_data, vocabulary)
+        half = (50, 100)
+        found = tables.measure({"buffered": half, "streaming": half}, metric="error_rate").analyze()
+        (decision,) = found.findings[0].decisions
+        assert decision.outcome == "inconclusive" and decision.interval is not None
+        assert decision.interval.low == pytest.approx(-27.75, abs=0.01)
+
+        # Ten points worse on every probe: shares alike, and still read as single trials.
+        worse = Tables(compare_data, vocabulary)
+        worse.measure({"buffered": half, "streaming": (60, 100)}, metric="error_rate")
+        spread = stats.spread(worse.design, worse.trials, worse.interactions, worse.readings)
+        assert spread is not None and spread.n == 10
+        assert spread.sd == pytest.approx(30.0)
 
 
 class TestGuardrailsAndCorrection:

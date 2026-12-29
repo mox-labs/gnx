@@ -89,9 +89,9 @@ Run:          completed; 20 of 20 carried out
 Findings on mock replies (the harness, not the agent: hold each estimate to the grade its canned reply should get)
   canned: fails
     primary: tests_passed value (rate) >= 0.5: fails
-      estimate 0.25 [0.1119, 0.4687] (95%, unadjusted, these probes), wilson, n 20, decided at 0.0253 (allowed 0.05); probes like these: [0.01643, 0.8693]
+      estimate 0.25 [0.1119, 0.4687] (95%, unadjusted, these probes), wilson, n 20, decided at 0.0253 (allowed 0.05); probes like these: [0.04559, 0.6994]
 …
-│ canned  │ subject │ -    │ tests_passed value (rate)    │ 0.25         │ [0.1119, 0.4687] │ [0.01643, 0.8693] │ 20 │
+│ canned  │ subject │ -    │ tests_passed value (rate)    │ 0.25         │ [0.1119, 0.4687] │ [0.04559, 0.6994] │ 20 │
 │ canned  │ subject │ -    │ tests_score value (mean)     │ 0.375 ratio  │ [0.1759, 0.5741] │ [-0.3867, 1.137]  │ 20 │
 …
 Exit 0 (ok): done; ...

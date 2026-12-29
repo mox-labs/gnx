@@ -28,14 +28,15 @@ never on the estimate alone. The method follows the measurement
   decide.
 
 **What the claim covers.** The hypothesis is about these probes, or about probes like these
-(:data:`~ix.domain.experiment.Covers`), and the unit of evidence follows. About these probes it is
-the block. About probes like these it is the probe, since repeating one says nothing of another:
-a probe's repeats are combined first (:func:`_units`), and the same methods read one number a
-probe. Two booleans then differ by a share per probe, so their difference gets the t interval,
-unless each probe was read once. The interval of any rate is widened to what the probes not drawn
-could be (:func:`~ix.domain.intervals.unseen`): nothing else sees a probe that fails every time and
-was not drawn. Both ranges are computed; the verdict rests on the claimed one alone, and the A/A
-check, which asks about the run, on blocks.
+(:data:`~ix.domain.experiment.Covers`), and the unit of evidence follows. About these probes it
+is the block. About probes like these it is the probe, since repeating one says nothing of
+another: a probe's repeats are combined first (:func:`_units`), and the same methods read one
+number a probe. For a rate that number is a share, a count's too, so a rate is then the mean of
+the probes' own, each weighing the same however many requests it made. A share varies no more
+than one trial does, so reading it as one is cautious: wider than it need be where probes are
+alike and their trials vary, and what a probe that was not drawn could do is always left open.
+Both ranges are computed; the verdict rests on the claimed one alone, and the A/A check, which
+asks about the run, on blocks.
 
 **The comparison.** With the control ``c`` and a variant ``v``, the *gain* is ``v - c`` turned
 so that positive is better (the metric's direction decides), on the margin's basis: percent
@@ -83,14 +84,14 @@ loses its slow trials flatters it. It is said per decision, so a guardrail that 
 fails.
 
 **Failures.** A trial the subject failed is no loss, and counts against the subject. Where every
-deciding metric is a pass rate (a boolean with a better direction), it reads as the worse value,
-for every subject and the control alike: a crash the variant no longer has is a gain. A block in
-which both fail reads as agreement, which helps a claim of no difference, so a ``non-inferiority``
-or an ``equivalence`` is read twice when the control failed a trial, those blocks counted and left
-out, and is decided only if both readings decide it the same way. A number or a count has no value
-for a failed trial. Where one decides, a subject that failed any trial of a cell fails that cell,
-and under a comparison a control that failed one, in either of its turns, makes the cell
-inconclusive instead, whatever the variant did.
+deciding metric is a pass rate (a boolean), it reads as the value that fails the decision
+(:func:`_failed_reads`), for every subject and the control alike: a crash the variant no longer
+has is a gain. A block in which both fail reads as agreement, which helps a claim of no
+difference, so a ``non-inferiority`` or an ``equivalence`` that would hold is read again without
+the blocks the control failed, and holds only if both readings do (:func:`_against_control`). A
+number or a count has no value for a failed trial. Where one decides, a subject that failed any
+trial of a cell fails that cell, and under a comparison a control that failed one, in either of
+its turns, makes the cell inconclusive instead, whatever the variant did.
 
 **A model-judged metric never decides.** ``validate`` refuses one as a primary or a
 guardrail; if a design holds one anyway, its decision is inconclusive.
@@ -187,9 +188,9 @@ LOPSIDED = 0.10
 METHOD: tuple[str, ...] = (
     "Each trial is reduced by the statistic; trials combine by the estimator.",
     "For a claim about these probes the unit of evidence is the block. For one about probes like "
-    "these it is the probe: its repeats combine first, and the interval of a rate is never "
-    "narrower than what the probes not drawn could be. The range of the claim not made is shown "
-    "where it can be computed, and decides nothing.",
+    "these it is the probe: its repeats combine first, for a rate into a share read as one trial, "
+    "so every probe weighs the same. The range of the claim not made is shown where it can be "
+    "computed, and decides nothing.",
     f"Intervals are {CONFIDENCE:.0%}: Student's t for a mean (of the per-block differences "
     "in a comparison; Fieller's for a relative one), order statistics for a median, a "
     "Wilson score interval for a rate (pooled over trials, the trial as cluster, for a "
@@ -202,7 +203,7 @@ METHOD: tuple[str, ...] = (
     "from itself, or cannot be checked, the run is inconclusive. It never widens an "
     "interval.",
     "A trial the subject failed is a failure in a pass rate, the control's too; a claim within a "
-    "margin is also read without the blocks the control failed, and both readings must agree. "
+    "margin holds only if it does without the blocks the control failed as well. "
     "Where a number or a count decides, one failed trial fails the subject, and one of the "
     "control's makes the finding inconclusive.",
     f"A decision is inconclusive when the harness or a sensor lost more than {1 - MIN_READ:.0%} of "
@@ -464,6 +465,26 @@ class _SubjectInCell:
     cell: str
 
 
+def _failed_reads(design: Design) -> dict[str, float]:
+    """What a trial its subject failed reads as, by deciding metric: what fails the decision, so
+    that no failure helps the subject. Empty where a failure has no such value and fails the
+    finding instead: a number or a count decides, two decisions on one metric want opposite
+    values, or nothing decides."""
+    if design.verdict_form == "none":
+        return {}
+    found: dict[str, float] = {}
+    asked = [(design.primary, design.threshold), *((g, g.threshold) for g in design.guardrails)]
+    for ref, threshold in asked:
+        metric = design.metric(ref.metric) if ref else None
+        if metric is None or metric.shape != "boolean":
+            return {}
+        wanted = {">": "higher", "<": "lower"}[threshold.op[0]] if threshold else metric.direction
+        value = {"higher": 0.0, "lower": 1.0}.get(wanted)
+        if value is None or found.setdefault(metric.name, value) != value:
+            return {}
+    return found
+
+
 class _Data:
     """A run's readings, arranged for the questions the analysis asks."""
 
@@ -483,22 +504,7 @@ class _Data:
         self.cells: dict[str, dict[str, Level]] = {}
         for trial in trials:
             self.cells.setdefault(cell_key(trial.cell), dict(trial.cell))
-        deciding = [
-            design.metric(ref.metric) for ref in (design.primary, *design.guardrails) if ref
-        ]
-        #: The value a trial its subject failed reads as, by metric: the worse one, for each
-        #: deciding metric when every one is a pass rate; none otherwise.
-        self.failed_reads: dict[str, float] = (
-            {
-                metric.name: 0.0 if metric.direction == "higher" else 1.0
-                for metric in deciding
-                if metric
-            }
-            if all(
-                m and m.shape == "boolean" and m.direction in ("higher", "lower") for m in deciding
-            )
-            else {}
-        )
+        self.failed_reads = _failed_reads(design)
 
     def without(self, blocks: Collection[Block]) -> _Data:
         """The run as if ``blocks`` had not been planned."""
@@ -675,47 +681,49 @@ def _named(covers: Covers, what: str) -> str:
     return what if covers == "these-probes" else "usable probes"
 
 
-def _rate(counted: Sequence[tuple[float, int]], covers: Covers) -> tuple[float, Span, str]:
-    """The rate over units of (events, tries) each, its span and the method's name."""
-    events, tries = [e for e, _ in counted], [t for _, t in counted]
-    value = math.fsum(events) / sum(tries)
-    span = intervals.clustered_rate(events, tries)
-    if covers == "these-probes":
-        return value, span, "clustered wilson"
-    return value, intervals.unseen(span, value, len(tries), 0.0), "clustered wilson by probe"
+def _shares(
+    data: _Data, who: _SubjectInCell, measure: _Measure
+) -> Mapping[Block, tuple[float, int]]:
+    """(events, tries) of a rate, by block; a boolean's block is one try."""
+    name = measure.metric.name
+    if measure.metric.shape == "count":
+        return data.counts(who, name)
+    return {b: (value, 1) for b, value in data.sample(who, name, measure.statistic).items()}
 
 
-def _tallied(counts: Mapping[Block, tuple[float, int]], unit: Sequence[Block]) -> tuple[float, int]:
-    """(events, tries) over the blocks of one unit."""
-    return math.fsum(counts[block][0] for block in unit), sum(counts[block][1] for block in unit)
+def _share(counts: Mapping[Block, tuple[float, int]], unit: Sequence[Block]) -> float:
+    """The rate over the blocks of one unit."""
+    return math.fsum(counts[b][0] for b in unit) / sum(counts[b][1] for b in unit)
+
+
+def _clustered(counts: Mapping[Block, tuple[float, int]], blocks: Iterable[Block]) -> Span:
+    """The span of a rate pooled over every unit counted, the block as the cluster."""
+    counted = [counts[block] for block in blocks]
+    return intervals.clustered_rate([e for e, _ in counted], [t for _, t in counted])
 
 
 def _own(data: _Data, who: _SubjectInCell, measure: _Measure, covers: Covers) -> _Estimated:
     """One subject's estimate in one cell, and its interval."""
-    name = measure.metric.name
-    if measure.rate:
-        counts: Mapping[Block, tuple[float, int]] = (
-            data.counts(who, name)
-            if measure.metric.shape == "count"
-            else {b: (value, 1) for b, value in data.sample(who, name, measure.statistic).items()}
-        )
-        counted = [_tallied(counts, unit) for unit in _units(counts, covers)]
-        n = len(counted)
-        if not counted:
+    if not measure.rate:
+        sample = data.sample(who, measure.metric.name, measure.statistic)
+        if not sample:
             return _Estimated(0)
-        if n < MIN_BLOCKS:
-            value = math.fsum(e for e, _ in counted) / sum(t for _, t in counted)
-            what = _named(covers, "usable trials")
-            return _Estimated(n, value, problem=_too_few(n, MIN_BLOCKS, what))
-        if measure.metric.shape == "boolean" and all(tries == 1 for _, tries in counted):
-            passed = math.fsum(e for e, _ in counted)
-            return _Estimated(n, passed / n, intervals.wilson(passed, n), "wilson")
-        return _Estimated(n, *_rate(counted, covers))
+        return _numbers(_combined(sample, _units(sample, covers), measure), measure, covers)
 
-    sample = data.sample(who, name, measure.statistic)
-    if not sample:
+    counts = _shares(data, who, measure)
+    units = _units(counts, covers)
+    n = len(units)
+    if not units:
         return _Estimated(0)
-    return _numbers(_combined(sample, _units(sample, covers), measure), measure, covers)
+    pooled = measure.metric.shape == "count" and covers == "these-probes"
+    shares = [_share(counts, unit) for unit in units]
+    value = _share(counts, list(counts)) if pooled else _mean(shares)
+    if n < MIN_BLOCKS:
+        problem = _too_few(n, MIN_BLOCKS, _named(covers, "usable trials"))
+        return _Estimated(n, value, problem=problem)
+    if pooled:
+        return _Estimated(n, value, _clustered(counts, counts), "clustered wilson")
+    return _Estimated(n, value, intervals.wilson(math.fsum(shares), n), "wilson")
 
 
 def _combined(
@@ -762,36 +770,27 @@ def _rate_gap(
     scale: float,
     covers: Covers,
 ) -> _Estimated:
-    """The difference of two rates, in the blocks both sides have. Two booleans are read in
-    the same blocks, one trial a side, so their difference is the paired one, which only the
-    blocks where the two disagree move. Two counts pool many units a trial, which do not
-    pair, so theirs combines the two sides' own intervals."""
-    name = measure.metric.name
-    if measure.metric.shape == "boolean":
-        a, b = data.sample(who, name, "value"), data.sample(control, name, "value")
-        units = _units(sorted(a.keys() & b.keys()), covers)
-        n = len(units)
-        if n < MIN_BLOCKS:
-            return _Estimated(n, problem=_too_few(n, MIN_BLOCKS, _named(covers, "usable blocks")))
-        gains = [_mean([a[block] - b[block] for block in unit]) for unit in units]
-        value = _mean(gains)
-        if all(len(unit) == 1 for unit in units):
-            span = intervals.paired_difference(gains.count(1), gains.count(-1), n)
-            return _Estimated(n, value * scale, span.scaled(scale), "tango (paired)")
-        flat = min(gains) == max(gains)
-        span = intervals.point(value) if flat else intervals.mean(gains)
-        span = intervals.unseen(span, value, n, -1.0)
-        return _Estimated(n, value * scale, span.scaled(scale), "t by probe (paired)")
-
-    ours, theirs = data.counts(who, name), data.counts(control, name)
-    units = _units(sorted(ours.keys() & theirs.keys()), covers)
+    """The difference of two rates, in the blocks both sides have, paired: only the units in
+    which the two disagree move it. Two counts read by block pool their requests, which do not
+    pair, so their difference combines the two sides' own intervals."""
+    ours, theirs = _shares(data, who, measure), _shares(data, control, measure)
+    blocks = sorted(ours.keys() & theirs.keys())
+    units = _units(blocks, covers)
     n = len(units)
     if n < MIN_BLOCKS:
         return _Estimated(n, problem=_too_few(n, MIN_BLOCKS, _named(covers, "usable blocks")))
-    mine, mine_span, method = _rate([_tallied(ours, unit) for unit in units], covers)
-    base, base_span, _ = _rate([_tallied(theirs, unit) for unit in units], covers)
-    span = intervals.difference(mine_span, base_span, mine, base).scaled(scale)
-    return _Estimated(n, (mine - base) * scale, span, f"newcombe ({method})")
+    if measure.metric.shape == "count" and covers == "these-probes":
+        mine, base = _share(ours, blocks), _share(theirs, blocks)
+        apart = _clustered(ours, blocks), _clustered(theirs, blocks)
+        span = intervals.difference(*apart, mine, base)
+        return _Estimated(
+            n, (mine - base) * scale, span.scaled(scale), "newcombe (clustered wilson)"
+        )
+    gains = [_share(ours, unit) - _share(theirs, unit) for unit in units]
+    gained = math.fsum(gain for gain in gains if gain > 0)
+    lost = -math.fsum(gain for gain in gains if gain < 0)
+    span = intervals.paired_difference(gained, lost, n).scaled(scale)
+    return _Estimated(n, _mean(gains) * scale, span, "tango (paired)")
 
 
 def _gap(
@@ -868,8 +867,8 @@ def _both(
     measure: _Measure,
     of: Callable[[Covers], _Estimated],
 ) -> tuple[_Estimated, Interval | None]:
-    """What ``of`` finds for the claim the design makes, unless too much was lost, and the
-    interval of the one it does not."""
+    """What ``of`` finds for the claim the design makes, unless too much of ``data`` was lost, and
+    the interval of the one it does not."""
     claimed = data.design.covers
     found = _unless_lost(data, sides, measure, of(claimed))
     if found.span is None:
@@ -943,12 +942,14 @@ def settle_family(pending: Sequence[Pending]) -> dict[Pending, Decision]:
             permitted, decided = holm[item]
         else:
             permitted, decided = _ALPHA, level <= _ALPHA
-        if decided or item.decision.reason:
-            reason = item.decision.reason
-        elif level > _ALPHA:
-            reason = "the interval crosses the boundary"
-        else:
-            reason = f"not decided once corrected with {size - 1} other decision(s)"
+        reason = item.decision.reason
+        if not decided and not (reason and math.isinf(level)):
+            why = (
+                "the interval crosses the boundary"
+                if level > _ALPHA
+                else f"not decided once corrected with {size - 1} other decision(s)"
+            )
+            reason = f"{reason}; {why}" if reason else why
         settled[item] = item.decision.model_copy(
             update={
                 "decided_at": level if math.isfinite(level) else None,
@@ -1039,22 +1040,19 @@ def _against_control(
     form: Form,
     margin: Margin | None,
 ) -> Pending:
-    """The decision, read twice where the control's failures could carry it: see the module
-    docstring."""
+    """The decision. A trial the control failed counts against it, so a claim within a margin is
+    read again without those blocks when it would hold, and holds only if both readings do: the
+    weaker is the one reported. A reading that fails needs no second: what the control failed
+    can hide a loss and make none, and a gain past the margin is a real difference in the rates."""
     counted = _compared(data, who, measure, form=form, margin=margin)
     down = data.failed(_control(data, who.cell)) if measure.metric.name in data.failed_reads else ()
-    if form == "superiority" or not down or counted.candidate == "inconclusive":
+    if form == "superiority" or not down or counted.candidate != "holds":
         return counted
-    left_out = _compared(data.without(down), who, measure, form=form, margin=margin)
-    if left_out.candidate in (counted.candidate, "inconclusive"):
-        return max(
-            counted, left_out, key=lambda read: math.inf if read.level is None else read.level
-        )
-    reason = (
-        f"the control failed {len(down)} trial(s), and which way this points depends on whether "
-        "those blocks are counted"
-    )
-    return Pending(counted.decision.model_copy(update={"reason": reason}), level=math.inf)
+    left_out = _compared(data, who, measure, form=form, margin=margin, without=down)
+    if left_out.candidate == "fails":
+        reason = f"it holds only by counting the {len(down)} block(s) in which the control failed"
+        return Pending(counted.decision.model_copy(update={"reason": reason}), level=math.inf)
+    return max(counted, left_out, key=lambda read: math.inf if read.level is None else read.level)
 
 
 def _compared(
@@ -1064,7 +1062,9 @@ def _compared(
     *,
     form: Form,
     margin: Margin | None,
+    without: Collection[Block] = (),
 ) -> Pending:
+    """The decision, read ``without`` some blocks. What was lost is judged on all of them."""
     metric = measure.metric
     basis = _basis(measure, margin)
     decision = Decision(
@@ -1076,10 +1076,15 @@ def _compared(
         claim=_claim(form, data.design.control or "", margin),
         unit=_UNITS.get(basis, metric.unit),
         better=metric.direction,
+        reason=f"read without the {len(without)} block(s) in which the control failed"
+        if without
+        else "",
     )
+    read = data.without(without) if without else data
 
     def undecided(reason: str, **update: object) -> Pending:
-        return Pending(decision.model_copy(update={"reason": reason, **update}), level=math.inf)
+        said = "; ".join(filter(None, (decision.reason, reason)))
+        return Pending(decision.model_copy(update={"reason": said, **update}), level=math.inf)
 
     if metric.judged:
         return Pending(decision.model_copy(update={"reason": _JUDGED}))
@@ -1093,7 +1098,7 @@ def _compared(
         data,
         [who, control],
         measure,
-        lambda covers: _gap(data, who, control, measure, basis, covers),
+        lambda covers: _gap(read, who, control, measure, basis, covers),
     )
     measured: dict[str, object] = {
         "n": gap.n,
@@ -1712,8 +1717,14 @@ def spread(
             scale = 100.0 if basis == "points" else 1.0
             mine = {b: (mine[b] - theirs[b]) * scale / divisor for b in blocks}
         values = [_mean([mine[b] for b in unit]) for unit in _units(mine, design.covers)]
-        if len(values) >= 2:
-            found.append((intervals.sd(values), len(values)))
+        if len(values) < 2:
+            continue
+        sd = intervals.sd(values)
+        if measure.rate and design.covers != "these-probes":
+            # A probe's share is read as if it were one trial, which spreads this much.
+            whole = 100.0 if _compares(design) and basis == "points" else 1.0
+            sd = math.sqrt(max(0.0, _mean([abs(v) for v in values]) * whole - _mean(values) ** 2))
+        found.append((sd, len(values)))
     if not found:
         return None
     sd, n = max(found)
