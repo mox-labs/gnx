@@ -62,10 +62,11 @@ uv tool install gnx-sdk@latest
 gnx plugin install recon
 ```
 
-The second command updates every plugin you installed with gnx, not only the one it names. If you use
-an extra, name it again: `uv tool install "gnx-sdk[claude]@latest"`. `uv tool upgrade gnx-sdk` does not
-move an install that `uvx gnx-sdk plugin install` made, because that one is held to the release its
-plugins came from.
+The second command updates every plugin you installed with gnx, not only the one it names. If you
+installed yours with `--scope project` or `local`, say so again: `gnx plugin check` prints the command
+to run. If you use an extra, name it again: `uv tool install "gnx-sdk[claude]@latest"`.
+`uv tool upgrade gnx-sdk` does not move an install that `uvx gnx-sdk plugin install` made, because that
+one is held to the release its plugins came from.
 
 ## What you can install
 
