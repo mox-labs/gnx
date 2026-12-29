@@ -1,7 +1,10 @@
-"""The projection: components/ → Claude Code plugins (plugins/ + .claude-plugin/marketplace.json).
+"""The projection: a catalog → Claude Code plugins (plugins/ + .claude-plugin/marketplace.json).
+
+:func:`render` is the one projector. ``gnx build`` renders the repository's catalog into the
+repository; ``gnx plugin install`` renders the one gnx carries into a folder of the person's.
 
 Projection grain: components are per-unit (D21/D23), plugins are coarser. The regrouping
-is declared in components/bundles.yaml, never inferred — see that file's header. plugins/
+is declared in bundles.yaml, never inferred — see that file's header. plugins/
 is generated output: committed, never hand-authored.
 """
 
@@ -12,13 +15,36 @@ import json
 import re
 import shutil
 import tempfile
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 import yaml
 
+from gnx.domain.plugins import Bundles, Defaults, PackagedSkill, Plugin
 from gnx.problems import Problem
+
+MARKETPLACE = ".claude-plugin/marketplace.json"
+
+
+@dataclass(frozen=True)
+class Catalog:
+    """Where the components are: ``root`` has bundles.yaml, agents/ and skills/, and ``package``
+    finds the directory of a Python package that carries a skill of its own."""
+
+    root: Path
+    package: Callable[[str], Path | None]
+
+    def agent(self, slug: str) -> Path:
+        return self.root / "agents" / slug / "agent.md"
+
+    def skill(self, slug: str) -> Path:
+        return self.root / "skills" / slug
+
+    def packaged(self, skill: PackagedSkill) -> Path | None:
+        found = self.package(skill.package)
+        return found / skill.path if found else None
 
 
 def _frontmatter(md: str) -> dict[str, object]:
@@ -42,24 +68,39 @@ def _copy_tree(src: Path, dst: Path) -> None:
     shutil.copytree(src, dst, dirs_exist_ok=True)
 
 
-def build_plugin(
-    root: Path, spec: dict[str, Any], defaults: dict[str, Any], out: Path
-) -> tuple[dict[str, Any], list[str]]:
-    """Write one plugin projection into `out`. Returns (marketplace entry, problems)."""
-    problems: list[str] = []
-    name = spec.get("name")
-    if not name:
-        return {}, ["a plugin entry has no name"]
+def missing_components(catalog: Catalog, bundles: Bundles) -> list[Problem]:
+    """Every agent and skill a plugin names that is not where it would be copied from."""
+    return [
+        Problem(
+            path=f"plugins.{i}.{key}.{j}",
+            kind="name_unknown",
+            message=f"{plugin.name} names a component with no {at or 'package installed'}",
+            fix="correct the name, add the component, or link its kind's directory "
+            "beside bundles.yaml",
+        )
+        for i, plugin in enumerate(bundles.plugins)
+        for key, files in (
+            ("agents", [catalog.agent(slug) for slug in plugin.agents]),
+            ("skills", [catalog.skill(slug) / "SKILL.md" for slug in plugin.skills]),
+            ("external_skills", [_text(catalog.packaged(s)) for s in plugin.external_skills]),
+        )
+        for j, at in enumerate(files)
+        if at is None or not at.is_file()
+    ]
 
-    pdir = out / name
+
+def _text(skill: Path | None) -> Path | None:
+    return skill / "SKILL.md" if skill else None
+
+
+def build_plugin(catalog: Catalog, plugin: Plugin, defaults: Defaults, out: Path) -> dict[str, Any]:
+    """Write one plugin projection into `out`, and return its marketplace entry."""
+    pdir = out / plugin.name
     (pdir / ".claude-plugin").mkdir(parents=True, exist_ok=True)
 
-    # --- agents: components/agents/<slug>/agent.md -> agents/<agent-name>.md
-    for slug in spec.get("agents") or []:
-        src = root / "components" / "agents" / slug / "agent.md"
-        if not src.exists():
-            problems.append(f"{name}: agent component {slug!r} has no agent.md")
-            continue
+    # --- agents: agents/<slug>/agent.md -> agents/<agent-name>.md
+    for slug in plugin.agents:
+        src = catalog.agent(slug)
         fm = _frontmatter(src.read_text())
         # The CC-facing filename follows the agent's own `name`, which is allowed to
         # differ from the component directory (claim-extraction ships `extract`).
@@ -67,13 +108,9 @@ def build_plugin(
         (pdir / "agents").mkdir(parents=True, exist_ok=True)
         shutil.copy2(src, pdir / "agents" / f"{agent_name}.md")
 
-    # --- skills: components/skills/<slug>/ -> skills/<slug>/ (whole tree)
-    for slug in spec.get("skills") or []:
-        src = root / "components" / "skills" / slug
-        if not (src / "SKILL.md").exists():
-            problems.append(f"{name}: skill component {slug!r} has no SKILL.md")
-            continue
-        _copy_tree(src, pdir / "skills" / slug)
+    # --- skills: skills/<slug>/ -> skills/<slug>/ (whole tree)
+    for slug in plugin.skills:
+        _copy_tree(catalog.skill(slug), pdir / "skills" / slug)
         # The manifest is catalog-side metadata and overview.md the component's page on the
         # docsite: neither is part of the installed plugin.
         for catalog_side in ("manifest.yaml", "overview.md"):
@@ -82,46 +119,48 @@ def build_plugin(
                 stale.unlink()
 
     # --- external skills: a Capability's in-package semantic surface
-    for ext in spec.get("external_skills") or []:
-        src = root / ext["path"]
-        if not (src / "SKILL.md").exists():
-            problems.append(f"{name}: external skill path {ext['path']!r} has no SKILL.md")
-            continue
-        _copy_tree(src, pdir / "skills" / ext["name"])
+    for skill in plugin.external_skills:
+        if at := catalog.packaged(skill):
+            _copy_tree(at, pdir / "skills" / skill.name)
 
+    author = plugin.author or defaults.author
+    said = {
+        "description": _one_line(plugin.description),
+        "author": author.model_dump(exclude_none=True) if author else None,
+        "license": plugin.license or defaults.license,
+        "keywords": list(plugin.keywords),
+    }
+    # `needs` has no key here: `claude plugin validate --strict` refuses one it does not know.
     manifest = {
-        "name": name,
-        # Version comes from the declaration. Claude Code uses it as a cache key, so a
-        # hardcoded constant means updates are never picked up.
-        "version": spec.get("version", "0.0.0"),
-        "description": _one_line(spec.get("description", "")),
-        "author": spec.get("author", defaults.get("author")),
-        "license": spec.get("license", defaults.get("license")),
-        "keywords": spec.get("keywords") or [],
+        "name": plugin.name,
+        # Claude Code's cache key: an update is picked up only when it changes.
+        "version": plugin.version,
+        **said,
+        "homepage": plugin.homepage,
+        "repository": plugin.repository,
+        "dependencies": list(plugin.requires),
     }
-    if spec.get("homepage"):
-        manifest["homepage"] = spec["homepage"]
-    if spec.get("repository"):
-        manifest["repository"] = spec["repository"]
-    manifest = {k: v for k, v in manifest.items() if v not in (None, [], "")}
+    (pdir / ".claude-plugin" / "plugin.json").write_text(_json(manifest))
+    return _said(
+        {
+            "name": plugin.name,
+            "source": f"./plugins/{plugin.name}",
+            "description": said["description"],
+            "version": plugin.version,
+            "category": plugin.category,
+            "keywords": said["keywords"],
+            "author": said["author"],
+            "license": said["license"],
+        }
+    )
 
-    (pdir / ".claude-plugin" / "plugin.json").write_text(json.dumps(manifest, indent=2) + "\n")
 
-    entry = {
-        "name": name,
-        "source": f"./plugins/{name}",
-        "description": manifest.get("description", ""),
-        "version": manifest["version"],
-    }
-    if spec.get("category"):
-        entry["category"] = spec["category"]
-    if manifest.get("keywords"):
-        entry["keywords"] = manifest["keywords"]
-    if manifest.get("author"):
-        entry["author"] = manifest["author"]
-    if manifest.get("license"):
-        entry["license"] = manifest["license"]
-    return entry, problems
+def _said(data: dict[str, Any]) -> dict[str, Any]:
+    return {k: v for k, v in data.items() if v not in (None, [], "")}
+
+
+def _json(data: dict[str, Any]) -> str:
+    return json.dumps(_said(data), indent=2) + "\n"
 
 
 def _strip_code(md: str) -> str:
@@ -174,22 +213,25 @@ def check_links(plugin_dir: Path) -> list[str]:
     return problems
 
 
-def _tree_differs(a: Path, b: Path) -> list[str]:
-    """Paths differing between two trees. Used by --check to detect real drift."""
+def tree_differs(a: Path, b: Path) -> list[str]:
+    """Paths differing between two trees. How real drift is detected."""
     diffs: list[str] = []
 
     def walk(d: Path) -> set[str]:
         if not d.exists():
             return set()
         return {
-            str(p.relative_to(d)) for p in d.rglob("*") if p.is_file() and ".DS_Store" not in p.name
+            str(p.relative_to(d))
+            for p in d.rglob("*")
+            if (p.is_file() or p.is_symlink()) and p.name != ".DS_Store"
         }
 
     fa, fb = walk(a), walk(b)
     diffs += [f"only in existing: {p}" for p in sorted(fa - fb)]
     diffs += [f"only in rebuild:  {p}" for p in sorted(fb - fa)]
     for p in sorted(fa & fb):
-        if not filecmp.cmp(a / p, b / p, shallow=False):
+        links = [each.readlink() if each.is_symlink() else None for each in (a / p, b / p)]
+        if links[0] != links[1] or not (links[0] or filecmp.cmp(a / p, b / p, shallow=False)):
             diffs.append(f"changed: {p}")
     return diffs
 
@@ -212,80 +254,67 @@ def _git_dir(root: Path) -> Path:
 
 @dataclass
 class Projection:
-    """What a build found and did. ``layout`` set: nothing was staged. ``problems`` set:
-    nothing was written. ``drift`` is None unless the build only checked."""
+    """What a build found and did. ``layout`` set: nothing was staged. ``drift`` is None unless
+    the build only checked."""
 
     layout: list[Problem] = field(default_factory=list)
     entries: list[dict[str, Any]] = field(default_factory=list)
-    problems: list[str] = field(default_factory=list)
     link_problems: list[str] = field(default_factory=list)
     drift: list[str] | None = None
     counts: dict[str, list[str]] = field(default_factory=dict)
 
 
-def project(root: Path, doc: dict[str, Any], check: bool) -> Projection:
-    """Build every plugin ``doc`` declares; with ``check``, diff against the committed
-    projection, else replace it."""
-    defaults = doc.get("defaults") or {}
-    mp_meta = doc.get("marketplace") or {}
-    result = Projection()
+def render(catalog: Catalog, bundles: Bundles, name: str, out: Path) -> list[dict[str, Any]]:
+    """Write every plugin ``bundles`` declares into ``out``, as the marketplace ``name``, and
+    return its entries."""
+    entries = [build_plugin(catalog, p, bundles.defaults, out / "plugins") for p in bundles.plugins]
+    market = bundles.marketplace
+    about = {"description": _one_line(market.metadata.description)} if market.metadata else None
+    (out / MARKETPLACE).parent.mkdir(parents=True)
+    (out / MARKETPLACE).write_text(
+        _json(
+            {
+                "name": name,
+                "owner": market.owner.model_dump(exclude_none=True) if market.owner else None,
+                "metadata": about,
+                "plugins": entries,
+            }
+        )
+    )
+    return entries
 
+
+def project(root: Path, catalog: Catalog, bundles: Bundles, check: bool) -> Projection:
+    """Render ``catalog`` for the repository at ``root``; with ``check``, diff against what is
+    committed, else replace it."""
     # Build into a staging directory, then swap. The previous implementation rmtree'd
     # plugins/ up front, so any failure mid-build left the repo with no projection at all.
     staging = Path(tempfile.mkdtemp(prefix="gnx-build-", dir=_git_dir(root)))
     try:
-        stage_plugins = staging / "plugins"
-        stage_plugins.mkdir(parents=True)
-
-        for spec in doc["plugins"]:
-            entry, problems = build_plugin(root, spec, defaults, stage_plugins)
-            result.problems += problems
-            if entry:
-                result.entries.append(entry)
-
-        # Links can only be checked once every member of a bundle is in place.
-        for spec in doc["plugins"]:
-            pdir = stage_plugins / spec["name"]
-            if pdir.exists():
-                result.link_problems += check_links(pdir)
-        if result.problems:
-            return result
-
-        marketplace: dict[str, Any] = {"name": mp_meta.get("name", "gnx")}
-        if mp_meta.get("owner"):
-            marketplace["owner"] = mp_meta["owner"]
-        if mp_meta.get("metadata"):
-            md = dict(mp_meta["metadata"])
-            if md.get("description"):
-                md["description"] = _one_line(md["description"])
-            marketplace["metadata"] = md
-        marketplace["plugins"] = result.entries
-        mp_text = json.dumps(marketplace, indent=2) + "\n"
-
-        live_plugins = root / "plugins"
-        live_mp = root / ".claude-plugin" / "marketplace.json"
-
+        result = Projection(entries=render(catalog, bundles, bundles.marketplace.name, staging))
+        for plugin in bundles.plugins:
+            result.link_problems += check_links(staging / "plugins" / plugin.name)
+        live_plugins, live_market = root / "plugins", root / MARKETPLACE
+        market = (staging / MARKETPLACE).read_text()
         if check:
-            result.drift = _tree_differs(live_plugins, stage_plugins)
-            existing_mp = live_mp.read_text() if live_mp.exists() else None
-            if existing_mp != mp_text:
-                result.drift.append("changed: .claude-plugin/marketplace.json")
+            result.drift = tree_differs(live_plugins, staging / "plugins")
+            if not live_market.exists() or live_market.read_text() != market:
+                result.drift.append(f"changed: {MARKETPLACE}")
             return result
 
         if live_plugins.exists():
             shutil.rmtree(live_plugins)
-        shutil.move(str(stage_plugins), str(live_plugins))
-        live_mp.parent.mkdir(parents=True, exist_ok=True)
-        live_mp.write_text(mp_text)
+        shutil.move(str(staging / "plugins"), str(live_plugins))
+        live_market.parent.mkdir(parents=True, exist_ok=True)
+        live_market.write_text(market)
     finally:
         shutil.rmtree(staging, ignore_errors=True)
 
-    for e in result.entries:
-        counts = []
-        pdir = root / "plugins" / e["name"]
+    for plugin in bundles.plugins:
+        pdir = root / "plugins" / plugin.name
         for sub, label in (("agents", "agent"), ("skills", "skill")):
             n = len(list((pdir / sub).glob("*"))) if (pdir / sub).exists() else 0
+            counts = result.counts.setdefault(plugin.name, [])
             if n:
                 counts.append(f"{n} {label}{'s' if n != 1 else ''}")
-        result.counts[e["name"]] = counts
     return result

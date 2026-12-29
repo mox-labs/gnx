@@ -59,5 +59,14 @@ open set.
 ## The `gnx` command
 
 **Stability: public.** Its commands, exit codes (`gnx --help`) and `--json` documents
-(`gnx.v1.components`, `gnx.v1.error`). The `gnx.commands` entry-point group, through which a package
+(`gnx.v1.components`, `gnx.v1.plugins`, `gnx.v1.plugin-install`, `gnx.v1.plugin-check`,
+`gnx.v1.error`). The `gnx.commands` entry-point group, through which a package
 adds a command, is stable.
+
+`gnx plugin` hides where the plugins are projected to and how their host is driven. `list` reads the
+package alone. `check` changes nothing; it runs Claude Code's own listing commands. `install` changes
+nothing before a yes to the plan it showed (what the plugin is for, the steps, how to undo them), at a
+terminal or as `--approve` with its id, runs the steps in order and stops at the first that fails. An id
+is good for that plan alone, and how it is made may
+change. The marketplace's name, `gnx-local`, is stable: it is in the settings of whoever installed from
+it. How a step is worded, a problem's kind, and the schema of `bundles.yaml` may change.

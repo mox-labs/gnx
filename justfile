@@ -191,7 +191,8 @@ lab:
 #             model-call experiment on a hardline row of the mock backend
 #   recon     a survey of a cli collector, then a query of the timestamp it collected, as
 #             a TIMESTAMP WITH TIME ZONE (which needs pytz)
-#   gnx, dao  `--help`: their commands read this repository
+#   gnx       `--help`, and the plugins it carries
+#   dao       `--help`: its commands read a project
 #
 # ix depends on this repository's matrix, never PyPI's unrelated `matrix`: its venv is given
 # matrix's wheel, hardline's and gnx's beside its own, so those dependencies are this repository's and

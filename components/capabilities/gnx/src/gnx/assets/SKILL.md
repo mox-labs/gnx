@@ -77,6 +77,28 @@ Install it as a tool, as above. Adding it to a project's own environment (`uv ad
 is for using the tools as Python libraries, and it cannot share an environment with the
 unrelated PyPI projects named `matrix`, `ix`, `recon`, `hardline`, `dao` or `gnx`.
 
+## Claude Code plugins
+
+```bash
+gnx plugin list                # the plugins, and the commands each calls
+gnx plugin install <name>      # shows its steps, and changes nothing until they are approved
+gnx plugin check               # are the installed ones this gnx's, and their commands reachable?
+```
+
+A plugin adds skills or agents to the person's Claude Code, in every project unless `--scope`
+says `project` or `local`. Installing one is theirs to approve, and yours to carry out:
+
+1. Run `gnx plugin install <name>`. With no terminal it changes nothing, shows its plan and
+   exits 12: what the plugin is for, the steps, and how to undo them.
+2. Show the person all of it as printed, and ask.
+3. Once they agree, run the command in `fix` as it is. Its `--approve` id stands for the plan they
+   saw: if it exits 12 again the plan has changed, so show them the new one and ask again.
+4. Pass on the `next` line it ends with: how the plugin reaches a session already open.
+
+The plugins come from the installed gnx. After gnx is upgraded, `check` says they are behind, and its
+`fix` brings them all up to date: that is an install too, so ask first. With gnx not installed,
+`uvx gnx-sdk plugin install <name>` does it all, and its first step installs gnx-sdk to stay.
+
 ## Then read one guide
 
 ```bash
@@ -106,8 +128,12 @@ code is the tool's, and its guide says what it means.
 | 1 | unknown | report it with the command: a failure gnx did not classify, or a defect in a tool |
 | 2 | usage | `gnx --help` lists the commands |
 | 3 | config | only `gnx build` and `gnx list`, below |
+| 4 | not_found | `gnx plugin` has no plugin of that name: use one the error lists |
 | 7 | conflict | two packages declare one command name and gnx runs neither: uninstall one, or run the tool by its own command |
+| 8 | run_failed | a step of `gnx plugin install` failed: do what the message says, then run the command in `fix` |
 | 10 | unloadable | the named package's command does not import: reinstall it; the other commands still work |
+| 11 | unmet | a plugin, a command it calls, or Claude Code is not there as it should be: do what `fix` says, and ask before an install |
+| 12 | not_approved | an install needs the person's yes, and nothing was changed: show them the steps, then run the `fix` |
 | 130 | interrupted | run it again |
 
 `gnx list` and `gnx build` are for maintainers working in a clone of the gnx repository,

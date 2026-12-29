@@ -1,5 +1,35 @@
 # Changelog — gnx
 
+## Unreleased
+
+### Added
+
+- **`gnx plugin list`, `gnx plugin install <name>` and `gnx plugin check [name]`**, each with `--json`,
+  wherever gnx is installed. The package carries the catalog, and `install` projects it into a folder of
+  the person's, which Claude Code reads as the marketplace `gnx-local`: plugins and the commands they
+  call are one release. It shows what the plugin is for, its steps and how to undo them, and asks
+  once. Without a terminal it changes nothing and exits 12, and `--approve <id>`, the id being that of
+  the plan shown, carries out that one and no other. Under `uvx` it first installs the same gnx-sdk to stay.
+  `check` says when the folder is behind the installed gnx or was changed, a plugin is disabled, or a
+  command is not on `PATH`.
+- **A plugin says what it requires and needs**, in `components/bundles.yaml`. `requires` names other
+  plugins, projected to Claude Code's `dependencies`; `needs` names the commands its text calls.
+- A validator can name the kind of problem it reports, its fix and the values allowed, by raising a
+  `PydanticCustomError` whose type is one of `gnx.problems.PROBLEM_KINDS`.
+- Exit codes `not_found` (4), `run_failed` (8), `unmet` (11) and `not_approved` (12).
+
+### Changed
+
+- **`components/bundles.yaml` is typed.** An unknown key, component, plugin or command, or a name
+  declared twice, is refused, every one at once and each with a fix, and nothing is written. Such a
+  build exits 3, where a missing component exited 1 and an unknown key was ignored.
+- `components/bundles.yaml` is a link to the file inside the gnx package, and `gnx build` looks for
+  components beside that file, so one the package does not carry fails the build.
+- An `external_skills` entry names a `package` and a `path` in it, where it had a path in the
+  repository.
+- `plugin` is a command name of gnx's own: a package that declares it is refused, that declaration
+  alone.
+
 ## 0.4.0 — 2026-12-24
 
 gnx is what every component is built on, as well as the command line composed from them. What the

@@ -127,6 +127,7 @@ include = [
     "src/gnx/**/*.py",
     "src/gnx/py.typed",
     "src/gnx/assets/SKILL.md",
+    "src/gnx/assets/catalog/**",
     "src/hardline/**/*.py",
     "src/hardline/py.typed",
     "src/hardline/assets/*.md",
