@@ -108,7 +108,9 @@ class TestAFullRun:
         assert report.status == "completed" and report.gated and report.readings == "recorded"
         assert report.trials.planned == report.trials.carried_out == 15
         assert report.verdict == "fails" and report.indication is None and report.exit_code == 10
-        assert report.decides == ("candidate is better than baseline on latency p50",)
+        assert report.decides == (
+            "candidate is better than baseline on latency p50, for these probes",
+        )
         assert Path(report.location).parent == file.parent / RUNS_DIRECTORY
 
         # One matrix run: the manifest and schedule supplied, three tables provided.

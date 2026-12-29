@@ -42,9 +42,12 @@ if TYPE_CHECKING:
     from gnx.problems import Problem
 
     from ix.domain.design import Design, Entry, Instruments
-    from ix.domain.experiment import Guardrail, Margin, MetricRef, ProbeSet, Threshold
+    from ix.domain.experiment import Covers, Guardrail, Margin, MetricRef, ProbeSet, Threshold
     from ix.domain.genre import Genre, Genres
     from ix.domain.types import Metric, Types
+
+#: Fewer probes than this stand poorly for others like them: a convention, like the warning.
+FEW_PROBES = 20
 
 _MUST_SET_FIX = {
     "rationale": "rationale: <why you expect it, in a sentence>",
@@ -122,12 +125,12 @@ def _genre(experiment: Experiment, genres: Genres) -> tuple[Genre | None, list[P
     ]
 
 
-def _against_genre(experiment: Experiment, genre: Genre) -> list[Problem]:
+def _against_genre(experiment: Experiment, genre: Genre, probes: ProbeSet | None) -> list[Problem]:
     return [
         *_factors(experiment, genre),
         *_must_set(experiment, genre),
         *_comparison(experiment, genre),
-        *_repeats(experiment, genre),
+        *_repeats(experiment, genre, probes),
         *_guardrail_forms(experiment, genre),
         *_unread(experiment, genre),
     ]
@@ -216,21 +219,26 @@ def _comparison(experiment: Experiment, genre: Genre) -> list[Problem]:
     return problems
 
 
-def _repeats(experiment: Experiment, genre: Genre) -> list[Problem]:
-    floor = genre.design.repeats.min
-    if experiment.repeats is None or experiment.repeats >= floor:
+def _repeats(experiment: Experiment, genre: Genre, probes: ProbeSet | None) -> list[Problem]:
+    """Too many repeats, or too few blocks: the floor is on blocks, since a repeat of one probe
+    and a reading of another each add one."""
+    label, allowed = schema.short(genre.name), genre.design.repeats
+    repeats = experiment.repeats or allowed.default
+    if allowed.max is not None and repeats > allowed.max:
+        return [
+            problem(
+                "repeats",
+                kind="repeats_above_max",
+                message=f"genre {label} takes at most {allowed.max} repeat(s): its unit of "
+                f"evidence is the probe, so reading one again adds none; {repeats} given",
+                fix=f"repeats: {allowed.max}, and add probes for more evidence",
+                got=repeats,
+            )
+        ]
+    size = _size(experiment, genre, probes)
+    if size is None or size.units >= allowed.min_blocks:
         return []
-    return [
-        problem(
-            "repeats",
-            kind="repeats_below_min",
-            message=f"genre {schema.short(genre.name)} needs at least {floor} repeats to carry "
-            f"its finding; {experiment.repeats} given",
-            fix=f"repeats: {floor}, or leave 'repeats' out for the genre's "
-            f"{genre.design.repeats.default}",
-            got=experiment.repeats,
-        )
-    ]
+    return [size.short(f"genre {label}", allowed.min_blocks)]
 
 
 def _guardrail_forms(experiment: Experiment, genre: Genre) -> list[Problem]:
@@ -333,14 +341,55 @@ def _threshold_value(path: str, threshold: Threshold | None, metric: Metric) -> 
 
 
 @dataclass(frozen=True)
+class _Size:
+    """How much evidence a run would have in a cell, for what its claim covers."""
+
+    repeats: int
+    probes: int
+    covers: Covers
+
+    @property
+    def units(self) -> int:
+        return self.probes * (self.repeats if self.covers == "these-probes" else 1)
+
+    def short(self, what: str, needed: int, other: str = "") -> Problem:
+        """The problem of a run with fewer than the ``needed`` units ``what`` needs."""
+        if self.covers == "these-probes":
+            return problem(
+                "repeats",
+                kind="repeats_below_min",
+                message=f"{what} needs at least {needed} blocks (repeats x probes) in a cell; this "
+                f"run would have {self.repeats} x {self.probes} = {self.units}",
+                fix=f"repeats: {math.ceil(needed / self.probes)}, or more probes{other}",
+                got=self.units,
+            )
+        return problem(
+            "probes",
+            kind="probes_below_min",
+            message=f"{what} needs at least {needed} probes for a claim about probes like these, "
+            f"where a repeat adds none; this run would have {self.units}",
+            fix=f"add probes, or covers: these-probes{other}",
+            got=self.units,
+        )
+
+
+def _size(experiment: Experiment, genre: Genre | None, probes: ProbeSet | None) -> _Size | None:
+    """None while the probes are unknown, or there are none (which is its own problem)."""
+    if probes is None or not probes.probes:
+        return None
+    repeats = experiment.repeats or (genre.design.repeats.default if genre else 1)
+    return _Size(repeats=repeats, probes=len(probes.probes), covers=experiment.covers)
+
+
+@dataclass(frozen=True)
 class _Deciding:
     """What a decision's checks need from the genre and the probes: whether the genre
-    decides, the estimator it supplies, and the blocks per cell a run would have (None
+    decides, the estimator it supplies, and the evidence per cell a run would have (None
     while the probes are unknown)."""
 
     decides: bool
     estimator: str
-    blocks: int | None
+    size: _Size | None
 
 
 def _reads(
@@ -473,29 +522,18 @@ def _decidable(
                 got=given.text(),
             )
         )
-    if (
-        estimator == "median"
-        and deciding.blocks is not None
-        and MIN_BLOCKS <= deciding.blocks < MEDIAN_MIN
-    ):
-        problems.append(
-            problem(
-                "repeats",
-                kind="repeats_below_min",
-                message=f"a median's interval needs {MEDIAN_MIN} blocks (repeats x probes) in a "
-                f"cell; this run would have {deciding.blocks}",
-                fix=f"raise repeats so repeats x probes is at least {MEDIAN_MIN}, or decide on "
-                "the mean",
-                got=deciding.blocks,
-            )
-        )
+    size = deciding.size
+    if estimator == "median" and size is not None and MIN_BLOCKS <= size.units < MEDIAN_MIN:
+        problems.append(size.short("a median's interval", MEDIAN_MIN, ", or decide on the mean"))
     return problems
 
 
 def _unread(experiment: Experiment, genre: Genre) -> list[Problem]:
-    """A threshold, a margin or a guardrail written for a genre whose analysis never reads
-    one: one that gives no verdict (estimates only), or one that observes (a check). Each is
-    refused at its key, so that none is mistaken for part of a verdict that ignores it."""
+    """A threshold, a margin, a guardrail or a wider claim the decision never reads: in
+    a genre that gives no verdict (estimates only) or observes (a check), any; in one that
+    compares, the primary's threshold; and a margin where no comparison in use is stated in
+    one. Each is refused at its key, so that none is mistaken for part of a verdict that
+    ignores it."""
     label = schema.short(genre.name)
     if genre.verdict_form == "none":
         why, fix = "gives no verdict: it estimates only", "use a genre that decides on one"
@@ -503,7 +541,7 @@ def _unread(experiment: Experiment, genre: Genre) -> list[Problem]:
         why = "decides whether the primary held on every trial, observed"
         fix = "to hold a rate to a threshold, use a genre that estimates one"
     else:
-        return []
+        return _unread_bound(experiment, genre)
     return [
         problem(
             path,
@@ -519,9 +557,54 @@ def _unread(experiment: Experiment, genre: Genre) -> list[Problem]:
                 (f"guardrails.{index}", "guardrail", True)
                 for index in range(len(experiment.guardrails))
             ),
+            (
+                "covers",
+                "wider claim",
+                observes(genre.analysis) and experiment.covers != "these-probes",
+            ),
         ]
         if given
     ]
+
+
+def _unread_bound(experiment: Experiment, genre: Genre) -> list[Problem]:
+    """:func:`_unread` in a genre that decides on an estimate."""
+    label = schema.short(genre.name)
+    problems: list[Problem] = []
+    if genre.comparisons and experiment.threshold is not None:
+        problems.append(
+            problem(
+                "threshold",
+                kind="decision_inapplicable",
+                message=f"genre {label} holds the primary against the control, so the threshold "
+                "would be ignored",
+                fix="remove 'threshold'; to hold a metric to a bound as well, write it under "
+                "'guardrails:' with its own threshold, or use a genre that decides on one",
+                got=label,
+            )
+        )
+    comparison = experiment.comparison or genre.default_comparison
+    if experiment.margin is None or genre.needs_margin(comparison):
+        return problems
+    stated = [name for name in genre.comparisons if genre.needs_margin(name)]
+    if not genre.comparisons:
+        why, fix = f"genre {label} compares nothing", "remove 'margin'"
+    elif comparison in genre.comparisons:
+        why = f"comparison {comparison} asks whether there is any difference"
+        fix = "remove 'margin'" + "".join(f", or comparison: {name}" for name in stated)
+    else:
+        return problems  # no comparison ix can read: its own problem says so
+    problems.append(
+        problem(
+            "margin",
+            kind="decision_inapplicable",
+            message=f"{why}, so the margin would be ignored",
+            fix=fix,
+            allowed=stated,
+            got=comparison or label,
+        )
+    )
+    return problems
 
 
 def _observation(experiment: Experiment, genre: Genre, instruments: Instruments) -> list[Problem]:
@@ -552,47 +635,32 @@ def _decision(
     if genre is not None and observes(genre.analysis):
         observing = _observation(experiment, genre, instruments)
         if experiment.primary is not None:
-            deciding = _Deciding(
-                decides=genre.decides, estimator=genre.design.estimator, blocks=None
-            )
+            deciding = _Deciding(decides=genre.decides, estimator=genre.design.estimator, size=None)
             observing += _reads(
                 experiment.primary, "primary", instruments, deciding, directional=False
             )
         return observing
     problems: list[Problem] = []
-    compares = genre is not None and (experiment.comparison or genre.default_comparison) is not None
-    repeats = experiment.repeats or (genre.design.repeats.default if genre else 1)
+    comparison = (experiment.comparison or genre.default_comparison) if genre else None
+    bounded = genre is not None and genre.needs_margin(comparison)
+    size = _size(experiment, genre, probes)
     deciding = _Deciding(
         decides=genre is not None and genre.decides,
         estimator=genre.design.estimator if genre else "mean",
-        blocks=None if probes is None else repeats * len(probes.probes),
+        size=size,
     )
-    # Repeats under the genre's minimum are said once, by the genre's check (`_repeats`).
-    short = genre is not None and repeats < genre.design.repeats.min
-    if (
-        deciding.decides
-        and not short
-        and deciding.blocks is not None
-        and deciding.blocks < MIN_BLOCKS
-    ):
-        problems.append(
-            problem(
-                "repeats",
-                kind="repeats_below_min",
-                message=f"an interval needs {MIN_BLOCKS} blocks (repeats x probes) in a cell; "
-                f"this run would have {deciding.blocks}, so no decision could be made",
-                fix=f"raise repeats so repeats x probes is at least {MIN_BLOCKS}",
-                got=deciding.blocks,
-            )
-        )
+    # Fewer blocks than the genre's minimum are said once, by the genre's check (`_repeats`).
+    floor = genre.design.repeats.min_blocks if genre else 1
+    if deciding.decides and size is not None and floor <= size.units < MIN_BLOCKS:
+        problems.append(size.short("an interval", MIN_BLOCKS))
     if experiment.primary is not None:
         problems += _reads(
             experiment.primary,
             "primary",
             instruments,
             deciding,
-            directional=compares,
-            margin=("margin", experiment.margin) if compares and experiment.margin else None,
+            directional=comparison is not None,
+            margin=("margin", experiment.margin) if bounded and experiment.margin else None,
         )
         metric = instruments.metrics.get(experiment.primary.metric)
         if metric is not None:
@@ -907,6 +975,23 @@ def _misplaced_option(path: str, key: str, value: Any, *, inline: bool) -> Probl
     )
 
 
+def _few(experiment: Experiment, probes: ProbeSet | None) -> list[Problem]:
+    """Warn of a claim about probes like these made on few of them."""
+    count = len(probes.probes) if probes is not None else 0
+    if experiment.covers == "these-probes" or count >= FEW_PROBES:
+        return []
+    return [
+        problem(
+            "covers",
+            kind="few_probes",
+            message=f"{count} probes stand for every probe like them: the interval will be wide, "
+            "and one odd probe moves it",
+            fix=f"add probes (about {FEW_PROBES} or more), or covers: these-probes",
+            got=count,
+        )
+    ]
+
+
 def _parity(experiment: Experiment, control: str | None) -> list[Problem]:
     """Warn when a variant differs from the control in more than one option: the effects of
     the differences cannot be told apart."""
@@ -1083,7 +1168,7 @@ def check(experiment: Experiment, genres: Genres, types: Types, probes: ProbeSet
         _, control, role_problems = assign_roles(experiment, genre)
         roles_fit = not role_problems
         problems += role_problems
-        problems += _against_genre(experiment, genre)
+        problems += _against_genre(experiment, genre, probes)
 
     problems += unknown_types(experiment, types, probes)
     instruments = select_sensors(experiment, types, probes)
@@ -1104,6 +1189,7 @@ def check(experiment: Experiment, genres: Genres, types: Types, probes: ProbeSet
         else None
     )
     warnings = _parity(experiment, control if genre and genre.role(CONTROL) else None)
+    warnings += _few(experiment, probes)
     # Said of a valid experiment only: an invalid one cannot run for reasons already given.
     if not problems and design is not None:
         warnings += _unrunnable(design, found, types)

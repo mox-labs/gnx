@@ -43,6 +43,7 @@ from ix.domain import schema
 from ix.domain.analysis import Analysis, Decision, Finding, Outcome, analyze, limit_text
 from ix.domain.design import Design, metric_text
 from ix.domain.errors import EXIT_CODES, EXIT_MEANINGS, EXIT_NEXT, ConfigError
+from ix.domain.experiment import Covers
 from ix.domain.genre import VerdictForm
 from ix.domain.plan import best_case
 from ix.domain.provenance import Content, Provenance
@@ -104,6 +105,7 @@ class Report(Record):
     genre_url: str
     #: The hypothesis the verdict is about: one sentence per variant.
     decides: tuple[str, ...] = ()
+    covers: Covers = "these-probes"
     verdict_form: VerdictForm
     #: The gate result. None when this run gives none; ``no_verdict`` says why.
     verdict: Outcome | None = None
@@ -320,7 +322,7 @@ def report(
 
     return Report(
         shows=() if stood_in else shows(design, analysis.findings),
-        best_case=best_case(design, design.repeats * len(manifest.probes)),
+        best_case=best_case(design, design.units(len(manifest.probes))),
         overridden=manifest.overridden,
         trials_in_flight=design.trials_in_flight,
         warnings=manifest.warnings,
@@ -332,6 +334,7 @@ def report(
         genre=schema.short(design.genre),
         genre_url=design.genre,
         decides=design.hypotheses,
+        covers=design.covers,
         verdict_form=design.verdict_form,
         verdict=verdict,
         no_verdict=why,

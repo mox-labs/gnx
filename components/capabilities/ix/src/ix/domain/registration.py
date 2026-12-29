@@ -82,6 +82,9 @@ class Registration(Stored):
     #: The design as it stood, in its declared form (``ix.v2.registered-design``,
     #: :func:`design_form`).
     design: dict[str, Any] = {}
+    #: The hypothesis in words, and so which probes it is about. Not compared: it is rendered
+    #: from the genre and the design.
+    decides: tuple[str, ...] = ()
     #: The digest of each file and folder the subjects and sensors name: what was tested.
     contents: tuple[Content, ...] = ()
     registered_at: str = ""
@@ -168,15 +171,16 @@ def design_form(design: Design) -> dict[str, Any]:
     ``type``, the ``control``, the ``primary`` (``metric``, ``statistic``, ``estimator``),
     the ``threshold`` (``op``, ``value``, ``unit``), the ``comparison``, the ``margin``
     (``value``, ``basis``), each guardrail as the primary with its ``threshold`` or
-    ``margin``, each metric's ``name``, ``unit``, ``direction``, ``shape``, ``judged``,
-    ``bounds`` and ``flag``, each sensor's ``type``, ``metrics``, written ``options``,
-    ``origin`` and ``confusion``, the types' ``defaults`` by entry, ``repeats``, ``seed``,
-    ``trials_in_flight``, ``order``, ``calibration``, what trials ``shared``, the ``analysis``
-    (``id``, ``params``), the ``verdict_form`` and the ``report`` sections. A value that is absent
-    (None) is left out, and a key a later version adds is left out when absent, so it moves
-    no digest of a design that does not use it; any other change to the form is a new
-    version. Not in it: the hypothesis sentences (rendered from the genre and the values
-    above), the provenance, a metric's description, and whether a metric is contended, which
+    ``margin``, what it ``covers`` when that is more than these probes, each metric's ``name``,
+    ``unit``, ``direction``, ``shape``, ``judged``, ``bounds`` and ``flag``, each sensor's
+    ``type``, ``metrics``, written ``options``, ``origin`` and ``confusion``, the types'
+    ``defaults`` by entry, ``repeats``, ``seed``, ``trials_in_flight``, ``order``,
+    ``calibration``, what trials ``shared``, the ``analysis`` (``id``, ``params``), the
+    ``verdict_form`` and the ``report`` sections. A value that is absent (None) is left out, and
+    a key a later version adds is left out when absent, so it moves no digest of a design that
+    does not use it; any other change to the form is a new version. Not in it: the hypothesis
+    sentences (rendered from the genre and the values above), the provenance, a metric's
+    description, and whether a metric is contended, which
     is policy read where it is used: validation applies it to the width at every validate,
     plan, register and run, so a sensor that declares a metric contended after a
     registration refuses the run (it fails closed) rather than ungating it."""
@@ -197,6 +201,7 @@ def design_form(design: Design) -> dict[str, Any]:
             | _kept(threshold=_threshold(guardrail.threshold), margin=_margin(guardrail.margin))
             for guardrail in design.guardrails
         ],
+        covers=None if design.covers == "these-probes" else design.covers,
         metrics=[
             _kept(
                 name=metric.name,
@@ -256,6 +261,7 @@ def freeze(
         probes_digest=probes.digest,
         plan_digest=plan_digest,
         design=design_form(design),
+        decides=design.hypotheses,
         contents=contents,
         registered_at=registered_at,
         ix_version=ix_version,
@@ -306,8 +312,10 @@ def deviations(registered: Registration, current: Registration) -> tuple[Deviati
     registration``).
     """
     found: list[Deviation] = []
-    before = {k: v for k, v in registered.design.items() if k not in _NOT_COMPARED}
-    after = {k: v for k, v in current.design.items() if k not in _NOT_COMPARED}
+    # The form leaves ``covers`` out at its default, so it is written in to be compared.
+    unsaid = {"covers": "these-probes"}
+    before = {k: v for k, v in (unsaid | registered.design).items() if k not in _NOT_COMPARED}
+    after = {k: v for k, v in (unsaid | current.design).items() if k not in _NOT_COMPARED}
     was, now = _leaves(before), _leaves(after)
     changed = {path for path in was.keys() & now.keys() if was[path] != now[path]}
     # A path one side holds below a value the other holds: the whole mapping became that

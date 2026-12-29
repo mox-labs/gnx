@@ -371,6 +371,7 @@ def earlier_spread(design: Design, earlier: Iterable[RunRecord]) -> Spread | Non
             or (ran.control is None) != (design.control is None)
         ):
             continue
+        ran = ran.model_copy(update={"covers": design.covers})  # its readings bear either claim
         found = spread(ran, record.trials, record.interactions, record.readings, run=record.run)
         if found is not None:
             return found
@@ -393,7 +394,7 @@ def make_plan(
     experiment (latest first), how small an effect it can detect."""
     made, current = standing(examined, vocabulary, now="", version="")
     checked = valid(examined, "planned")
-    blocks = checked.design.repeats * len(checked.probes.probes)
+    blocks = checked.design.units(len(checked.probes.probes))
     sensed = sensitivity(checked.design, blocks, earlier_spread(checked.design, earlier))
     if stored is None:
         status = RegistrationStatus(status="none", location=location)

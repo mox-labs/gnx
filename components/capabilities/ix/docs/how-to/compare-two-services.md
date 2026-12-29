@@ -46,7 +46,7 @@ and the sensor from the metric: `timing` provides `latency`.
 ```
 delay-slower  compare (ix.v1.genre.compare)  plan d4a6acc41d00
 Question:     Is a server that waits 50% longer per request faster than the one it would replace?
-Decides:      candidate is better than baseline on latency p50
+Decides:      candidate is better than baseline on latency p50, for these probes
 Comparison:   superiority
 Verdict:      holds / fails / inconclusive
 ...
@@ -79,7 +79,7 @@ Shows:        candidate's latency p50 is higher than baseline's by 38.4% [35.7%,
 Findings
   candidate: fails
     primary: latency p50 (mean) better than baseline: fails
-      difference +38.36% [+35.72%, +41.04%] (95%, unadjusted), lower is better, fieller, n 10, decided at 4.99e-11 (allowed 0.05)
+      difference +38.36% [+35.72%, +41.04%] (95%, unadjusted, these probes), lower is better, fieller, n 10, decided at 4.99e-11 (allowed 0.05)
 ...
 Exit 10 (fails): the verdict is fails
 Next: the claim does not hold: do not act on it; read the findings

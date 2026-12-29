@@ -121,7 +121,7 @@ _PARENT = {
     "roles": [{"name": "subject", "min": 1, "max": 1}],
     "factors": "forbidden",
     "design": {
-        "repeats": {"default": 3, "min": 2},
+        "repeats": {"default": 3, "min_blocks": 2},
         "order": "interleaved",
         "calibration": "none",
         "note": "a test design",
@@ -183,6 +183,30 @@ def _must_set(c: Any, e: Any, v: Vocabulary, write: Write) -> Pairs:
 
 def _repeats_below_min(c: Any, e: Any, v: Vocabulary, write: Write) -> Pairs:
     return _found({**c, "repeats": 2}, v)
+
+
+def _repeats_above_max(c: Any, e: Any, v: Vocabulary, write: Write) -> Pairs:
+    return _found({**_swept(e), "genre": "mutation-score", "repeats": 5}, v)
+
+
+def _wide(e: dict[str, Any], count: int) -> dict[str, Any]:
+    """The evaluation, claimed of probes like its ``count``."""
+    probes = [{**e["probes"][0], "id": f"p{i}"} for i in range(count)]
+    return {**e, "covers": "probes-like-these", "probes": probes, "repeats": 5}
+
+
+def _probes_below_min(c: Any, e: Any, v: Vocabulary, write: Write) -> Pairs:
+    return _found(_wide(e, 4), v)
+
+
+def _few_probes(c: Any, e: Any, v: Vocabulary, write: Write) -> Pairs:
+    examined = examine(_wide(e, 19), v)
+    assert not examined.problems and not examine(_wide(e, 20), v).warnings
+    return {(p.path, p.kind) for p in examined.warnings}
+
+
+def _swept(e: dict[str, Any]) -> dict[str, Any]:
+    return {key: value for key, value in e.items() if key != "threshold"}
 
 
 def _control_unknown(c: Any, e: Any, v: Vocabulary, write: Write) -> Pairs:
@@ -400,7 +424,7 @@ def _analysis_unimplemented(c: Any, e: Any, v: Vocabulary, write: Write) -> Pair
         "roles": [{"name": "subject", "min": 1, "max": 1}],
         "factors": "allowed",
         "must_set": ["primary", "threshold"],
-        "design": {"repeats": {"default": 3, "min": 1}, "order": "sequential",
+        "design": {"repeats": {"default": 3, "min_blocks": 1}, "order": "sequential",
                    "calibration": "none", "note": "a lab's own"},
         "analysis": {"id": "lab.v1.analysis.sequential"},
         "verdict_form": "three-way",
@@ -465,6 +489,9 @@ CASES: dict[str, tuple[Any, str, str]] = {
     "genre_factors": (_genre_factors, "factors", "genre_factors"),
     "must_set": (_must_set, "threshold", "must_set"),
     "repeats_below_min": (_repeats_below_min, "repeats", "repeats_below_min"),
+    "repeats_above_max": (_repeats_above_max, "repeats", "repeats_above_max"),
+    "probes_below_min": (_probes_below_min, "probes", "probes_below_min"),
+    "few_probes": (_few_probes, "covers", "few_probes"),
     "control_unknown": (_control_unknown, "control", "name_unknown"),
     "control_not_applicable": (_control_not_applicable, "control", "control_not_applicable"),
     "comparison_not_allowed": (_comparison_not_allowed, "comparison", "comparison_not_allowed"),
@@ -708,6 +735,7 @@ class TestPlaceholders:
         agent = evaluate_data["subjects"]["catalog"]
         evaluate_data.update(genre="compare", comparison="superiority")
         evaluate_data["subjects"] = {"plain": dict(agent), "tuned": {**agent, "model": "m-2"}}
+        del evaluate_data["threshold"]
         evaluate_data["probes"][0]["prompt"] = f"Review this change as {written}."
         problems = [p for p in _problems(evaluate_data, vocabulary) if p.got == "model"]
         assert [(p.path, p.kind) for p in problems] == [("probes.0.prompt", "unbound_placeholder")]
@@ -1107,6 +1135,22 @@ def test_a_median_needs_six_blocks(compare_data: dict[str, Any], vocabulary: Voc
     assert (problem.path, problem.kind, problem.got) == ("repeats", "repeats_below_min", 5)
 
 
+def test_a_claim_about_probes_like_these_counts_probes_and_not_repeats(
+    evaluate_data: dict[str, Any], vocabulary: Vocabulary
+) -> None:
+    wide = {**_wide(evaluate_data, 4), "repeats": 50}
+    (problem,) = _problems(wide, vocabulary)
+    assert problem.got == 4 and "these-probes" in problem.fix
+    assert _problems({**wide, "covers": "these-probes"}, vocabulary) == ()
+
+
+def test_a_check_makes_no_claim_about_probes_like_these(
+    evaluate_data: dict[str, Any], vocabulary: Vocabulary
+) -> None:
+    check = {**_wide(_swept(evaluate_data), 20), "genre": "check"}
+    assert ("covers", "decision_inapplicable") in _found(check, vocabulary)
+
+
 @pytest.mark.parametrize("margin", [5, 1, "100pp"])
 def test_a_rate_margin_beyond_the_whole_range_is_refused(
     margin: float | str, compare_data: dict[str, Any], vocabulary: Vocabulary
@@ -1153,7 +1197,7 @@ _THIN = {
     "hypothesis_form": "{subject} meets {threshold} on {metric}",
     "must_set": ["primary", "threshold"],
     "design": {
-        "repeats": {"default": 2, "min": 1},
+        "repeats": {"default": 2, "min_blocks": 1},
         "order": "interleaved",
         "calibration": "none",
         "note": "fewer repeats than any interval needs",
@@ -1185,6 +1229,68 @@ def test_too_few_repeats_is_one_problem_with_one_fix(
     problems = [p for p in _problems({**evaluate_data, "repeats": 1}, vocabulary)]
     (only,) = [p for p in problems if p.kind == "repeats_below_min"]
     assert "genre evaluate" in only.message
+
+
+def _more_probes(data: dict[str, Any], count: int) -> dict[str, Any]:
+    probe = data["probes"][0]
+    return {**data, "probes": [{**probe, "id": f"p{i}"} for i in range(count)]}
+
+
+def test_the_floor_is_on_blocks_so_many_probes_need_one_repeat(
+    evaluate_data: dict[str, Any], vocabulary: Vocabulary
+) -> None:
+    """Regression: 200 probes read once were refused for having one repeat, and five
+    readings of one probe were not."""
+    assert _problems({**_more_probes(evaluate_data, 200), "repeats": 1}, vocabulary) == ()
+    (few,) = _problems({**_more_probes(evaluate_data, 2), "repeats": 2}, vocabulary)
+    assert (few.kind, few.got) == ("repeats_below_min", 4)
+    assert few.fix == "repeats: 3, or more probes"
+
+
+@pytest.mark.parametrize("genre", ["mutation-score", "mutation-regress"])
+def test_a_planted_bug_is_read_once(
+    genre: str, compare_data: dict[str, Any], evaluate_data: dict[str, Any], vocabulary: Vocabulary
+) -> None:
+    """Regression: five repeats of ten mutants counted as fifty, so the interval was narrower
+    than ten mutants can make it."""
+    data = _more_probes(_swept(evaluate_data), 10)
+    if genre == "mutation-regress":
+        agent = data["subjects"]["catalog"]
+        data = {**data, "subjects": {"old": agent, "new": agent}, "margin": "5pp"}
+    assert _problems({**data, "genre": genre}, vocabulary) == ()
+    (problem,) = _problems({**data, "genre": genre, "repeats": 5}, vocabulary)
+    assert (problem.kind, problem.path) == ("repeats_above_max", "repeats")
+    assert problem.fix.startswith("repeats: 1,")
+
+
+class TestABoundTheDecisionNeverReads:
+    """Regression: each was accepted and ignored, so an author read a verdict on a claim they
+    had not made."""
+
+    @pytest.mark.parametrize(
+        "primary", [{}, {"primary": {"metric": "error_rate"}, "margin": "100pp"}]
+    )
+    def test_a_margin_under_superiority(
+        self, primary: dict[str, Any], compare_data: dict[str, Any], vocabulary: Vocabulary
+    ) -> None:
+        asked = {**compare_data, "comparison": "superiority", **primary}
+        (problem,) = _problems(asked, vocabulary)
+        assert (problem.path, problem.kind) == ("margin", "decision_inapplicable")
+        assert "comparison: non-inferiority" in problem.fix
+
+    def test_a_threshold_under_a_comparison(
+        self, compare_data: dict[str, Any], vocabulary: Vocabulary
+    ) -> None:
+        bound = {"op": "<", "value": "300ms"}
+        (problem,) = _problems({**compare_data, "threshold": bound}, vocabulary)
+        assert (problem.path, problem.kind) == ("threshold", "decision_inapplicable")
+        assert "guardrails" in problem.fix
+
+    def test_a_margin_where_nothing_is_compared(
+        self, evaluate_data: dict[str, Any], vocabulary: Vocabulary
+    ) -> None:
+        (problem,) = _problems({**evaluate_data, "margin": "5pp"}, vocabulary)
+        assert (problem.path, problem.kind) == ("margin", "decision_inapplicable")
 
 
 class TestAGenreWithNoVerdict:

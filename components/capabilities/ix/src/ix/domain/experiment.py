@@ -50,6 +50,8 @@ Level = bool | int | float | str
 #: requests out of requests sent), which ix keeps as the two counts.
 Shape = Literal["boolean", "scalar", "histogram", "series", "count"]
 Direction = Literal["higher", "lower", "neither"]
+#: Which probes a hypothesis is about: those in the experiment, or the kind they are a sample of.
+Covers = Literal["these-probes", "probes-like-these"]
 
 #: Per-trial reductions, by the shape of one reading. A boolean or a scalar reading is
 #: already one number, so its only statistic is ``value``; a count's is its ``rate``.
@@ -370,6 +372,10 @@ class Experiment(Record):
     comparison: str | None = None
     margin: Margin | None = None
     guardrails: tuple[Guardrail, ...] = ()
+    #: What the hypothesis is about. Under ``probes-like-these`` each probe is one unit of
+    #: evidence, however often it is repeated; whether the probes are a fair sample is the
+    #: author's to judge.
+    covers: Covers = "these-probes"
 
     repeats: int | None = Field(default=None, ge=1)
     seed: int | None = Field(default=None, ge=0)

@@ -79,8 +79,10 @@ standing. Its `overlap` (`allowed` when unsaid) says whether its trials may over
 `regress` says `forbidden`, so a gate's trials run one at a time whatever its types allow, and so
 does `fuzz`, whose campaigns would share the machine;
 a genre that extends another may forbid it, never allow it again.
-The built-in genres that estimate need at least 5 repeats to decide (3 for
-`characterize`) and default to 10 (5); `check` needs 1, and `fuzz` 1, with a default of 10. Their methods are checked by
+The built-in genres that estimate need at least 5 blocks (repeats x probes) in a cell to decide (3
+for `characterize`) and default to 10 repeats (5), so 200 probes may be read once each; the plan then
+says what one repeat cannot show. The mutation genres take one repeat and no more: applying a mutant
+again is no new evidence. `check` needs 1, and `fuzz` 1, with a default of 10. Their methods are checked by
 simulation at those counts (see
 [the verdict and its method](../explanation/the-verdict.md)). A genre that decides cannot use `min`
 or `max` as its estimator.

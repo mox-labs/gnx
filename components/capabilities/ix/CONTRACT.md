@@ -196,10 +196,10 @@ and `tests/test_genre.py`.
 
 **Members.**
 
-- **`ix.v1.genre.mutation-score`** has the analysis `characterize`, no verdict and repeats 1. A
+- **`ix.v1.genre.mutation-score`** has the analysis `characterize`, no verdict and one repeat, never more. A
   Wilson interval of the kill rate over the sampled mutants.
 - **`ix.v1.genre.mutation-regress`** has the analysis `compare`, non-inferiority only, a margin
-  and repeats 1. The difference is paired over the blocks both suites read (below).
+  and one repeat, never more. The difference is paired over the blocks both suites read (below).
 - **`ix.v1.subject.test-suite`**:
   - `root`, `command` (the suite's Python and pytest's arguments), `tests`, `scope` and `map`
     are required;
@@ -391,7 +391,8 @@ key by key, never a record's field names.
 
 **Members.** `design_form(design)`: `schema`, `experiment`, `genre`, `roles` (`subject`,
 `role`, `type`), `control`, `primary` (`metric`, `statistic`, `estimator`), `threshold` (`op`,
-`value`, `unit`), `comparison`, `margin` (`value`, `basis`), `guardrails`, `metrics` (`name`,
+`value`, `unit`), `comparison`, `margin` (`value`, `basis`), `guardrails`, `covers` (absent for
+`these-probes`, the default), `metrics` (`name`,
 `unit`, `direction`, `shape`, `judged`, `bounds`, `flag`), `sensors` (`type`, `metrics`,
 `options`, `origin`, `confusion`), `defaults`, `repeats`, `seed`, `trials_in_flight`,
 `order`, `calibration`, `analysis` (`id`, `params`), `verdict_form`, `report`. The plan
@@ -402,6 +403,9 @@ the probe set's digest, the trial count and the schedule's digest.
 out when absent, so it moves no digest of a design that does not use it. Not in the form:
 the hypothesis sentences, the provenance, a metric's description, and whether a metric is
 contended (policy, read where it is used: it fails closed).
+
+Beside the form, a registration's `decides` holds those sentences, for a reader; it is not
+compared.
 
 **Failure behaviour.** A registration whose `plan_digest` differs is a deviation, and the run
 is ungated, its finding an indication. A record under another schema major (`ix.v1.registration`,
@@ -448,7 +452,9 @@ offers `output` (`exit_code`, `stdout`, `stderr`, `truncated`). The `exit-status
 **Defaults.** `cwd`: `.`; `timeout`: `60s`; `code`: 0; each stream kept: its last 64 KiB.
 
 **Failure behaviour.** A threshold, a margin or a guardrail on a `check`, or on any genre
-that gives no verdict (`characterize`), is refused (`decision_inapplicable`); a primary
+that gives no verdict (`characterize`), is refused (`decision_inapplicable`), as is a margin or a
+threshold any other genre's decision does not read (a margin under `superiority`, a primary's
+threshold under `compare`); a primary
 that is not a boolean is refused (`metric_shape`). A
 command that cannot start, or runs past its `timeout`, is the harness's failure, so the check
 is inconclusive, never failed. A command that exits is an observation, whatever its code.

@@ -359,7 +359,9 @@ def _wilson_ends(rate: float, n: float, z: float) -> Ends:
 
 
 def wilson(successes: float, n: int) -> Span:
-    """The Wilson score interval for ``successes`` out of ``n`` independent trials."""
+    """The Wilson score interval for ``successes`` out of ``n`` independent trials. A trial may
+    succeed in part: a share in [0, 1] varies no more than a success or failure of the same
+    mean, so the interval is then no narrower than it need be."""
     rate = successes / n
     return Span(
         lambda alpha: _wilson_ends(rate, n, z_quantile(1 - alpha / 2)),
@@ -453,7 +455,7 @@ def difference(first: Span, second: Span, first_value: float, second_value: floa
     return Span(at)
 
 
-def _paired_statistic(only_first: int, only_second: int, n: int, bound: float) -> float:
+def _paired_statistic(only_first: float, only_second: float, n: int, bound: float) -> float:
     """Tango's score statistic for ``p1 - p2 = bound``, two rates read in the same ``n``
     blocks: ``(b - c - n * bound) / sqrt(n * (2 q + bound - bound^2))``, where ``b`` blocks
     read true on the first side alone, ``c`` on the second alone, and ``q`` is the
@@ -470,14 +472,14 @@ def _paired_statistic(only_first: int, only_second: int, n: int, bound: float) -
     return gap / math.sqrt(variance)
 
 
-def paired_difference(only_first: int, only_second: int, n: int) -> Span:
+def paired_difference(only_first: float, only_second: float, n: int) -> Span:
     """The interval of ``p1 - p2``, two rates read in the same ``n`` blocks: ``only_first``
     blocks read true on the first side alone and ``only_second`` on the second alone (the
     discordant cells of the paired 2x2 table; the concordant ones move neither end). It is
     Tango's (1998) score interval, the set of differences the score test of the paired
     table does not reject, so each end's level is that test's p-value in closed form. Zero
     discordant blocks bound the difference by about ``z^2 / (n + z^2)`` on each side, never
-    at zero width."""
+    at zero width. Blocks may differ in part, by a share each, as in :func:`wilson`."""
     delta = (only_first - only_second) / n
 
     def statistic(bound: float) -> float:

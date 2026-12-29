@@ -38,6 +38,7 @@ from ix.domain.experiment import ESTIMATORS, STATISTICS, Experiment, Threshold
 from ix.domain.plan import VERDICTS
 from ix.domain.problem import PROBLEM_KINDS
 from ix.domain.types import PORTS, SPECS, EnvironmentSpec, SensorSpec
+from ix.domain.validation import FEW_PROBES
 
 if TYPE_CHECKING:
     from pydantic import BaseModel
@@ -296,7 +297,7 @@ probes:
     load_model: open
     rate: "{rate}"
     duration: 60s
-primary: {metric: memory_peak, estimator: max}
+primary: {metric: memory_peak}
 """,
     "regress": """\
 name: proxy-gate
@@ -857,9 +858,10 @@ def _install(version: str, types: Types) -> str:
 
 
 def _fewest(genres: Genres, label: str) -> int:
-    """The fewest repeats the installed ``label`` genre takes: what a pilot of it runs."""
+    """The fewest repeats the installed ``label`` genre takes whatever the number of probes: what
+    a pilot of it runs."""
     genre = genres.get(label)
-    return 1 if genre is None else genre.design.repeats.min
+    return 1 if genre is None else genre.design.repeats.min_blocks
 
 
 def _quick_start(genres: Genres) -> str:
@@ -916,9 +918,9 @@ def _quick_start(genres: Genres) -> str:
             "later step but the dry run calls a model provider, which uses the network and "
             "costs money. `Model calls: at most N` is the bound.",
             "3. `ix run <path> --dry-run`: the same file with `mock` standing in.",
-            f"4. A pilot, `ix run <path> --exploratory --repeats {pilot}` (the fewest `compare` "
-            "takes): the first run to call a model, and no verdict. `ix plan` then states "
-            "`Sensitivity`, the smallest difference the run can show.",
+            f"4. A pilot, `ix run <path> --exploratory --repeats {pilot}` (enough for "
+            "`compare` with any number of probes): the first run to call a model, and no verdict. "
+            "`ix plan` then states `Sensitivity`, the smallest difference the run can show.",
             "5. `ix register <path>`, then `ix run <path>`: the exit code is the verdict.",
             "",
             "### A verdict with no model: a service under load",
@@ -1164,6 +1166,7 @@ comparison: <comparison>            # where the genre compares subjects
 margin: 5%                          # where the comparison needs one
 guardrails:                         # metrics that must also hold: a margin or a threshold
   - {{metric: <metric>, margin: 5%}}
+covers: these-probes                # or probes-like-these; these-probes when left out
 metrics: [<metric>]                 # further metrics to measure and report
 sensors:                            # only to give a sensor options, or to choose between two
   - {{type: <sensor>, <option>: <value>}}
@@ -1203,6 +1206,13 @@ whether it came from the experiment, the genre or ix.
   note and is ignored; at the top of the file a note is a YAML comment.
 - **The hypothesis is rendered** from the genre, the metric and the margin or threshold, so
   the file holds none. The plan prints it as `Decides:`.
+- **What the hypothesis covers.** `covers: these-probes`, the default, claims the probes in the
+  file and nothing past them. `covers: probes-like-these` claims every probe they are a fair
+  sample of. ix cannot check that they are one (ten easy tasks give a wrong wider answer), so
+  say in the `rationale` how they were chosen. Each probe then counts once however often it is
+  repeated, so more probes, not more repeats, narrow the interval; under {FEW_PROBES} probes
+  validate warns (`few_probes`). The report shows both ranges, and the verdict rests on the
+  one claimed.
 - **Metrics come from sensors.** Name a metric; ix selects the one sensor that provides it
   and that the subjects and probes can feed. No sensor: `metric_unprovided`. Two:
   `metric_ambiguous`, settled by listing one under `sensors:`. The plan's `sensors` say who
@@ -1302,7 +1312,10 @@ def _genre_section(genre: Genre) -> str:
     roles = ", ".join(f"{role.name} ({_count(role.min, role.max)})" for role in genre.roles)
     design = genre.design
     supplied = [
-        f"repeats {design.repeats.default} (at least {design.repeats.min})",
+        f"repeats {design.repeats.default} (at least {design.repeats.min_blocks} blocks, repeats x "
+        "probes, in a cell"
+        + (f"; at most {most} repeat" if (most := design.repeats.max) else "")
+        + ")",
         f"order {design.order}",
         f"estimator {design.estimator}",
     ]
@@ -1650,9 +1663,11 @@ experiment writes `trials_in_flight`. It prints progress on stderr and then the 
   `ix runs` lists each run as `gated`, `exploratory` or `dry`.
 - **Failures have an owner.** A trial the *subject* failed (it died, it was not up in
   time, it answered no request inside the measured window, an agent session ran past its
-  probe's `timeout`) counts against the subject. A
+  probe's `timeout`) counts against the subject: as one failure where only pass rates decide,
+  the control's too, and against the whole finding where a number or a count decides. A
   trial the *harness* failed (a tool broke, a timeout, an environment that went down) is
-  missing data; an environment that went down also ends the run (exit
+  missing data, and too much of it, or more of it on one side, leaves a decision
+  `inconclusive`; an environment that went down also ends the run (exit
   {EXIT_CODES["run_failed"]}). A *sensor* failure is a reading that could not be taken. The
   report counts each. A subject too slow for an open model's rate is measured, not
   dropped. `error_rate` counts a request that failed, timed out (`http-load`'s
@@ -1714,7 +1729,8 @@ the margin. Choose the comparison for the claim to be made.
 - **How small a difference a run can show.** Once the experiment has run (an exploratory
   run counts; a dry run does not), `ix plan` states it under `Sensitivity` (`sensitivity` in
   `--json`): the true difference this many repeats shows 4 times in 5. A margin smaller
-  than that will rarely hold; more repeats are the remedy, decided before the run. For a
+  than that will rarely hold; more repeats (more probes, under `covers:
+  probes-like-these`) are the remedy, decided before the run. For a
   pass rate held to a threshold the plan also says when even every trial passing cannot
   show it.
 - **The A/A check.** Where the genre calibrates, the control also runs against itself. If
@@ -1912,14 +1928,14 @@ have written it anyway. Two things show more.
    `must_trigger` probe and 1 on every `should_not_trigger` probe, and a metric the stand-in
    cannot give (`cost`) is counted under Failures as a missing sensor reading. None of it
    says anything about the agent: only the pilot does.
-3. **Pilot.** On the real runtime, `ix run <path> --exploratory --repeats N`, N the
-   genre's fewest repeats: the file stays as it will be registered, and the report lists
-   the change under `Changed`. A pilot gives no verdict, and one too small for even every
-   trial passing to show a pass rate's threshold says so under `Best case`: that is its
-   size, not the agent. Read the screen: a probe at `floor` or `ceiling` (every trial
-   failed, or passed) or `noisy` (one subject's readings on it spread over more than 0.35
-   of the range) cannot discriminate; fix or drop those probes. Then `ix plan` again:
-   Sensitivity now rests on how much the primary varied.
+3. **Pilot.** On the real runtime, `ix run <path> --exploratory --repeats N`, N repeats
+   enough for the genre's fewest blocks (repeats x probes): the file stays as it will be
+   registered, and the report lists the change under `Changed`. A pilot gives no verdict,
+   and one too small for even every trial passing to show a pass rate's threshold says so
+   under `Best case`: that is its size, not the agent. Read the screen: a probe at `floor`
+   or `ceiling` (every trial failed, or passed) or `noisy` (one subject's readings on it
+   spread over more than 0.35 of the range) cannot discriminate; fix or drop those probes.
+   Then `ix plan` again: Sensitivity now rests on how much the primary varied.
 4. `ix register`, then `ix run`: the exit code is the verdict. `--repeats` is refused
    here (exit {usage}): a verdict rests on the registered design.
 
@@ -2061,9 +2077,9 @@ prompt that refuses everything cannot win:
    0.5. It calls no model and gives no verdict; it shows whether the graders grade the
    canned replies as you expect. Give one probe a canned reply that should fail, and see
    that it does.
-3. A pilot, `ix run <path> --exploratory --repeats {pilot}` (the fewest `compare` takes): the first
-   run to call a model, and no verdict. `ix plan` again then states `Sensitivity`, the
-   smallest difference the full run can show.
+3. A pilot, `ix run <path> --exploratory --repeats {pilot}` (enough for `compare` with any number
+   of probes): the first run to call a model, and no verdict. `ix plan` again then states
+   `Sensitivity`, the smallest difference the full run can show.
 4. `ix register <path>`, then `ix run <path>`: the exit code is the verdict.
 
 `ix --skill -r agents` has this order in full, with what a pilot's screen of the probes

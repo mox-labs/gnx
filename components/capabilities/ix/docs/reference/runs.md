@@ -6,7 +6,7 @@ What `ix register` freezes, what `ix run` does trial by trial, how to follow a l
 
 `ix register` writes `<file-stem>.registration.json` beside the experiment. It stores the
 design as resolved, what the file sets, what the genre supplies and what each type defaults
-(comparison, margin, threshold, guardrails, control, repeats, seed, order, calibration,
+(what it covers, comparison, margin, threshold, guardrails, control, repeats, seed, order, calibration,
 estimators, the analysis and its parameters, the sensors, the defaults by entry), in a
 declared form of its own, `ix.v2.registered-design`, with the digests of the probe set, the
 experiment and the plan. The plan's digest is computed over that same form, built key by
@@ -130,7 +130,8 @@ read at the same width, one at a time for a sensor that forbids overlap.
   does not say: the count is a bound only over what it counts, and never a price.
 - **Failures have an owner.** A trial the subject failed (it exited, it was not up in time,
   it answered no request successfully within the measured time, it returned a different body; an agent session that
-  broke, was refused or ran past its probe's `timeout`) counts against the subject. A trial the harness failed (k6 missing
+  broke, was refused or ran past its probe's `timeout`) counts against the subject: one failure in a
+  pass rate, and the whole finding where a number or a count decides. A trial the harness failed (k6 missing
   or broken, no request sent, a timeout, a stop request, an environment that went down, a
   model runtime that was unavailable, rate-limited or refused its credentials) is missing
   data. Every request sent in the measured time is waited for, past it if need be, until

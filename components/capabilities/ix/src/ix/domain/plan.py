@@ -38,7 +38,7 @@ from ix.domain.design import (
     metric_text,
     trial_entries,
 )
-from ix.domain.experiment import Level, cells
+from ix.domain.experiment import Covers, Level, cells
 from ix.domain.genre import Calibration, Order, VerdictForm
 from ix.domain.registration import design_form
 from ix.domain.schema import Record
@@ -258,7 +258,8 @@ class Sensitivity(Record):
     #: ``%`` of the control, ``pp`` or the metric's unit.
     unit: str = ""
     power: float = POWER
-    #: Blocks per cell a run of this plan has: repeats x probes.
+    #: Blocks per cell a run of this plan has: repeats x probes, or probes where the claim
+    #: covers probes like these.
     blocks: int = 0
     #: The run whose spread it rests on; empty when none did.
     source: str = ""
@@ -282,6 +283,7 @@ class Plan(Record):
     decides: tuple[str, ...]
     comparison: str | None
     guardrails: tuple[str, ...]
+    covers: Covers
     verdict_form: VerdictForm
 
     subjects: tuple[RoleAssignment, ...]
@@ -464,7 +466,8 @@ def _number(value: float, unit: str) -> str:
 
 def best_case(design: Design, blocks: int) -> str:
     """For a rate held to a threshold: what the run shows if every trial goes the right way,
-    and the fewest blocks that could show the threshold; empty when that suffices."""
+    and the fewest blocks (:meth:`~ix.domain.design.Design.units`) that could show the
+    threshold; empty when that suffices."""
     threshold, primary = design.threshold, design.primary
     metric = design.metric(primary.metric) if primary else None
     if threshold is None or metric is None or metric.shape != "boolean" or blocks < 1:
@@ -486,12 +489,25 @@ def best_case(design: Design, blocks: int) -> str:
             f"This run cannot hold: no number of trials makes a rate's interval lie "
             f"{threshold.text()}."
         )
-    return (
-        f"This run cannot hold: with {blocks} trials per cell, even every trial reading "
-        f"{'true' if upward else 'false'} shows only "
-        f"{'>=' if upward else '<='} {shown(blocks):.3g}; it takes {needed} trials per cell "
-        f"(repeats x probes) to show {threshold.text()}."
+    unit, count = (
+        ("trials per cell", " (repeats x probes)")
+        if design.covers == "these-probes"
+        else ("probes", ", however often each is repeated,")
     )
+    return (
+        f"This run cannot hold: with {blocks} {unit}, even every trial reading "
+        f"{'true' if upward else 'false'} shows only "
+        f"{'>=' if upward else '<='} {shown(blocks):.3g}; it takes {needed} {unit}"
+        f"{count} to show {threshold.text()}."
+    )
+
+
+#: What a design with one repeat cannot show, for a genre whose probes may be repeated.
+ONE_REPEAT = (
+    "One repeat: each probe is read once a subject, so nothing shows whether a probe's result "
+    "would change if it were run again; and without factors the report screens no probe (floor, "
+    "ceiling, noisy)."
+)
 
 
 #: The clean campaigns of one probe that put its limit under 5%.
@@ -558,7 +574,8 @@ def sensitivity(design: Design, blocks: int, spread: Spread | None) -> Sensitivi
         case _:
             found = f"holds {chance} when the true value is at least {size} past the threshold"
     source = f"from the spread in run {spread.run}" if spread.run else "from an earlier run"
-    text = f"with {blocks} blocks per cell it {found} ({source}, {spread.n} blocks)."
+    unit, per = ("blocks", " per cell") if design.covers == "these-probes" else ("probes", "")
+    text = f"with {blocks} {unit}{per} it {found} ({source}, {spread.n} {unit})."
     return Sensitivity(
         detectable=detectable,
         unit=spread.unit,
@@ -593,6 +610,7 @@ def plan(
         decides=design.hypotheses,
         comparison=design.comparison,
         guardrails=_guardrail_text(design),
+        covers=design.covers,
         verdict_form=design.verdict_form,
         subjects=design.roles,
         control=design.control,
@@ -612,6 +630,15 @@ def plan(
             if name in types.unusable
         ),
         waits=tuple(f"{one.where}: {', '.join(one.waits)}" for one in entries if one.waits),
-        notes=(genre.design.note,),
-        sensitivity=sensitivity(design, design.repeats * len(probes.probes), spread),
+        notes=(
+            f"The genre's design is {genre.design.note}.",
+            *(
+                [ONE_REPEAT]
+                if design.repeats == 1
+                and genre.design.repeats.max != 1
+                and not observes(design.analysis)
+                else []
+            ),
+        ),
+        sensitivity=sensitivity(design, design.units(len(probes.probes)), spread),
     )

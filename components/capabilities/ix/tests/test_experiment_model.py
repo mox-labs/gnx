@@ -582,11 +582,15 @@ class TestHypothesis:
         self, compare_data: dict[str, Any], builtin_genres: Genres, builtin_types: Types
     ) -> None:
         design = _design(compare_data, builtin_genres, builtin_types)
-        assert design.hypotheses == ("streaming is at most 5% worse than buffered on ttfb p99",)
+        assert design.hypotheses == (
+            "streaming is at most 5% worse than buffered on ttfb p99, for these probes",
+        )
         better = _design(
             {**compare_data, "comparison": "superiority"}, builtin_genres, builtin_types
         )
-        assert better.hypotheses == ("streaming is better than buffered on ttfb p99",)
+        assert better.hypotheses == (
+            "streaming is better than buffered on ttfb p99, for these probes",
+        )
 
     def test_one_sentence_per_variant(
         self, compare_data: dict[str, Any], builtin_genres: Genres, builtin_types: Types
@@ -601,7 +605,7 @@ class TestHypothesis:
         self, evaluate_data: dict[str, Any], builtin_genres: Genres, builtin_types: Types
     ) -> None:
         design = _design(evaluate_data, builtin_genres, builtin_types)
-        assert design.hypotheses == ("catalog has activated_correctly >= 0.9",)
+        assert design.hypotheses == ("catalog has activated_correctly >= 0.9, for these probes",)
 
     def test_the_experiment_has_no_free_text_hypothesis_to_drift(
         self, compare_data: dict[str, Any]

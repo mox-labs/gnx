@@ -1357,7 +1357,7 @@ class TestASessionThatOverrunsItsBudget:
             ("subject", "overran", 20)
         ]
         (finding,) = report.analysis.findings
-        assert finding.reason == "the subject failed 20 of 40 trial(s)"
+        assert finding.reason == ("the subject failed 20 of 40 trial(s), each counted as a failure")
 
 
 class TestADryRun:
@@ -2465,7 +2465,7 @@ class TestTheSecondDrive:
         assert gated.exit_code == ix.EXIT_CODES["usage"]
         assert json.loads(gated.stderr)["error"]["details"]["path"] == "--repeats"
         assert len(list((lab / ".ix" / "runs").iterdir())) == 2  # the pilot and the dry run
-        low = runner.invoke(main, ["run", str(lab), "--exploratory", "--repeats", "2", "--json"])
+        low = runner.invoke(main, ["run", str(lab), "--exploratory", "--repeats", "1", "--json"])
         assert low.exit_code == ix.EXIT_CODES["config"]
         (found,) = json.loads(low.stderr)["error"]["problems"]
         assert (found["path"], found["kind"]) == ("repeats", "repeats_below_min")

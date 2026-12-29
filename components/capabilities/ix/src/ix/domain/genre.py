@@ -15,6 +15,7 @@ tighten it, so a finding under the child is still one under the parent.
 
 from __future__ import annotations
 
+import math
 import string
 from collections.abc import Iterable, Mapping
 from typing import Any, Literal
@@ -67,16 +68,23 @@ class Role(Record):
 
 
 class Repeats(Record):
-    """How many passes over every (subject × cell × probe): the default, and the fewest that
-    can carry the genre's finding."""
+    """How many passes over every (subject × cell × probe)."""
 
     default: int = Field(ge=1)
-    min: int = Field(ge=1)
+    #: The fewest blocks (repeats × probes) in a cell that can carry the genre's finding.
+    min_blocks: int = Field(ge=1)
+    #: The most repeats, where another reading of a probe is no new evidence.
+    max: int | None = Field(default=None, ge=1)
 
     @model_validator(mode="after")
     def _ordered(self) -> Repeats:
-        if self.default < self.min:
-            raise ValueError(f"default repeats {self.default} is below min {self.min}")
+        if self.default < self.min_blocks:
+            raise ValueError(
+                f"default repeats {self.default} is below min_blocks {self.min_blocks}, so one "
+                "probe at the default would be refused"
+            )
+        if self.max is not None and self.default > self.max:
+            raise ValueError(f"default repeats {self.default} is above max {self.max}")
         return self
 
 
@@ -338,12 +346,21 @@ def _choices_loosened(parent: Genre, child: Genre) -> list[_Loosened]:
 def _design_loosened(parent: Genre, child: Genre) -> list[_Loosened]:
     was, now = parent.design, child.design
     found: list[_Loosened] = []
-    if now.repeats.min < was.repeats.min:
+    if now.repeats.min_blocks < was.repeats.min_blocks:
         found.append(
             (
-                "design.repeats.min",
-                f"min {now.repeats.min} is below the parent's {was.repeats.min}",
-                f"min: {was.repeats.min} or more",
+                "design.repeats.min_blocks",
+                f"min_blocks {now.repeats.min_blocks} is below the parent's "
+                f"{was.repeats.min_blocks}",
+                f"min_blocks: {was.repeats.min_blocks} or more",
+            )
+        )
+    if was.repeats.max is not None and (now.repeats.max or math.inf) > was.repeats.max:
+        found.append(
+            (
+                "design.repeats.max",
+                f"the parent allows at most {was.repeats.max} repeat(s) and the child allows more",
+                f"max: {was.repeats.max} or fewer",
             )
         )
     for field, scale in (
