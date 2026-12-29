@@ -367,6 +367,7 @@ def _report(report: commandline.Report) -> dict[str, Any]:
         "plugins": [asdict(plugin) for plugin in report.plugins],
         "problems": [p.document() for p in report.problems],
         "warnings": [p.document() for p in report.warnings],
+        "next": report.next,
     }
 
 
@@ -381,6 +382,8 @@ def _finish(report: commandline.Report, *, as_json: bool) -> None:
             click.echo(f"warning: {warning.message}\n  {warning.fix}")
         if not (report.plugins or report.problems):
             click.echo("no plugin is installed from this gnx")
+        if report.next:
+            click.echo(f"next: {report.next}")
     if report.problems:
         raise commandline.unmet(report)
 

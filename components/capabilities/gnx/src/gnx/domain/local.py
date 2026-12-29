@@ -38,6 +38,8 @@ class PluginHost(Protocol):
     """What plugins are installed in."""
 
     name: str
+    #: What a person does for a change to reach a session already open.
+    takes_effect: str
 
     def absent(self) -> Problem | None:
         """Why nothing can be installed; None when the host is here."""
@@ -93,6 +95,8 @@ class Report:
     plugins: list[Checked] = field(default_factory=list)
     problems: list[Problem] = field(default_factory=list)
     warnings: list[Problem] = field(default_factory=list)
+    #: What the person does next.
+    next: str | None = None
 
 
 def plan(on: Machine, name: str, scope: str, keep: Step | None) -> list[Step]:

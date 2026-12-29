@@ -69,7 +69,11 @@ def plan_install(name: str, scope: str) -> list[Step]:
 def install(name: str, steps: Sequence[Step], announce: Callable[[Step], None]) -> Report:
     """Run the ``steps`` planned for the plugin ``name``, then check it."""
     carry_out(steps, announce)
-    return check(_machine(), name)
+    here = _machine()
+    report = check(here, name)
+    if steps and not report.problems:
+        report.next = here.host.takes_effect
+    return report
 
 
 def check_plugins(name: str | None = None) -> Report:

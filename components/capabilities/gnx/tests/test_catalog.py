@@ -104,7 +104,7 @@ def test_a_skill_a_package_carries_is_found_in_the_clone(repo: Path) -> None:
     ("written", "path", "kind", "fix"),
     [
         ("skils: [demo]", "plugins.0.skils", "unknown_key", "remove 'skils'"),
-        ("agents: [ghost]", "plugins.0.agents.0", "name_unknown", "add the component"),
+        ("agents: [ghost]", "plugins.0.agents.0", "name_unknown", "link its kind's directory"),
         ("requires: [ghost]", "plugins.0.requires.0", "name_unknown", ""),
         ("requires: [demo]", "plugins.0.requires.0", "name_unknown", ""),
         ("needs: [ghost]", "plugins.0.needs.0", "name_unknown", "tool"),
@@ -124,6 +124,28 @@ def test_a_plugin_that_cannot_be_right_is_refused_with_a_fix_and_nothing_is_writ
     built = gnx("build")
     assert built.exit_code == 3 and problem.fix in built.stderr
     assert not (repo / "plugins").exists()
+
+
+def test_a_component_the_gnx_package_does_not_carry_fails_the_build(repo: Path) -> None:
+    """The manifest is in the package, with a link beside it to each kind's directory. An agent
+    whose kind has none would be projected here and missing from an installed gnx."""
+    components = repo / "components"
+    carried = components / "capabilities" / "gnx" / "src" / "gnx" / "assets" / "catalog"
+    carried.mkdir(parents=True)
+    (carried / "bundles.yaml").write_text(BUNDLES + "    agents: [helper]\n")
+    (components / "bundles.yaml").unlink()
+    (components / "bundles.yaml").symlink_to(carried / "bundles.yaml")
+    (carried / "skills").symlink_to(components / "skills")
+    (components / "agents" / "helper").mkdir(parents=True)
+    (components / "agents" / "helper" / "agent.md").write_text("---\nname: helper\n---\n")
+
+    for args in (["build"], ["build", "--check"]):
+        refused = gnx(*args)
+        assert refused.exit_code == 3 and "agents/helper/agent.md" in refused.stderr
+
+    (carried / "agents").symlink_to(components / "agents")
+    assert gnx("build").exit_code == 0
+    assert (repo / "plugins" / "demo" / "agents" / "helper.md").exists()
 
 
 def test_every_problem_is_said_at_once_with_its_own_fix(repo: Path) -> None:

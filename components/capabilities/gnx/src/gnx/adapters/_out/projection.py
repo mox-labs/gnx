@@ -75,7 +75,8 @@ def missing_components(catalog: Catalog, bundles: Bundles) -> list[Problem]:
             path=f"plugins.{i}.{key}.{j}",
             kind="name_unknown",
             message=f"{plugin.name} names a component with no {at or 'package installed'}",
-            fix="correct the name, or add the component",
+            fix="correct the name, add the component, or link its kind's directory "
+            "beside bundles.yaml",
         )
         for i, plugin in enumerate(bundles.plugins)
         for key, files in (

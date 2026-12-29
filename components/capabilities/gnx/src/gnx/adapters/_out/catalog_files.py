@@ -27,9 +27,12 @@ CARRIED = Path(str(files("gnx"))) / "assets" / "catalog"
 
 
 def in_clone(root: Path) -> Catalog:
-    """The catalog of the repository at ``root``, whatever is installed."""
+    """The catalog of the repository at ``root``, whatever is installed. Components are looked
+    for beside the manifest itself, which is in the gnx package, and not beside the link to it:
+    so a build fails on one that the package does not carry."""
     members = root / "components" / "capabilities"
-    return Catalog(root / "components", lambda name: next(members.glob(f"*/src/{name}"), None))
+    manifest = (root / "components" / "bundles.yaml").resolve()
+    return Catalog(manifest.parent, lambda name: next(members.glob(f"*/src/{name}"), None))
 
 
 def installed() -> Catalog:

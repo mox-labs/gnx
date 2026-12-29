@@ -17,6 +17,7 @@ from gnx.problems import Problem
 
 class ClaudeCode:
     name = "Claude Code"
+    takes_effect = "in a Claude Code session already open, run /reload-plugins, or start a new one"
 
     def absent(self) -> Problem | None:
         if shutil.which("claude"):

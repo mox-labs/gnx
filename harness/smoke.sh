@@ -146,7 +146,10 @@ smoke_recon() {
     lacks documents recon survey notes --json
   fi
 }
-smoke_gnx() { gnx --help >/dev/null; }
+smoke_gnx() {
+  gnx --help >/dev/null
+  gnx plugin list --json | expect 'd["schema"] == "gnx.v1.plugins" and d["plugins"]'
+}
 smoke_dao() { dao --help >/dev/null; }
 
 # A third party's extension installed beside gnx-sdk, depending on it as matrix's guide says:

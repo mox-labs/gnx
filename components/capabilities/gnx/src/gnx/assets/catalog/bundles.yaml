@@ -12,7 +12,8 @@
 # The file is in the gnx package, with a link beside it to components/skills, so that an
 # installed gnx has the manifest and the components it names; components/bundles.yaml is a link
 # to it. `gnx build` projects it into plugins/, and `gnx plugin install` into a folder on a
-# person's machine. When the first agent is added, link components/agents beside it as well.
+# person's machine. The first agent needs a link here to
+# components/agents too: `gnx build` looks for components beside this file, and fails without it.
 #
 # Each entry is `gnx.domain.plugins.Plugin`: an unknown key, component, plugin or command fails
 # `gnx build`. `requires` names other plugins here, which Claude Code installs with this one.

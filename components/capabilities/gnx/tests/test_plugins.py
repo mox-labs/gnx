@@ -166,8 +166,9 @@ def test_a_plugin_is_projected_and_installed_from_the_folder(machine: Machine) -
     assert machine.did == installs(machine, "tooled"), "and uv is not run"
     held = machine.folder / "plugins" / "tooled" / "skills" / "plain" / "SKILL.md"
     assert held.read_text() == machine.skill.read_text()
+    assert "next: in a Claude Code session already open, run /reload-plugins" in done.stdout
     again = json.loads(gnx("install", "tooled", "--json").stdout)
-    assert (again["status"], again["steps"]) == ("nothing_to_do", [])
+    assert (again["status"], again["steps"], again["next"]) == ("nothing_to_do", [], None)
 
 
 def test_with_nobody_to_ask_the_steps_are_shown_and_nothing_changes(machine: Machine) -> None:
