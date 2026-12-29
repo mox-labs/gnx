@@ -299,21 +299,31 @@ def plugin_list(as_json: bool) -> None:
 @click.argument("name")
 @click.option(
     "--scope",
-    type=click.Choice(["user", "project", "local"]),
-    default="user",
+    type=click.Choice(list(commandline.SCOPES)),
+    default=next(iter(commandline.SCOPES)),
     show_default=True,
-    help="Claude Code's scope: every project of yours, this project's settings, or yours alone in "
-    "this project",
+    help="; ".join(f"{scope}: {reaches}" for scope, reaches in commandline.SCOPES.items()),
 )
-@click.option("--yes", is_flag=True, help="Go ahead: the person has seen the plan and agreed")
+@click.option(
+    "--approve", metavar="ID", help="Go ahead with the steps of this id: a person agreed to them"
+)
 @_json_option
-def plugin_install(name: str, scope: str, yes: bool, as_json: bool) -> None:
+def plugin_install(name: str, scope: str, approve: str | None, as_json: bool) -> None:
     """Install a plugin from this gnx, once you approve the steps it shows.
 
-    At a terminal it asks once. Anywhere else, and with --json, it changes nothing and exits 12
-    unless --yes is given. Run again after gnx is upgraded, it brings every plugin up to date.
+    At a terminal it asks once. Anywhere else, and with --json, it changes nothing, exits 12 and
+    gives the command that carries out those steps and no others. Run again after gnx is
+    upgraded, it brings every plugin up to date.
     """
     steps = commandline.plan_install(name, scope)
+
+    def show() -> None:
+        if steps and not as_json:
+            click.echo(f"To install {name}, gnx will:")
+            for i, step in enumerate(steps, start=1):
+                click.echo(
+                    f"  {i}. {step.does}" + (f"\n     {step.command}" if step.command else "")
+                )
 
     def say(status: str, report: commandline.Report | None = None) -> None:
         if as_json:
@@ -321,26 +331,31 @@ def plugin_install(name: str, scope: str, yes: bool, as_json: bool) -> None:
             document = {"schema": "gnx.v1.plugin-install", "status": status, "steps": shown}
             click.echo(json.dumps(document | (_report(report) if report else {}), indent=2))
 
-    if steps and not as_json:
-        click.echo(f"To install {name}, gnx will:")
-        for i, step in enumerate(steps, start=1):
-            click.echo(f"  {i}. {step.does}" + (f"\n     {step.command}" if step.command else ""))
-    if steps and not yes and (as_json or not _agreed()):
+    show()
+    if steps and approve is None and not as_json and _agreed():
+        approve = commandline.approval(steps)
+        steps = commandline.plan_install(name, scope)  # the question may have waited a long time
+        if commandline.approval(steps) != approve:
+            show()
+    if steps and (these := commandline.approval(steps)) != approve:
         say("not_approved")
-        again = f"{commandline.invocation()} plugin install {name} --scope {scope} --yes"
+        why = (
+            "these steps are not the ones approved" if approve else "this needs a person's approval"
+        )
+        again = f"{commandline.install_command(name, scope)} --approve {these}"
         raise commandline.CommandError(
-            "this needs a person's approval; nothing was changed",
+            f"{why}; nothing was changed",
             kind="not_approved",
             fix=f"show the person these steps; once they agree, run `{again}`",
         )
     try:
         report = commandline.install(
-            name, steps, lambda step: None if as_json else click.echo(f"... {step.does}")
+            name, scope, steps, lambda step: None if as_json else click.echo(f"... {step.does}")
         )
     except commandline.CommandError:
         say("failed")
         raise
-    say("done" if steps else "nothing_to_do", report)
+    say("unmet" if report.problems else "done" if steps else "nothing_to_do", report)
     _finish(report, as_json=as_json)
 
 
@@ -381,7 +396,7 @@ def _finish(report: commandline.Report, *, as_json: bool) -> None:
         for warning in report.warnings:
             click.echo(f"warning: {warning.message}\n  {warning.fix}")
         if not (report.plugins or report.problems):
-            click.echo("no plugin is installed from this gnx")
+            click.echo("no plugin is installed here from this gnx")
         if report.next:
             click.echo(f"next: {report.next}")
     if report.problems:

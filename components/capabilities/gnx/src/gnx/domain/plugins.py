@@ -9,9 +9,11 @@ plugins from: into this repository (``gnx build``), and into a folder on a perso
 from __future__ import annotations
 
 from collections.abc import Collection
-from typing import Annotated
+from pathlib import PurePosixPath
+from typing import Annotated, Any, Self
 
-from pydantic import AfterValidator, Field
+from pydantic import AfterValidator, Field, ValidationError, model_validator
+from pydantic_core import InitErrorDetails, PydanticCustomError
 
 from gnx.config import Config
 from gnx.problems import Problem, problem
@@ -20,12 +22,18 @@ from gnx.problems import Problem, problem
 Name = Annotated[str, Field(pattern=r"^[a-z0-9]+(-[a-z0-9]+)*$")]
 
 
+def _inside(path: str) -> str:
+    if PurePosixPath(path).is_absolute() or ".." in PurePosixPath(path).parts:
+        raise ValueError("a path inside the package, with no `..`, is needed")
+    return path
+
+
 class PackagedSkill(Config):
     """A skill a Python package carries, at ``path`` inside the package."""
 
     name: Name
     package: Annotated[str, Field(pattern=r"^[a-z_][a-z0-9_]*$")]
-    path: str
+    path: Annotated[str, AfterValidator(_inside)]
 
 
 class Author(Config):
@@ -87,6 +95,26 @@ class Bundles(Config):
     # No `min_length`: pydantic would report it too whenever a plugin is refused.
     plugins: Annotated[tuple[Plugin, ...], AfterValidator(_some)]
 
+    @model_validator(mode="after")
+    def _names(self) -> Self:
+        """What no one entry shows: a name used twice, and a plugin required that is not here."""
+        names = [plugin.name for plugin in self.plugins]
+        wrong = []
+        for i, plugin in enumerate(self.plugins):
+            if plugin.name in names[:i]:
+                message = f"the plugin {plugin.name!r} is declared twice"
+                fix = "rename or remove one of them"
+                wrong.append(_refused("name_taken", message, (i, "name"), fix=fix))
+            others = [name for name in names if name != plugin.name]
+            for j, name in enumerate(plugin.requires):
+                if name not in others:
+                    message = f"{plugin.name} requires {name!r}, which is no other plugin here"
+                    at = (i, "requires", j)
+                    wrong.append(_refused("name_unknown", message, at, allowed=others))
+        if wrong:
+            raise ValidationError.from_exception_data("Bundles", wrong)
+        return self
+
     @property
     def local(self) -> str:
         """The marketplace's name on a person's machine. A host knows a marketplace by its name
@@ -102,32 +130,22 @@ class Bundles(Config):
         return tuple(named[each] for each in found)
 
 
-def check_bundles(bundles: Bundles, commands: Collection[str]) -> list[Problem]:
-    """What no one entry shows: a name used twice, a plugin required that is not here, and a
-    need for a command that is not among ``commands``, the workspace's."""
-    found: list[Problem] = []
-    names = tuple(plugin.name for plugin in bundles.plugins)
-    for i, plugin in enumerate(bundles.plugins):
-        at = f"plugins.{i}"
-        if plugin.name in names[:i]:
-            message = f"the plugin {plugin.name!r} is declared twice"
-            found.append(
-                problem(f"{at}.name", "name_taken", message, fix="rename or remove one of them")
-            )
-        others = tuple(name for name in names if name != plugin.name)
-        for key, given, allowed, what in (
-            ("requires", plugin.requires, others, "other plugin here"),
-            ("needs", plugin.needs, tuple(commands), "command a workspace member declares"),
-        ):
-            found += [
-                problem(
-                    f"{at}.{key}.{j}",
-                    "name_unknown",
-                    f"{plugin.name} {key} {name!r}, which is no {what}",
-                    allowed=allowed,
-                    got=name,
-                )
-                for j, name in enumerate(given)
-                if name not in allowed
-            ]
-    return found
+def _refused(kind: str, said: str, at: tuple[int | str, ...], **rest: Any) -> InitErrorDetails:
+    error = PydanticCustomError(kind, "{said}", {"said": said, **rest})
+    return InitErrorDetails(type=error, loc=("plugins", *at), input=None)
+
+
+def unknown_needs(bundles: Bundles, commands: Collection[str]) -> list[Problem]:
+    """Each need for a command that is not among ``commands``, the workspace's."""
+    return [
+        problem(
+            f"plugins.{i}.needs.{j}",
+            "name_unknown",
+            f"{plugin.name} needs {name!r}, which is no command a workspace member declares",
+            allowed=tuple(commands),
+            got=name,
+        )
+        for i, plugin in enumerate(bundles.plugins)
+        for j, name in enumerate(plugin.needs)
+        if name not in commands
+    ]

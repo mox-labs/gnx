@@ -180,6 +180,9 @@ def from_validation_error(
         elif _SHAPE.match(str(item["type"])):
             kind = "wrong_shape"
             fix = f"give {path or 'the document'} a value that fits: {message}"
+        elif item["type"] in PROBLEM_KINDS:  # a validator's own, as a PydanticCustomError
+            kind, fix = item["type"], context.get("fix")
+            allowed = tuple(context.get("allowed", ()))
         else:
             fix = f"give {path or 'the document'} a value that fits: {message}"
         keys = (*([prefix] if prefix else []), *map(str, loc))

@@ -82,11 +82,15 @@ def missing_components(catalog: Catalog, bundles: Bundles) -> list[Problem]:
         for key, files in (
             ("agents", [catalog.agent(slug) for slug in plugin.agents]),
             ("skills", [catalog.skill(slug) / "SKILL.md" for slug in plugin.skills]),
-            ("external_skills", [catalog.packaged(skill) for skill in plugin.external_skills]),
+            ("external_skills", [_text(catalog.packaged(s)) for s in plugin.external_skills]),
         )
         for j, at in enumerate(files)
-        if at is None or not (at.is_file() or (at / "SKILL.md").is_file())
+        if at is None or not at.is_file()
     ]
+
+
+def _text(skill: Path | None) -> Path | None:
+    return skill / "SKILL.md" if skill else None
 
 
 def build_plugin(catalog: Catalog, plugin: Plugin, defaults: Defaults, out: Path) -> dict[str, Any]:
@@ -257,12 +261,10 @@ class Projection:
     counts: dict[str, list[str]] = field(default_factory=dict)
 
 
-def render(catalog: Catalog, bundles: Bundles, name: str, out: Path) -> Projection:
-    """Write every plugin ``bundles`` declares into ``out``, as the marketplace ``name``."""
-    result = Projection()
-    for plugin in bundles.plugins:
-        result.entries.append(build_plugin(catalog, plugin, bundles.defaults, out / "plugins"))
-        result.link_problems += check_links(out / "plugins" / plugin.name)
+def render(catalog: Catalog, bundles: Bundles, name: str, out: Path) -> list[dict[str, Any]]:
+    """Write every plugin ``bundles`` declares into ``out``, as the marketplace ``name``, and
+    return its entries."""
+    entries = [build_plugin(catalog, p, bundles.defaults, out / "plugins") for p in bundles.plugins]
     market = bundles.marketplace
     about = {"description": _one_line(market.metadata.description)} if market.metadata else None
     (out / MARKETPLACE).parent.mkdir(parents=True)
@@ -272,11 +274,11 @@ def render(catalog: Catalog, bundles: Bundles, name: str, out: Path) -> Projecti
                 "name": name,
                 "owner": market.owner.model_dump(exclude_none=True) if market.owner else None,
                 "metadata": about,
-                "plugins": result.entries,
+                "plugins": entries,
             }
         )
     )
-    return result
+    return entries
 
 
 def project(root: Path, catalog: Catalog, bundles: Bundles, check: bool) -> Projection:
@@ -286,7 +288,9 @@ def project(root: Path, catalog: Catalog, bundles: Bundles, check: bool) -> Proj
     # plugins/ up front, so any failure mid-build left the repo with no projection at all.
     staging = Path(tempfile.mkdtemp(prefix="gnx-build-", dir=_git_dir(root)))
     try:
-        result = render(catalog, bundles, bundles.marketplace.name, staging)
+        result = Projection(entries=render(catalog, bundles, bundles.marketplace.name, staging))
+        for plugin in bundles.plugins:
+            result.link_problems += check_links(staging / "plugins" / plugin.name)
         live_plugins, live_market = root / "plugins", root / MARKETPLACE
         market = (staging / MARKETPLACE).read_text()
         if check:

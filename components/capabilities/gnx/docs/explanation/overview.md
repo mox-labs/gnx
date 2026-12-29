@@ -84,7 +84,7 @@ recon: installed 0.22.0 (user)
   recon: /Users/ada/.local/bin/recon
 error (unmet): the plugins are not all here as they should be:
   folder: the plugins in /Users/ada/.local/share/gnx/marketplace are those of gnx-sdk 0.1.0, and this is gnx-sdk 0.2.0
-fix: gnx plugin install recon
+fix: gnx plugin install recon --scope user
 ```
 
 ## What it gives an agent
@@ -94,7 +94,7 @@ fix: gnx plugin install recon
 | See what the catalog holds | read from the manifests on disk, with any component filed under the wrong kind's directory flagged | `gnx list` |
 | Know the plugins match their sources before committing | a fresh build is compared file by file with the committed tree | `gnx build --check` |
 | Rebuild the plugins without leaving a broken tree | it builds into a staging directory and swaps; a plugin no longer declared is removed | `gnx build` |
-| Install a plugin for a person | every step is shown and approved before any runs, and a check follows | `gnx plugin install <name>` |
+| Install a plugin for a person | every step is shown, only the steps approved are run, and a check follows | `gnx plugin install <name>` |
 | Know the plugins are those of the tools beside them, and their commands reachable | the folder is compared with a fresh projection, and each command is looked for on `PATH` | `gnx plugin check` |
 | Catch a link that would break once installed | every relative link in a built plugin must resolve inside that plugin | `gnx build` |
 

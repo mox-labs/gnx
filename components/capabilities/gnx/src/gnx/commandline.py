@@ -4,11 +4,12 @@ projection into Claude Code plugins.
 """
 
 from gnx.composition import (
+    SCOPES,
     check_plugins,
     commands,
     components,
     install,
-    invocation,
+    install_command,
     plan_install,
     plugins,
     project,
@@ -18,7 +19,7 @@ from gnx.composition import (
 from gnx.domain.catalog import Component, check_layout
 from gnx.domain.commands import Commands, Declaration, refusal
 from gnx.domain.errors import EXIT_CODES, EXIT_MEANINGS, EXIT_NEXT, CommandError
-from gnx.domain.local import Report, Step, unmet
+from gnx.domain.local import Report, Step, approval, unmet
 from gnx.domain.routes import PURPOSE
 from gnx.skill import skill
 
@@ -32,13 +33,15 @@ __all__ = [
     "EXIT_NEXT",
     "PURPOSE",
     "Report",
+    "SCOPES",
     "Step",
+    "approval",
     "check_layout",
     "check_plugins",
     "commands",
     "components",
     "install",
-    "invocation",
+    "install_command",
     "plan_install",
     "plugins",
     "project",

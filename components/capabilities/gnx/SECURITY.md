@@ -39,7 +39,8 @@ diff in the same commit.
 What does not: nothing validates that a component *should* be published. There is no
 maturity gate on projection — `bundles.yaml` is trusted completely. Its schema is checked: a name
 in it is lowercase letters, digits and hyphens, so none is an option of a command or a path. The
-`path` of a skill a package carries is a path, and is not confined to that package.
+`path` of a skill a package carries is relative and has no `..`, so it names something in that package;
+a link inside the package is followed.
 
 ### 2. Component content → the plugin tree
 
@@ -136,21 +137,28 @@ gnx-sdk, but that its text now reaches an agent unasked.
 What gnx does:
 - **It changes nothing before a yes.** Every step is shown first, with its exact command where it is
   one. The question is asked only of a person at a terminal, and its default is no. Anywhere else gnx
-  shows the steps and exits 12. `--yes` is that approval given by the caller.
+  shows the steps and exits 12.
+- **It carries out what was shown.** `--approve` takes an id made from the steps as they were shown. If
+  the steps are different by then, gnx shows the new ones and stops, as it does when they change while
+  a person at a terminal is thinking. Under `uvx` the command to run next names this release.
 - **It drives Claude Code and uv, and writes none of their files.** Each command is an argument list,
   never a shell line, with nothing on stdin. The plugin's name is one the manifest has, the scope one
   of three, the folder gnx's own.
 - **It touches no folder it did not make.** The folder has a mark, `.made-by-gnx`. One without it, or
-  a link, is refused. It is written beside its place and swapped in.
+  a link, is refused, and that is looked at again just before the folder is replaced. A new one is written
+  beside it and swapped in; whatever stops the swap, the old one is put back.
+- **It takes no marketplace's name.** If Claude Code has a `gnx-local` from anywhere else, gnx says from
+  where and stops.
 - **uv is run for one thing**: under `uvx`, `uv tool install gnx-sdk==<this version>`, which fetches
   that release from the package index the person's uv is set to. gnx fetches no installer, and refuses
   when gnx-sdk is installed already, so that install is not replaced.
 
-What gnx does not do: `--yes` is taken at its word, so an agent that passes it without asking has
-approved for the person. `claude` is whatever `PATH` finds, and `uv` what `UV` names, which uv sets for
+What gnx does not do: an id proves that the steps were shown, not to whom, so an agent that passes it on
+without asking has approved for the person. `claude` is whatever `PATH` finds, and `uv` what `UV` names, which uv sets for
 what it runs. A command a plugin needs is looked for by name: an unrelated or hostile program of that
 name passes the check, as it would be what an agent runs. Anything that can write the person's files
-can change the folder, as it can Claude Code's own; `check` reports the difference when it is run.
+can change the folder, as it can Claude Code's own; `check` reports the difference when it is run. A link
+in place of a directory above the folder is followed: people do keep their data directory elsewhere.
 
 ## Why the projection is committed at all
 

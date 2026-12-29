@@ -5,15 +5,16 @@ which it says by setting ``UV``."""
 from __future__ import annotations
 
 import os
-import shlex
 import shutil
 import sys
+from functools import cache
 from pathlib import Path
 
-from gnx.adapters._out.process import run
+from gnx.adapters._out.process import run, step
 from gnx.domain.local import Step
 
 
+@cache
 def temporary() -> bool:
     """This gnx is in uv's cache: ``uvx`` made its environment for the run."""
     uv = os.environ.get("UV")
@@ -29,23 +30,17 @@ def kept(distribution: str) -> str | None:
 
 
 def keep(distribution: str, version: str) -> Step:
-    command = ("tool", "install", f"{distribution}=={version}")
-    return Step(
+    does = (
         f"install {distribution} {version} to stay, since uvx runs it from a temporary "
-        "environment and the plugins call its commands",
-        lambda: _quietly(command),
-        shlex.join(("uv", *command)),
+        "environment and the plugins call its commands"
     )
-
-
-def _quietly(command: tuple[str, ...]) -> None:
-    run(os.environ["UV"], *command)
+    return step(does, os.environ["UV"], "tool", "install", f"{distribution}=={version}")
 
 
 def find(command: str) -> str | None:
     """``command`` on ``PATH``, leaving out the directory uv puts first for its own runs."""
-    entries = os.environ.get("PATH", "").split(os.pathsep)
+    entries = [entry for entry in os.environ.get("PATH", "").split(os.pathsep) if entry]
     if os.environ.get("UV"):
-        own = Path(sys.executable).parent
-        entries = [entry for entry in entries if Path(entry) != own]
+        own = Path(sys.executable).parent.resolve()
+        entries = [entry for entry in entries if Path(entry).resolve() != own]
     return shutil.which(command, path=os.pathsep.join(entries))

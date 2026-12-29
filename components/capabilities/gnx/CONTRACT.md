@@ -65,6 +65,7 @@ adds a command, is stable.
 
 `gnx plugin` hides where the plugins are projected to and how their host is driven. `list` reads the
 package alone. `check` changes nothing; it runs Claude Code's own listing commands. `install` changes
-nothing before a yes, at a terminal or as `--yes`, runs its steps in order and stops at the first that
-fails. The marketplace's name, `gnx-local`, is stable: it is in the settings of whoever installed from
+nothing before a yes to the steps it showed, at a terminal or as `--approve` with their id, runs them in
+order and stops at the first that fails. An id is good for those steps alone, and how it is made may
+change. The marketplace's name, `gnx-local`, is stable: it is in the settings of whoever installed from
 it. How a step is worded, a problem's kind, and the schema of `bundles.yaml` may change.

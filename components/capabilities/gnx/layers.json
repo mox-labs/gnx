@@ -51,10 +51,12 @@
     {
       "name": "domain",
       "files": ["src/gnx/domain/**/*.py"],
-      "allow": ["__future__", "collections", "dataclasses", "pathlib", "typing", "pydantic",
-                "gnx.config", "gnx.domain", "gnx.errors", "gnx.problems"],
+      "allow": ["__future__", "collections", "dataclasses", "hashlib", "pathlib", "typing", "pydantic",
+                "pydantic_core", "gnx.config", "gnx.domain", "gnx.errors", "gnx.problems"],
       "forbid": ["click", "rich", "yaml", "importlib", "open"],
       "why": {
+        "hashlib": "the id a person's approval of a plan is known by",
+        "pydantic_core": "how a validator says which entry of the manifest it refuses, and by what kind",
         "allow": "the catalog's model, a plugin and what installing one takes, the rule that settles a contested command name, and the error kinds: data and decisions, no I/O",
         "pathlib": "a component knows the directory it was read from, as a value",
         "forbid": "no command line, no file format, no installed metadata, no file read"

@@ -10,6 +10,9 @@ from click.testing import CliRunner, Result
 
 from gnx.adapters._in.cli import main
 from gnx.commandline import CommandError, project
+from gnx.domain.plugins import Bundles
+from gnx.errors import ConfigError
+from gnx.files import load
 
 BUNDLES = """\
 marketplace: {name: demo-market}
@@ -108,6 +111,12 @@ def test_a_skill_a_package_carries_is_found_in_the_clone(repo: Path) -> None:
         ("requires: [ghost]", "plugins.0.requires.0", "name_unknown", ""),
         ("requires: [demo]", "plugins.0.requires.0", "name_unknown", ""),
         ("needs: [ghost]", "plugins.0.needs.0", "name_unknown", "tool"),
+        (
+            "external_skills: [{name: x, package: tool, path: ../x}]",
+            "plugins.0.external_skills.0.path",
+            "invalid_value",
+            "inside",
+        ),
     ],
 )
 def test_a_plugin_that_cannot_be_right_is_refused_with_a_fix_and_nothing_is_written(
@@ -124,6 +133,28 @@ def test_a_plugin_that_cannot_be_right_is_refused_with_a_fix_and_nothing_is_writ
     built = gnx("build")
     assert built.exit_code == 3 and problem.fix in built.stderr
     assert not (repo / "plugins").exists()
+
+
+@pytest.mark.parametrize(
+    ("more", "kind"), [("", "name_taken"), ("    requires: [ghost]\n", "name_unknown")]
+)
+def test_the_manifests_own_rules_hold_wherever_it_is_read(
+    tmp_path: Path, more: str, kind: str
+) -> None:
+    again = BUNDLES[BUNDLES.index("  - ") :] if kind == "name_taken" else ""
+    (tmp_path / "bundles.yaml").write_text(BUNDLES + more + again)
+    with pytest.raises(ConfigError) as refused:
+        load(Bundles, tmp_path / "bundles.yaml")
+    assert [p.kind for p in refused.value.problems] == [kind]
+
+
+def test_a_skill_is_a_directory_with_its_text_in_it(repo: Path) -> None:
+    own = repo / "components" / "capabilities" / "a-tool" / "src" / "tool"
+    own.mkdir(parents=True)
+    (own / "code.py").touch()
+    wrong = "    external_skills: [{name: x, package: tool, path: code.py}]\n"
+    (repo / "components" / "bundles.yaml").write_text(BUNDLES + wrong)
+    assert gnx("build").exit_code == 3
 
 
 def test_a_component_the_gnx_package_does_not_carry_fails_the_build(repo: Path) -> None:

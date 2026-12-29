@@ -8,10 +8,13 @@
   wherever gnx is installed. The package carries the catalog, and `install` projects it into a folder of
   the person's, which Claude Code reads as the marketplace `gnx-local`: plugins and the commands they
   call are one release. It shows its steps and asks once. Without a terminal it changes nothing and
-  exits 12, and `--yes` carries the steps out. Under `uvx` it first installs the same gnx-sdk to stay.
+  exits 12, and `--approve <id>`, the id being that of the steps shown, carries out those and no
+  others. Under `uvx` it first installs the same gnx-sdk to stay.
   `check` says when the folder is behind the installed gnx, or a command is not on `PATH`.
 - **A plugin says what it requires and needs**, in `components/bundles.yaml`. `requires` names other
   plugins, projected to Claude Code's `dependencies`; `needs` names the commands its text calls.
+- A validator can name the kind of problem it reports, its fix and the values allowed, by raising a
+  `PydanticCustomError` whose type is one of `gnx.problems.PROBLEM_KINDS`.
 - Exit codes `not_found` (4), `run_failed` (8), `unmet` (11) and `not_approved` (12).
 
 ### Changed

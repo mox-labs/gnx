@@ -46,9 +46,11 @@ marketplace `gnx-local`. The plugins and the commands they call are then one rel
 upgraded the folder is behind: `check` says so, and one `install` brings every plugin up to date.
 
 `install` asks once and the default is no. Away from a terminal, and with `--json`, it never asks:
-it shows the steps, changes nothing and exits 12 unless `--yes` is given. Run by `uvx`, which is
-temporary, it has a step that installs the same `gnx-sdk` to stay. When a command the plugin calls
-is not on `PATH`, it says so and does nothing.
+it shows the steps, changes nothing, exits 12, and gives the command that carries them out. That
+command ends in `--approve` and an id made from those steps, so if they are no longer the ones needed
+it shows the new ones and stops. Run by `uvx`, which is temporary, `install` has a step that installs
+the same `gnx-sdk` to stay. When a command the plugin calls is not on `PATH`, or `gnx-local` is
+already another marketplace, it says so and does nothing.
 
 [Install a plugin](../../../docs/content/guides/1-install-a-plugin.md) says when to use the public
 marketplace instead, and how to upgrade and remove.

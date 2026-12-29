@@ -7,6 +7,7 @@ import shlex
 import subprocess
 
 from gnx.domain.errors import CommandError
+from gnx.domain.local import Step
 
 
 def run(*command: str) -> str:
@@ -18,6 +19,11 @@ def run(*command: str) -> str:
     if done.returncode:
         raise _failed(command, done.stderr.strip() or done.stdout.strip() or "it said nothing")
     return done.stdout.strip()
+
+
+def step(does: str, *command: str) -> Step:
+    """A step that runs ``command``, and shows the one it runs."""
+    return Step(does, lambda: run(*command), shlex.join(command))
 
 
 def _failed(command: tuple[str, ...], said: str) -> CommandError:

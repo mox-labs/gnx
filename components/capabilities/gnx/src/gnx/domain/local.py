@@ -7,7 +7,8 @@ Installing is a few :class:`Step`\\ s, all worked out, and shown, before any is 
 
 from __future__ import annotations
 
-from collections.abc import Callable, Sequence
+import hashlib
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal, Protocol
@@ -22,8 +23,15 @@ class Step:
     """One change to the machine, what it does in words, and its command when it is one."""
 
     does: str
-    run: Callable[[], None]
+    run: Callable[[], object]
     command: str | None = None
+
+
+def approval(steps: Sequence[Step]) -> str:
+    """What a person's yes to ``steps`` is known by: it changes when anything they are shown
+    does."""
+    shown = repr([(step.does, step.command) for step in steps])
+    return hashlib.sha256(shown.encode()).hexdigest()[:12]
 
 
 @dataclass(frozen=True)
@@ -38,29 +46,37 @@ class PluginHost(Protocol):
     """What plugins are installed in."""
 
     name: str
+    #: Where in it a plugin can be installed, and who that reaches: the widest first, each
+    #: covering those after it.
+    scopes: Mapping[str, str]
     #: What a person does for a change to reach a session already open.
     takes_effect: str
 
     def absent(self) -> Problem | None:
         """Why nothing can be installed; None when the host is here."""
 
-    def folder(self, marketplace: str) -> Path | None:
-        """The folder the host reads ``marketplace`` from; None when it has none."""
+    def source(self, marketplace: str) -> str | None:
+        """Where the host reads ``marketplace`` from: a folder's path, or else what the host
+        says of it. None when it knows none of that name."""
 
-    def installed(self) -> list[Installed]: ...
+    def installed(self) -> list[Installed]:
+        """What a session opened here would have."""
 
     def add(self, folder: Path) -> Step: ...
 
-    def install(self, plugin: str, marketplace: str, scope: str) -> Step: ...
+    def install(self, plugin: str, requires: Sequence[str], marketplace: str, scope: str) -> Step:
+        """Installs ``plugin``, and with it those it ``requires`` that are not there."""
 
-    def uninstall_command(self, plugin: str, marketplace: str) -> str: ...
+    def forget_command(self, marketplace: str) -> str: ...
+
+    def uninstall_command(self, installed: Installed) -> str: ...
 
 
 class Folder(Protocol):
     """The folder the plugins are projected into."""
 
     path: Path
-    #: The gnx that projects them now, and the one that made what is there: "gnx-sdk 0.1.0".
+    #: The gnx that projects them now, and the one that made what is there.
     maker: str
 
     def made_by(self) -> str: ...
@@ -78,8 +94,10 @@ class Machine:
     folder: Folder
     #: Where a command is that sessions opened later will find; None when they will not.
     find: Callable[[str], str | None]
-    #: How this gnx is run, for a command a person is given.
-    gnx: str = "gnx"
+    #: The command a person is given to install a plugin in a scope.
+    install_command: Callable[[str, str], str]
+    #: How a person has the commands found.
+    reach: str
 
 
 @dataclass(frozen=True)
@@ -104,9 +122,11 @@ def plan(on: Machine, name: str, scope: str, keep: Step | None) -> list[Step]:
     this gnx for good, when it is not. Raises when a person has to act first."""
     plugins = _named(on.bundles, name)
     state, market = on.folder.state(), on.bundles.local
-    wrong = [on.host.absent(), _foreign(on) if state == "foreign" else None]
+    absent = on.host.absent()
+    source = None if absent else on.host.source(market)
+    wrong = [absent, _foreign(on) if state == "foreign" else None, _taken(on, source)]
     if keep is None:
-        wrong += [_unreachable(p.name, c) for p in plugins for c in p.needs if not on.find(c)]
+        wrong += [_unreachable(on, p.name, c) for p in plugins for c in p.needs if not on.find(c)]
     if found := [each for each in wrong if each]:
         raise _unmet("nothing was changed", found)
     steps = [keep] if keep else []
@@ -115,27 +135,34 @@ def plan(on: Machine, name: str, scope: str, keep: Step | None) -> list[Step]:
         if state == "stale":
             does += f", replacing those of {on.folder.made_by()}"
         steps.append(Step(does, on.folder.write))
-    if on.host.folder(market) != on.folder.path:
+    if source is None:
         steps.append(on.host.add(on.folder.path))
     here = [i for i in on.host.installed() if i.marketplace == market]
-    wanted = [name]
-    if any((i.plugin, i.scope) == (name, scope) for i in here):
-        wanted = [p.name for p in plugins if p.name not in {i.plugin for i in here}]
-    return steps + [on.host.install(each, market, scope) for each in wanted]
+    required = [plugin.name for plugin in plugins[1:]]
+    if (name, scope) not in {(i.plugin, i.scope) for i in here} or not all(
+        _covered(on, here, each, scope) for each in required
+    ):
+        steps.append(on.host.install(name, required, market, scope))
+    return steps
 
 
-def carry_out(steps: Sequence[Step], announce: Callable[[Step], None]) -> None:
-    """Run ``steps`` in order, and stop at the first that fails, saying what was done."""
+def carry_out(
+    steps: Sequence[Step], announce: Callable[[Step], None], again: Callable[[], str]
+) -> None:
+    """Run ``steps`` in order, and stop at the first that fails or is interrupted, saying what
+    was done, and with ``again``, asked then, how to go on."""
     for i, step in enumerate(steps):
         announce(step)
         try:
             step.run()
-        except (CommandError, OSError) as error:
+        except (CommandError, OSError, KeyboardInterrupt) as error:
             done = [s.does for s in steps[:i]]
+            stopped = isinstance(error, KeyboardInterrupt)
             raise CommandError(
-                f"could not {step.does}: {error}\ndone before it: {'; '.join(done) or 'nothing'}",
-                kind="run_failed",
-                fix="deal with that message, then run the same install again to go on",
+                f"could not {step.does}: {'interrupted' if stopped else error}\n"
+                f"done before it: {'; '.join(done) or 'nothing'}",
+                kind="interrupted" if stopped else "run_failed",
+                fix=f"{'' if stopped else 'deal with that message, then '}run `{again()}` to go on",
                 done=done,
                 failed=step.does,
             ) from error
@@ -156,27 +183,40 @@ def check(on: Machine, name: str | None = None) -> Report:
         mine = tuple(i for i in here if i.plugin == plugin.name)
         needs = {command: on.find(command) for command in plugin.needs}
         report.plugins.append(Checked(plugin.name, mine, needs))
-        if not mine:
-            message = f"{plugin.name} is not installed from {market}"
-            report.problems.append(_problem(on, plugin.name, "missing", message, plugin.name))
-        report.problems += [_unreachable(plugin.name, c) for c, at in needs.items() if not at]
+        if plugin.name == name and not mine:
+            message = f"{name} is not installed from {market}"
+            report.problems.append(_problem(on, name, "missing", message, here, name))
+        report.problems += [
+            Problem(
+                path=plugin.name,
+                kind="missing",
+                message=f"{plugin.name} is installed in {i.scope} scope and requires {other}, "
+                "which is not there",
+                fix=on.install_command(plugin.name, i.scope),
+            )
+            for i in mine
+            for other in plugin.requires
+            if not _covered(on, here, other, i.scope)
+        ]
+        report.problems += [_unreachable(on, plugin.name, c) for c, at in needs.items() if not at]
         report.warnings += [
             Problem(
                 path=plugin.name,
                 kind="name_taken",
                 message=f"{plugin.name} is also installed from {i.marketplace}, so {on.host.name} "
                 "has it twice",
-                fix=on.host.uninstall_command(i.plugin, i.marketplace),
+                fix=on.host.uninstall_command(i),
             )
             for i in every
             if mine and i.plugin == plugin.name and i.marketplace != market
         ]
-    for gone in dict.fromkeys(i.plugin for i in here if i.plugin not in known):
-        message = f"{gone} is installed, and {on.folder.maker} has no such plugin"
-        fix = on.host.uninstall_command(gone, market)
-        report.problems.append(Problem(path=gone, kind="missing", message=message, fix=fix))
+    for gone in (i for i in here if i.plugin not in known):
+        message = f"{gone.plugin} is installed, and {on.folder.maker} has no such plugin"
+        fix = on.host.uninstall_command(gone)
+        report.problems.append(Problem(path=gone.plugin, kind="missing", message=message, fix=fix))
     if asked:
-        state, at = on.folder.state(), on.folder.path
+        state, at, source = on.folder.state(), on.folder.path, on.host.source(market)
+        first = asked[0].name
         if state == "foreign":
             report.problems.append(_foreign(on))
         elif state != "current":
@@ -184,10 +224,12 @@ def check(on: Machine, name: str | None = None) -> Report:
             if state == "stale":
                 message = f"the plugins in {at} are those of {on.folder.made_by()}"
             message += f", and this is {on.folder.maker}"
-            report.problems.append(_problem(on, "folder", state, message, asked[0].name))
-        elif on.host.folder(market) != at:
-            message = f"{on.host.name} does not read {market} from {at}"
-            report.problems.append(_problem(on, "marketplace", "missing", message, asked[0].name))
+            report.problems.append(_problem(on, "folder", state, message, here, first))
+        elif source is None:
+            message = f"{on.host.name} has not been told of {at}"
+            report.problems.append(_problem(on, "marketplace", "missing", message, here, first))
+        if taken := _taken(on, source):
+            report.problems.append(taken)
     return report
 
 
@@ -208,17 +250,41 @@ def _named(bundles: Bundles, name: str) -> tuple[Plugin, ...]:
     return bundles.with_required(name)
 
 
-def _problem(on: Machine, path: str, kind: str, message: str, plugin: str) -> Problem:
-    fix = f"{on.gnx} plugin install {plugin}"
+def _covered(on: Machine, here: Sequence[Installed], plugin: str, scope: str) -> bool:
+    """``plugin`` is installed wherever ``scope`` reaches."""
+    widest_first = list(on.host.scopes)
+    covering = widest_first[: widest_first.index(scope) + 1] if scope in widest_first else [scope]
+    return any(i.plugin == plugin and i.scope in covering for i in here)
+
+
+def _problem(
+    on: Machine, path: str, kind: str, message: str, here: Sequence[Installed], plugin: str
+) -> Problem:
+    """One that installing ``plugin`` again, where it is, mends."""
+    scope = next((i.scope for i in here if i.plugin == plugin), next(iter(on.host.scopes)))
+    fix = on.install_command(plugin, scope)
     return Problem(path=path, kind=kind, message=message, fix=fix)
 
 
-def _unreachable(plugin: str, command: str) -> Problem:
+def _unreachable(on: Machine, plugin: str, command: str) -> Problem:
     return Problem(
         path=f"{plugin}.needs",
         kind="missing",
         message=f"{plugin} runs `{command}`, which is not on PATH",
-        fix="put the directory of this gnx's commands on PATH, or install gnx-sdk as a tool",
+        fix=on.reach,
+    )
+
+
+def _taken(on: Machine, source: str | None) -> Problem | None:
+    market = on.bundles.local
+    if source in (None, str(on.folder.path)):
+        return None
+    return Problem(
+        path="marketplace",
+        kind="name_taken",
+        message=f"{on.host.name} has another marketplace called {market}, from {source}",
+        fix=f"if it can go, with the plugins installed from it and their data, run "
+        f"`{on.host.forget_command(market)}`, then this again",
     )
 
 

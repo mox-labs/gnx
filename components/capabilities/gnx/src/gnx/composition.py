@@ -15,7 +15,7 @@ from gnx.domain.catalog import Component, check_layout
 from gnx.domain.commands import Commands, Declaration, resolve
 from gnx.domain.errors import CommandError
 from gnx.domain.local import Machine, Report, Step, carry_out, check, plan
-from gnx.domain.plugins import Bundles, check_bundles
+from gnx.domain.plugins import Bundles, unknown_needs
 from gnx.installed import distribution_of
 from gnx.problems import counted, summary
 
@@ -38,7 +38,7 @@ def project(root: Path, check: bool) -> Projection:
     if layout := check_layout(catalog_files.load_components(root)):
         return projection.Projection(layout=layout)
     wrong = projection.missing_components(catalog, bundles)
-    wrong += check_bundles(bundles, catalog_files.load_commands(root))
+    wrong += unknown_needs(bundles, catalog_files.load_commands(root))
     if wrong:
         raise CommandError(
             f"components/bundles.yaml cannot be projected ({counted(wrong)}):\n{summary(wrong)}",
@@ -52,6 +52,9 @@ def project(root: Path, check: bool) -> Projection:
 #: The one distribution the components are published in: PyPI's `gnx` is another project.
 SDK = "gnx-sdk"
 
+#: Where a plugin can be installed, the widest first, and who each reaches.
+SCOPES = ClaudeCode.scopes
+
 
 def plugins() -> Bundles:
     """The plugins this gnx carries, wherever it is installed."""
@@ -61,14 +64,15 @@ def plugins() -> Bundles:
 def plan_install(name: str, scope: str) -> list[Step]:
     """What installing the plugin ``name`` would change. Nothing is changed."""
     _not_beside_a_kept_one()
-    here, own = _machine(), distribution_of("gnx")
-    keep = uv.keep(SDK, own.version) if own and uv.temporary() else None
-    return plan(here, name, scope, keep)
+    release = _temporary_release()
+    return plan(_machine(), name, scope, uv.keep(SDK, release) if release else None)
 
 
-def install(name: str, steps: Sequence[Step], announce: Callable[[Step], None]) -> Report:
+def install(
+    name: str, scope: str, steps: Sequence[Step], announce: Callable[[Step], None]
+) -> Report:
     """Run the ``steps`` planned for the plugin ``name``, then check it."""
-    carry_out(steps, announce)
+    carry_out(steps, announce, lambda: install_command(name, scope))
     here = _machine()
     report = check(here, name)
     if steps and not report.problems:
@@ -94,12 +98,22 @@ def _machine() -> Machine:
     folder = LocalFolder(
         version(), lambda out: projection.render(catalog, bundles, bundles.local, out)
     )
-    return Machine(bundles, ClaudeCode(), folder, uv.find, invocation())
+    reach = f"put the directory of gnx's commands on PATH, or install {SDK} with `uv tool install`"
+    return Machine(bundles, ClaudeCode(), folder, uv.find, install_command, reach)
 
 
-def invocation() -> str:
-    """How this gnx is run, for a command a person is given."""
-    return f"uvx {SDK}" if uv.temporary() else "gnx"
+def install_command(name: str, scope: str) -> str:
+    """The command that installs a plugin with this same release, for a person to be given: by
+    uvx only while there is no gnx installed to stay."""
+    release = _temporary_release()
+    gnx = f"uvx {SDK}@{release}" if release and not uv.kept(SDK) else "gnx"
+    return f"{gnx} plugin install {name} --scope {scope}"
+
+
+def _temporary_release() -> str | None:
+    """This gnx's version when ``uvx`` runs it, else None."""
+    own = distribution_of("gnx")
+    return own.version if own and uv.temporary() else None
 
 
 def _not_beside_a_kept_one() -> None:

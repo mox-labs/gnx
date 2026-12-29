@@ -17,8 +17,10 @@ MARK = ".made-by-gnx"
 
 class LocalFolder:
     def __init__(self, maker: str, render: Callable[[Path], object]) -> None:
-        data = os.environ.get("XDG_DATA_HOME") or Path.home() / ".local" / "share"
-        self.path = Path(data).resolve() / "gnx" / "marketplace"
+        data = Path(os.environ.get("XDG_DATA_HOME", ""))
+        if not data.is_absolute():  # its specification: a relative one is ignored
+            data = Path.home() / ".local" / "share"
+        self.path = data.resolve() / "gnx" / "marketplace"
         self.maker = maker
         self._render = render
 
@@ -30,28 +32,35 @@ class LocalFolder:
         folder current, and an edit by hand does not."""
         if not os.path.lexists(self.path):
             return "missing"
-        if self.path.is_symlink() or not (self.path / MARK).is_file():
+        if not self._ours():
             return "foreign"
         with tempfile.TemporaryDirectory(prefix="gnx-plugins-") as fresh:
             self._render(Path(fresh))
-            differs = [d for d in tree_differs(self.path, Path(fresh)) if not d.endswith(MARK)]
-        return "stale" if differs else "current"
+            differs = tree_differs(self.path, Path(fresh))
+        return "current" if differs == [f"only in existing: {MARK}"] else "stale"
+
+    def _ours(self) -> bool:
+        mark = self.path / MARK
+        return mark.is_file() and not mark.is_symlink() and not self.path.is_symlink()
 
     def write(self) -> None:
-        """Render beside the folder, then swap, so that no reader finds half of one."""
+        """Render beside the folder, then swap. Whatever stops the swap, an interruption
+        included, the old folder is put back, and it is deleted only once another is in place."""
         self.path.parent.mkdir(parents=True, exist_ok=True)
         staging = Path(tempfile.mkdtemp(prefix=".marketplace-", dir=self.path.parent))
+        new, old = staging / "new", staging / "old"
         try:
-            new, old = staging / "new", staging / "old"
             self._render(new)
             (new / MARK).write_text(f"{self.maker}\n", encoding="utf-8")
-            if self.path.exists():
+            if os.path.lexists(self.path):
+                if not self._ours():
+                    raise FileExistsError(f"gnx did not make {self.path}")
                 self.path.rename(old)
-            try:
-                new.rename(self.path)
-            except OSError:
-                if old.exists():
-                    old.rename(self.path)
-                raise
+            if os.path.lexists(self.path):
+                raise FileExistsError(f"another run, or program, wrote {self.path} meanwhile")
+            new.rename(self.path)
         finally:
-            shutil.rmtree(staging, ignore_errors=True)
+            if old.exists() and not os.path.lexists(self.path):
+                old.rename(self.path)
+            if self._ours() or not old.exists():
+                shutil.rmtree(staging, ignore_errors=True)
