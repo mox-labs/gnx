@@ -1357,7 +1357,7 @@ class TestASessionThatOverrunsItsBudget:
             ("subject", "overran", 20)
         ]
         (finding,) = report.analysis.findings
-        assert finding.reason == "the subject failed 20 of 40 trial(s)"
+        assert finding.reason == ("the subject failed 20 of 40 trial(s), each counted as a failure")
 
 
 class TestADryRun:

@@ -72,9 +72,15 @@ the other by more than a fair coin explains (:data:`LOPSIDED`): what remains of 
 loses its slow trials flatters it. It is said per decision, so a guardrail that was read still
 fails.
 
-**Failures.** A trial the subject failed is no loss, and counts against the subject: one that
-failed any trial of a cell fails that cell. Under a comparison, a control that failed one, in
-either of its turns, makes the cell inconclusive instead, whatever the variant did.
+**Failures.** A trial the subject failed is no loss, and counts against the subject. Where every
+deciding metric is a pass rate (a boolean with a better direction), it reads as the worse value,
+for every subject and the control alike: a crash the variant no longer has is a gain. A block in
+which both fail reads as agreement, which helps a claim of no difference, so a ``non-inferiority``
+or an ``equivalence`` is read twice when the control failed a trial, those blocks counted and left
+out, and is decided only if both readings decide it the same way. A number or a count has no value
+for a failed trial. Where one decides, a subject that failed any trial of a cell fails that cell,
+and under a comparison a control that failed one, in either of its turns, makes the cell
+inconclusive instead, whatever the variant did.
 
 **A model-judged metric never decides.** ``validate`` refuses one as a primary or a
 guardrail; if a design holds one anyway, its decision is inconclusive.
@@ -141,7 +147,7 @@ from ix.domain.run import CALIBRATION, cell_key, turns
 from ix.domain.schema import Record
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Sequence
+    from collections.abc import Callable, Collection, Sequence
 
     from ix.domain.design import Design
     from ix.domain.experiment import Guardrail, Margin, MetricRef, Threshold
@@ -181,6 +187,10 @@ METHOD: tuple[str, ...] = (
     "Under A/A calibration the control is compared with itself as a check: if it differs "
     "from itself, or cannot be checked, the run is inconclusive. It never widens an "
     "interval.",
+    "A trial the subject failed is a failure in a pass rate, the control's too; a claim within a "
+    "margin is also read without the blocks the control failed, and both readings must agree. "
+    "Where a number or a count decides, one failed trial fails the subject, and one of the "
+    "control's makes the finding inconclusive.",
     f"A decision is inconclusive when the harness or a sensor lost more than {1 - MIN_READ:.0%} of "
     "its blocks, or lost more of one side's than the other's by more than a fair coin gives one "
     f"time in {1 / LOPSIDED:.0f}.",
@@ -454,6 +464,37 @@ class _Data:
         self.cells: dict[str, dict[str, Level]] = {}
         for trial in trials:
             self.cells.setdefault(cell_key(trial.cell), dict(trial.cell))
+        deciding = [
+            design.metric(ref.metric) for ref in (design.primary, *design.guardrails) if ref
+        ]
+        #: The value a trial its subject failed reads as, by metric: the worse one, for each
+        #: deciding metric when every one is a pass rate; none otherwise.
+        self.failed_reads: dict[str, float] = (
+            {
+                metric.name: 0.0 if metric.direction == "higher" else 1.0
+                for metric in deciding
+                if metric
+            }
+            if all(
+                m and m.shape == "boolean" and m.direction in ("higher", "lower") for m in deciding
+            )
+            else {}
+        )
+
+    def without(self, blocks: Collection[Block]) -> _Data:
+        """The run as if ``blocks`` had not been planned."""
+        kept = [trial for trial in self.trials.values() if trial.block not in blocks]
+        return _Data(
+            self.design, kept, list(self.interactions.values()), list(self.readings.values())
+        )
+
+    def failed(self, who: _SubjectInCell) -> set[Block]:
+        """The blocks in which ``who`` failed its trial."""
+        return {
+            trial.block
+            for trial in self.trials.values()
+            if self._belongs(trial, who) and self.crashed(trial.seq)
+        }
 
     def _belongs(self, trial: Trial, who: _SubjectInCell) -> bool:
         return (trial.subject, trial.role, cell_key(trial.cell)) == (
@@ -472,8 +513,11 @@ class _Data:
         }
 
     def sample(self, who: _SubjectInCell, metric: str, statistic: str) -> dict[Block, float]:
-        """The usable trials of one subject in one cell, by block, as numbers."""
+        """The usable trials of one subject in one cell, by block, as numbers; in a deciding pass
+        rate, those the subject failed too."""
         found: dict[Block, float] = {}
+        if metric in self.failed_reads:
+            found = dict.fromkeys(self.failed(who), self.failed_reads[metric])
         for block, reading in self._usable(who, metric).items():
             number = reading.number(statistic)
             if number is not None and math.isfinite(number):
@@ -898,6 +942,32 @@ def _against_control(
     form: Form,
     margin: Margin | None,
 ) -> Pending:
+    """The decision, read twice where the control's failures could carry it: see the module
+    docstring."""
+    counted = _compared(data, who, measure, form=form, margin=margin)
+    down = data.failed(_control(data, who.cell)) if measure.metric.name in data.failed_reads else ()
+    if form == "superiority" or not down or counted.candidate == "inconclusive":
+        return counted
+    left_out = _compared(data.without(down), who, measure, form=form, margin=margin)
+    if left_out.candidate in (counted.candidate, "inconclusive"):
+        return max(
+            counted, left_out, key=lambda read: math.inf if read.level is None else read.level
+        )
+    reason = (
+        f"the control failed {len(down)} trial(s), and which way this points depends on whether "
+        "those blocks are counted"
+    )
+    return Pending(counted.decision.model_copy(update={"reason": reason}), level=math.inf)
+
+
+def _compared(
+    data: _Data,
+    who: _SubjectInCell,
+    measure: _Measure,
+    *,
+    form: Form,
+    margin: Margin | None,
+) -> Pending:
     metric = measure.metric
     basis = _basis(measure, margin)
     decision = Decision(
@@ -1149,11 +1219,11 @@ def _decisions(
     return tuple(found)
 
 
-def _forced(data: _Data, who: _SubjectInCell) -> tuple[Outcome, str] | None:
-    """The outcome failures force, whatever the decisions say. A control that failed a trial,
-    in either of its turns, leaves nothing sound to compare with; a subject that failed one
-    fails."""
+def _forced(data: _Data, who: _SubjectInCell) -> tuple[Outcome | None, str]:
+    """The outcome failures force whatever the decisions say, None where they are counted in the
+    rates instead, and how many there were."""
     design = data.design
+    said: list[str] = []
     if _compares(design) and design.control is not None:
         roles = (CONTROL, CALIBRATION) if design.calibration == "aa" else (CONTROL,)
         failed = carried = 0
@@ -1161,11 +1231,15 @@ def _forced(data: _Data, who: _SubjectInCell) -> tuple[Outcome, str] | None:
             failed_here, carried_here = data.subject_failures(_control(data, who.cell, role))
             failed, carried = failed + failed_here, carried + carried_here
         if failed:
-            return "inconclusive", f"the control failed {failed} of {carried} trial(s)"
+            said.append(f"the control failed {failed} of {carried} trial(s)")
+            if not data.failed_reads:
+                return "inconclusive", said[0]
     failed, carried = data.subject_failures(who)
     if failed:
-        return "fails", f"the subject failed {failed} of {carried} trial(s)"
-    return None
+        said.append(f"the subject failed {failed} of {carried} trial(s)")
+        if not data.failed_reads:
+            return "fails", said[0]
+    return None, " and ".join(said) + ", each counted as a failure" if said else ""
 
 
 @dataclass(frozen=True)
@@ -1453,12 +1527,12 @@ def analyze(
     findings: list[Finding] = []
     for who, pending, forced in drafts:
         decisions = tuple(settled[item] for item in pending)
-        outcome, reason = forced or (_combine_outcomes([d.outcome for d in decisions]), "")
+        outcome, reason = forced
         findings.append(
             Finding(
                 subject=who.subject,
                 cell=data.cells[who.cell],
-                outcome=outcome,
+                outcome=outcome or _combine_outcomes([d.outcome for d in decisions]),
                 reason=reason,
                 decisions=decisions,
             )

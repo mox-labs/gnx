@@ -53,8 +53,14 @@ every verdict.
    seven to one): a build whose slow trials time out in the tool looks fast on those left. The
    reason says who lost how many. It is per decision, so a guardrail that was read still fails.
    Half and one in ten are conventions. In a run of a few blocks the second rule sees little.
-7. A subject that failed a trial of a cell fails that cell. In a comparison, a control that
-   failed one makes the cell inconclusive instead, whatever the variant did. A model-judged
+7. **A trial the subject failed** (it exited, it ran past its time) counts against it. Where every
+   deciding metric is a pass rate, it is one failure in the rate, for every subject, the control
+   too: 39 passes and a crash are 39 of 40, and a crash the variant no longer has is a gain. A
+   block both sides fail reads as agreement, which would help a claim of "no worse" or "the same".
+   So when the control failed a trial, such a claim is read twice, with those blocks counted and
+   left out, and is decided only if both readings decide it the same way. Where a number or a count decides
+   there is no value to give a failed trial: one fails the cell, and one of the control's makes it
+   inconclusive, whatever the variant did. The finding says how many there were. A model-judged
    metric never decides. ix's analyses take no parameters: a genre that gives one is warned
    about (`analysis_unimplemented`) and refused by `ix run`.
 

@@ -1654,7 +1654,8 @@ experiment writes `trials_in_flight`. It prints progress on stderr and then the 
   `ix runs` lists each run as `gated`, `exploratory` or `dry`.
 - **Failures have an owner.** A trial the *subject* failed (it died, it was not up in
   time, it answered no request inside the measured window, an agent session ran past its
-  probe's `timeout`) counts against the subject. A
+  probe's `timeout`) counts against the subject: as one failure where only pass rates decide,
+  the control's too, and against the whole finding where a number or a count decides. A
   trial the *harness* failed (a tool broke, a timeout, an environment that went down) is
   missing data, and too much of it, or more of it on one side, leaves a decision
   `inconclusive`; an environment that went down also ends the run (exit

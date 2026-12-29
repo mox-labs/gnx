@@ -15,6 +15,11 @@
   sensor lost more of one side's than chance explains. A variant that lost 47 of its 50 trials held
   on the other 3.
 
+- **In a pass rate, a trial the subject failed is one failure**, for every subject, the control too.
+  It used to fail the whole finding, and one of the control's left a comparison `inconclusive`. A
+  claim within a margin is also read without the blocks the control failed, and both readings must
+  agree. Where a number or a count decides, the old rule stands.
+
 ### Fixed
 
 - **A mutant applied again no longer counts as new evidence.** A genre may cap its repeats

@@ -519,6 +519,121 @@ class TestTooMuchLost:
         assert found.family == 2 and guardrail.allowed == 0.025 and primary.decided_at is None
 
 
+def _passes(
+    evaluate_data: dict[str, Any], vocabulary: Vocabulary, rows: dict[str, str], **changes: Any
+) -> Analysis:
+    """A pass rate read once a probe: a letter a probe for each role, ``p`` passed, ``f`` failed,
+    ``c`` the subject crashed, ``x`` the harness lost it. The A/A turn repeats the control's."""
+    data = {**evaluate_data, "repeats": 1, **changes}
+    probe, n = data["probes"][0], len(next(iter(rows.values())))
+    data["probes"] = [{**probe, "id": f"p{i:03}"} for i in range(n)]
+    if "control" in rows:
+        agent = data["subjects"]["catalog"]
+        data["subjects"] = {"old": agent, "new": agent}
+        del data["threshold"]
+    tables = Tables(data, vocabulary)
+    for trial in tables.trials:
+        said = rows.get(trial.role, rows.get("control", ""))[int(trial.probe[1:])]
+        of = {"seq": trial.seq, "subject": trial.subject, "role": trial.role}
+        owner = {"c": "subject", "x": "harness"}.get(said)
+        failure = Failure.model_validate({"owner": owner, "reason": "test"}) if owner else None
+        tables.interactions.append(
+            Interaction.model_validate(
+                {**of, "started_ns": 0, "duration_ns": 1, "failure": failure}
+            )
+        )
+        if owner is None:
+            read = {**of, "sensor": "ix.v1.sensor.test", "metric": "activated_correctly"}
+            tables.readings.append(
+                Reading.model_validate({**read, "shape": "boolean", "value": said == "p"})
+            )
+    return tables.analyze()
+
+
+class TestACrashInAPassRate:
+    """Changed requirement: one crash of a subject failed its finding whatever its rate, and one
+    of the control left a comparison inconclusive, so an agent that times out now and then could
+    not be measured. In a pass rate a crash is one failure, for every subject."""
+
+    @pytest.mark.parametrize(
+        ("passed", "outcome", "value"),
+        [("p" * 39 + "c", "holds", 0.975), ("p" * 20 + "c" * 20, "fails", 0.5)],
+    )
+    def test_counts_once_against_a_threshold(
+        self,
+        passed: str,
+        outcome: str,
+        value: float,
+        evaluate_data: dict[str, Any],
+        vocabulary: Vocabulary,
+    ) -> None:
+        bar = {"op": ">=", "value": 0.8}
+        found = _passes(evaluate_data, vocabulary, {"subject": passed}, threshold=bar)
+        (finding,) = found.findings
+        assert (finding.outcome, finding.decisions[0].n) == (outcome, 40)
+        assert finding.decisions[0].difference == value == found.estimates[0].value
+        assert finding.reason.endswith("of 40 trial(s), each counted as a failure")
+
+    def test_one_the_variant_no_longer_has_is_a_gain(
+        self, evaluate_data: dict[str, Any], vocabulary: Vocabulary
+    ) -> None:
+        fixed = {"control": "c" * 20 + "p" * 30, "variant": "p" * 50}
+        shared = {"control": "c" * 20 + "p" * 30, "variant": "c" * 20 + "p" * 30}
+        better = {"genre": "compare", "comparison": "superiority"}
+        found = _passes(evaluate_data, vocabulary, fixed, **better)
+        assert found.outcome == "holds"
+        assert found.findings[0].reason.startswith("the control failed 40 of 100 trial(s), each")
+        assert _passes(evaluate_data, vocabulary, shared, **better).outcome == "inconclusive"
+
+    @pytest.mark.parametrize(
+        ("control", "variant", "margin", "outcome"),
+        [
+            ("c" + "p" * 99, "p" * 100, "5pp", "holds"),
+            ("c" * 20 + "p" * 80, "c" * 20 + "p" * 80, "5pp", "holds"),
+            # Counted, the 20 shared crashes rule a 4-point loss out; 80 pairs do not.
+            ("c" * 20 + "p" * 80, "c" * 20 + "p" * 80, "4pp", "inconclusive"),
+            # The variant crashes on 15 the control passes, the control on 15 others.
+            ("c" * 15 + "p" * 85, "p" * 15 + "c" * 15 + "p" * 70, "5pp", "inconclusive"),
+        ],
+    )
+    def test_of_the_control_is_read_both_ways_for_no_worse(
+        self,
+        control: str,
+        variant: str,
+        margin: str,
+        outcome: str,
+        evaluate_data: dict[str, Any],
+        vocabulary: Vocabulary,
+    ) -> None:
+        rows = {"control": control, "variant": variant}
+        found = _passes(evaluate_data, vocabulary, rows, genre="regress", margin=margin)
+        assert found.outcome == outcome
+        if outcome == "inconclusive":
+            assert found.findings[0].decisions[0].reason
+
+    def test_that_changes_the_answer_decides_nothing_and_says_so(
+        self, evaluate_data: dict[str, Any], vocabulary: Vocabulary
+    ) -> None:
+        """Counted, the variant gains 60 and loses 40; left out, it lost all 40."""
+        rows = {"control": "c" * 60 + "p" * 40, "variant": "p" * 60 + "f" * 40}
+        found = _passes(evaluate_data, vocabulary, rows, genre="regress", margin="5pp")
+        (decision,) = found.findings[0].decisions
+        assert decision.outcome == "inconclusive" and decision.decided_at is None
+        assert "depends on whether those blocks are counted" in decision.reason
+
+    def test_beside_a_number_that_decides_still_fails_the_finding(
+        self, evaluate_data: dict[str, Any], vocabulary: Vocabulary
+    ) -> None:
+        cost = [{"metric": "tokens_total", "threshold": {"op": "<", "value": 9000}}]
+        found = _passes(
+            evaluate_data, vocabulary, {"subject": "p" * 39 + "c"}, guardrails=cost,
+            threshold={"op": ">=", "value": 0.8},
+        )  # fmt: skip
+        assert found.outcome == "fails"
+        assert found.findings[0].reason == "the subject failed 1 of 40 trial(s)"
+        assert found.estimates[0].n == 39
+
+
 class TestGuardrailsAndCorrection:
     def test_a_guardrail_that_fails_fails_the_finding(
         self, compare_data: dict[str, Any], vocabulary: Vocabulary
