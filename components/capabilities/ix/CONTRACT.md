@@ -196,10 +196,10 @@ and `tests/test_genre.py`.
 
 **Members.**
 
-- **`ix.v1.genre.mutation-score`** has the analysis `characterize`, no verdict and repeats 1. A
+- **`ix.v1.genre.mutation-score`** has the analysis `characterize`, no verdict and one repeat, never more. A
   Wilson interval of the kill rate over the sampled mutants.
 - **`ix.v1.genre.mutation-regress`** has the analysis `compare`, non-inferiority only, a margin
-  and repeats 1. The difference is paired over the blocks both suites read (below).
+  and one repeat, never more. The difference is paired over the blocks both suites read (below).
 - **`ix.v1.subject.test-suite`**:
   - `root`, `command` (the suite's Python and pytest's arguments), `tests`, `scope` and `map`
     are required;
@@ -448,7 +448,9 @@ offers `output` (`exit_code`, `stdout`, `stderr`, `truncated`). The `exit-status
 **Defaults.** `cwd`: `.`; `timeout`: `60s`; `code`: 0; each stream kept: its last 64 KiB.
 
 **Failure behaviour.** A threshold, a margin or a guardrail on a `check`, or on any genre
-that gives no verdict (`characterize`), is refused (`decision_inapplicable`); a primary
+that gives no verdict (`characterize`), is refused (`decision_inapplicable`), as is a margin or a
+threshold any other genre's decision does not read (a margin under `superiority`, a primary's
+threshold under `compare`); a primary
 that is not a boolean is refused (`metric_shape`). A
 command that cannot start, or runs past its `timeout`, is the harness's failure, so the check
 is inconclusive, never failed. A command that exits is an observation, whatever its code.

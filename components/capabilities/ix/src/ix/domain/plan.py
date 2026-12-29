@@ -494,6 +494,14 @@ def best_case(design: Design, blocks: int) -> str:
     )
 
 
+#: What a design with one repeat cannot show, for a genre whose probes may be repeated.
+ONE_REPEAT = (
+    "One repeat: each probe is read once a subject, so nothing shows whether a probe's result "
+    "would change if it were run again; and without factors the report screens no probe (floor, "
+    "ceiling, noisy)."
+)
+
+
 #: The clean campaigns of one probe that put its limit under 5%.
 _UNDER_FIVE = next(n for n in range(1, 100) if intervals.clean_limit(n) < 0.05)
 
@@ -612,6 +620,15 @@ def plan(
             if name in types.unusable
         ),
         waits=tuple(f"{one.where}: {', '.join(one.waits)}" for one in entries if one.waits),
-        notes=(genre.design.note,),
+        notes=(
+            f"The genre's design is {genre.design.note}.",
+            *(
+                [ONE_REPEAT]
+                if design.repeats == 1
+                and genre.design.repeats.max != 1
+                and not observes(design.analysis)
+                else []
+            ),
+        ),
         sensitivity=sensitivity(design, design.repeats * len(probes.probes), spread),
     )

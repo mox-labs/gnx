@@ -1,5 +1,22 @@
 # Changelog — ix
 
+## Unreleased
+
+### Changed
+
+- **The floor is on blocks, not repeats.** A genre's `repeats.min` is now `repeats.min_blocks`: the
+  fewest blocks (repeats x probes) in a cell. 200 probes read once each are accepted, and the plan
+  says what one repeat cannot show. A genre file of your own needs the key renamed.
+- **A bound the decision never reads is refused** (`decision_inapplicable`): a margin under
+  `superiority` or in a genre that compares nothing, and a primary's `threshold` in one that compares.
+  Each was ignored without a word.
+
+### Fixed
+
+- **A mutant applied again no longer counts as new evidence.** A genre may cap its repeats
+  (`repeats.max`), and `mutation-score` and `mutation-regress` do, at 1 (`repeats_above_max`).
+- The `characterize` example of `ix --skill` used `estimator: max`, which has no interval.
+
 ## 0.13.0 — 2026-12-24
 
 ### Added

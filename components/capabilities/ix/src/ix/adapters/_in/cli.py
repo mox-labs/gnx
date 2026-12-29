@@ -407,7 +407,7 @@ def _print_plan_design(plan: ix.Plan, path: str) -> None:
     for note in footnotes:
         out.print(f"[dim]{escape(note)}[/dim]")
     for note in plan.notes:
-        out.print(f"[dim]The genre's design is {escape(note)}.[/dim]")
+        out.print(f"[dim]{escape(note)}[/dim]")
     next_step = {
         "none": f"ix register {path}",
         "matches": f"ix run {path}",

@@ -296,7 +296,7 @@ probes:
     load_model: open
     rate: "{rate}"
     duration: 60s
-primary: {metric: memory_peak, estimator: max}
+primary: {metric: memory_peak}
 """,
     "regress": """\
 name: proxy-gate
@@ -857,9 +857,10 @@ def _install(version: str, types: Types) -> str:
 
 
 def _fewest(genres: Genres, label: str) -> int:
-    """The fewest repeats the installed ``label`` genre takes: what a pilot of it runs."""
+    """The fewest repeats the installed ``label`` genre takes whatever the number of probes: what
+    a pilot of it runs."""
     genre = genres.get(label)
-    return 1 if genre is None else genre.design.repeats.min
+    return 1 if genre is None else genre.design.repeats.min_blocks
 
 
 def _quick_start(genres: Genres) -> str:
@@ -916,9 +917,9 @@ def _quick_start(genres: Genres) -> str:
             "later step but the dry run calls a model provider, which uses the network and "
             "costs money. `Model calls: at most N` is the bound.",
             "3. `ix run <path> --dry-run`: the same file with `mock` standing in.",
-            f"4. A pilot, `ix run <path> --exploratory --repeats {pilot}` (the fewest `compare` "
-            "takes): the first run to call a model, and no verdict. `ix plan` then states "
-            "`Sensitivity`, the smallest difference the run can show.",
+            f"4. A pilot, `ix run <path> --exploratory --repeats {pilot}` (enough for "
+            "`compare` with any number of probes): the first run to call a model, and no verdict. "
+            "`ix plan` then states `Sensitivity`, the smallest difference the run can show.",
             "5. `ix register <path>`, then `ix run <path>`: the exit code is the verdict.",
             "",
             "### A verdict with no model: a service under load",
@@ -1302,7 +1303,10 @@ def _genre_section(genre: Genre) -> str:
     roles = ", ".join(f"{role.name} ({_count(role.min, role.max)})" for role in genre.roles)
     design = genre.design
     supplied = [
-        f"repeats {design.repeats.default} (at least {design.repeats.min})",
+        f"repeats {design.repeats.default} (at least {design.repeats.min_blocks} blocks, repeats x "
+        "probes, in a cell"
+        + (f"; at most {most} repeat" if (most := design.repeats.max) else "")
+        + ")",
         f"order {design.order}",
         f"estimator {design.estimator}",
     ]
@@ -1912,14 +1916,14 @@ have written it anyway. Two things show more.
    `must_trigger` probe and 1 on every `should_not_trigger` probe, and a metric the stand-in
    cannot give (`cost`) is counted under Failures as a missing sensor reading. None of it
    says anything about the agent: only the pilot does.
-3. **Pilot.** On the real runtime, `ix run <path> --exploratory --repeats N`, N the
-   genre's fewest repeats: the file stays as it will be registered, and the report lists
-   the change under `Changed`. A pilot gives no verdict, and one too small for even every
-   trial passing to show a pass rate's threshold says so under `Best case`: that is its
-   size, not the agent. Read the screen: a probe at `floor` or `ceiling` (every trial
-   failed, or passed) or `noisy` (one subject's readings on it spread over more than 0.35
-   of the range) cannot discriminate; fix or drop those probes. Then `ix plan` again:
-   Sensitivity now rests on how much the primary varied.
+3. **Pilot.** On the real runtime, `ix run <path> --exploratory --repeats N`, N repeats
+   enough for the genre's fewest blocks (repeats x probes): the file stays as it will be
+   registered, and the report lists the change under `Changed`. A pilot gives no verdict,
+   and one too small for even every trial passing to show a pass rate's threshold says so
+   under `Best case`: that is its size, not the agent. Read the screen: a probe at `floor`
+   or `ceiling` (every trial failed, or passed) or `noisy` (one subject's readings on it
+   spread over more than 0.35 of the range) cannot discriminate; fix or drop those probes.
+   Then `ix plan` again: Sensitivity now rests on how much the primary varied.
 4. `ix register`, then `ix run`: the exit code is the verdict. `--repeats` is refused
    here (exit {usage}): a verdict rests on the registered design.
 
@@ -2061,9 +2065,9 @@ prompt that refuses everything cannot win:
    0.5. It calls no model and gives no verdict; it shows whether the graders grade the
    canned replies as you expect. Give one probe a canned reply that should fail, and see
    that it does.
-3. A pilot, `ix run <path> --exploratory --repeats {pilot}` (the fewest `compare` takes): the first
-   run to call a model, and no verdict. `ix plan` again then states `Sensitivity`, the
-   smallest difference the full run can show.
+3. A pilot, `ix run <path> --exploratory --repeats {pilot}` (enough for `compare` with any number
+   of probes): the first run to call a model, and no verdict. `ix plan` again then states
+   `Sensitivity`, the smallest difference the full run can show.
 4. `ix register <path>`, then `ix run <path>`: the exit code is the verdict.
 
 `ix --skill -r agents` has this order in full, with what a pilot's screen of the probes

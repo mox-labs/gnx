@@ -59,7 +59,7 @@ def _genre(name: str = BASE, **changes: Any) -> dict[str, Any]:
         "must_set": ["primary"],
         "comparisons": dict(FORMS),
         "design": {
-            "repeats": {"default": 5, "min": 3},
+            "repeats": {"default": 5, "min_blocks": 3, "max": 5},
             "order": "interleaved",
             "calibration": "none",
             "estimator": "mean",
@@ -107,7 +107,7 @@ class TestGenreRecord:
 
     def test_default_repeats_cannot_be_below_the_minimum(self) -> None:
         data = _genre()
-        data["design"]["repeats"] = {"default": 2, "min": 3}
+        data["design"]["repeats"] = {"default": 2, "min_blocks": 3}
         with pytest.raises(ValidationError, match="below min"):
             Genre.model_validate(data)
 
@@ -332,10 +332,10 @@ class TestExtension:
         assert child.extends == BASE
 
     def test_a_child_restates_one_design_choice_and_keeps_the_rest(self) -> None:
-        found = _genres(_genre(), _child(design={"repeats": {"min": 4}}))
+        found = _genres(_genre(), _child(design={"repeats": {"min_blocks": 4}}))
         child = found.get(CHILD)
         assert child is not None, found.rejected
-        assert (child.design.repeats.min, child.design.repeats.default) == (4, 5)
+        assert (child.design.repeats.min_blocks, child.design.repeats.default) == (4, 5)
         assert child.design.order == "interleaved"
 
     def test_extends_takes_a_short_name_of_a_built_in(self) -> None:
@@ -366,7 +366,8 @@ class TestExtension:
               "comparisons": {"superiority": "{twin} beats {control}"}}, "roles.twin"),
             ({"must_set": []}, "must_set"),
             ({"comparisons": {**FORMS, "bayesian": "{variant} beats {control}"}}, "comparisons"),
-            ({"design": {"repeats": {"default": 5, "min": 2}}}, "design.repeats.min"),
+            ({"design": {"repeats": {"default": 5, "min_blocks": 2}}}, "design.repeats.min_blocks"),
+            ({"design": {"repeats": {"max": 6}}}, "design.repeats.max"),
             ({"design": {"order": "sequential"}}, "design.order"),
             ({"design": {"estimator": "median"}}, "design.estimator"),
             ({"analysis": {"id": "acme.v1.analysis.other", "params": {"correction": "holm"}}},
@@ -516,7 +517,7 @@ def _random_parent(rng: random.Random) -> dict[str, Any]:
         must_set=rng.sample(sorted(MUST_SETTABLE), rng.randint(0, 4)),
         comparisons={name: FORMS[name] for name in names},
         design={
-            "repeats": {"default": minimum + rng.randint(0, 3), "min": minimum},
+            "repeats": {"default": minimum + rng.randint(0, 3), "min_blocks": minimum},
             "order": rng.choice(["interleaved", "sequential"]),
             "calibration": rng.choice(["aa", "none"]),
             "estimator": rng.choice(["mean", "median"]),
@@ -553,9 +554,9 @@ def _tighten(rng: random.Random, parent: dict[str, Any]) -> dict[str, Any]:
         kept = rng.sample(names, rng.randint(1, len(names)))
         child["comparisons"] = {name: FORMS[name] for name in kept}
     if rng.random() < 0.5:
-        minimum = parent["design"]["repeats"]["min"] + rng.randint(0, 2)
+        minimum = parent["design"]["repeats"]["min_blocks"] + rng.randint(0, 2)
         child["design"] = {
-            "repeats": {"min": minimum, "default": minimum + rng.randint(0, 2)},
+            "repeats": {"min_blocks": minimum, "default": minimum + rng.randint(0, 2)},
             "order": "interleaved",
             "calibration": "aa",
         }
@@ -584,9 +585,9 @@ def _loosen(rng: random.Random, parent: dict[str, Any]) -> tuple[dict[str, Any],
     if absent:
         added = {**parent["comparisons"], absent[0]: FORMS[absent[0]]}
         options.append(({"comparisons": added}, "comparisons"))
-    if parent["design"]["repeats"]["min"] > 1:
-        lowered = {"repeats": {"min": parent["design"]["repeats"]["min"] - 1}}
-        options.append(({"design": lowered}, "design.repeats.min"))
+    if parent["design"]["repeats"]["min_blocks"] > 1:
+        lowered = {"repeats": {"min_blocks": parent["design"]["repeats"]["min_blocks"] - 1}}
+        options.append(({"design": lowered}, "design.repeats.min_blocks"))
     if parent["design"]["order"] == "interleaved":
         options.append(({"design": {"order": "sequential"}}, "design.order"))
     if parent["design"]["calibration"] == "aa":
@@ -639,7 +640,7 @@ class TestNarrowingProperty:
             if "design" in tightened and "design" in change:
                 child["design"] = {**tightened["design"], **change["design"]}
                 repeats = child["design"]["repeats"]
-                repeats["default"] = repeats["min"] + 3
+                repeats["default"] = repeats["min_blocks"] + 3
             found = _genres(parent, child)
             assert path in _paths(found), (case, child, found.rejected)
 

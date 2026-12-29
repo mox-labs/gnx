@@ -230,8 +230,17 @@ class TestPlanCounts:
     ) -> None:
         made = _plan(compare_data, vocabulary)
         (note,) = made.notes
-        assert note.startswith("checked by simulation") and "design record" in note
+        assert "checked by simulation" in note and "design record" in note
         assert not any("design record" in value.note for value in made.provenance)
+
+    def test_one_repeat_says_what_it_cannot_show(
+        self, evaluate_data: dict[str, Any], vocabulary: Vocabulary
+    ) -> None:
+        probe = evaluate_data["probes"][0]
+        evaluate_data["probes"] = [{**probe, "id": f"p{i}"} for i in range(20)]
+        assert len(_plan({**evaluate_data, "repeats": 2}, vocabulary).notes) == 1
+        _, said = _plan({**evaluate_data, "repeats": 1}, vocabulary).notes
+        assert "if it were run again" in said and "screens no probe" in said
 
     def test_an_invalid_experiment_is_not_planned(
         self, compare_data: dict[str, Any], write_experiment: Write
@@ -299,7 +308,7 @@ class TestPlanDigest:
             types=vocabulary.types,
         )
         assert _plan(compare_data, moved).digest == before.digest
-        assert _plan(compare_data, moved).notes == ("settled by the canon",)
+        assert _plan(compare_data, moved).notes == ("The genre's design is settled by the canon.",)
 
     def test_a_reworded_note_is_outside_the_plan_digest(
         self, compare_data: dict[str, Any], vocabulary: Vocabulary
@@ -655,7 +664,7 @@ class TestDeviations:
         ix.register(file)
         assert ix.deviations(file).deviations == ()
 
-        gate["design"] = {"repeats": {"default": 12, "min": 5}}
+        gate["design"] = {"repeats": {"default": 12, "min_blocks": 5}}
         genre_file.write_text(yaml.safe_dump(gate))
         moved = ix.deviations(file)
         assert [d.field for d in moved.deviations] == ["design.repeats", "plan_digest"]

@@ -58,7 +58,7 @@ EXAMPLE_DIGESTS = {
 GENRE_EXAMPLE_DIGESTS = {
     "evaluate": "cb1ce6594e0086c1a48670b9b5853b05471c2a72e4f3fe03d2c779e9000ed06b",
     "compare": "9b10f4b5b792db7ecf39f7e40d1db8111babbd4e71fb77188c14e24c5eb88cfd",
-    "characterize": "20583abf3bdbebf4f4c9f19d284df96a577f1e02c07a9ab77fce60982a621d6e",
+    "characterize": "c594e5b46cd0e55d3098c98fd1e85eeb06cd60d67ae6939da56784e7253bfa6b",
     "regress": "2f8998d3bd08649c512ce083e1249cef48bbee06c41f176d33bbe962b05802ce",
     "check": "876b8d21102f6c8ced06d37a512321cb9553156acd9744765994311563d9ff3f",
     "mutation-score": "b86cbee7970fba229666f3e7d9c060547296c96122f46429443fe435586cd32e",

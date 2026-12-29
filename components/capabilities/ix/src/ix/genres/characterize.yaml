@@ -8,7 +8,7 @@ roles:
 factors: required
 must_set: [primary]
 design:
-  repeats: {default: 5, min: 3}
+  repeats: {default: 5, min_blocks: 3}
   order: interleaved
   calibration: none
   estimator: mean

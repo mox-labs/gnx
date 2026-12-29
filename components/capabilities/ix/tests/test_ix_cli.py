@@ -790,7 +790,7 @@ class TestGenresAndTypesCommands:
         assert {"roles", "must_set", "comparisons", "design", "verdict_form", "guidance"} <= set(
             compare
         )
-        assert compare["design"]["repeats"] == {"default": 10, "min": 5}
+        assert compare["design"]["repeats"] == {"default": 10, "min_blocks": 5, "max": None}
 
     def test_the_types_document(self) -> None:
         """What an agent reads before it writes a file: each type's options as a JSON schema,

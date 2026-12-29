@@ -42,6 +42,7 @@ PROBLEM_KINDS: frozenset[str] = frozenset(
         "genre_factors",
         "must_set",
         "repeats_below_min",
+        "repeats_above_max",
         "control_not_applicable",
         "comparison_not_allowed",
         "margin_required",

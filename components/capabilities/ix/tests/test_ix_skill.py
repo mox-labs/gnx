@@ -303,8 +303,17 @@ class TestTheFirstResult:
     def test_the_pilot_it_gives_runs_the_fewest_repeats_compare_takes(self) -> None:
         compare = ix.genres().get("compare")
         assert compare is not None
-        pilot = f"`ix run <path> --exploratory --repeats {compare.design.repeats.min}`"
+        pilot = f"`ix run <path> --exploratory --repeats {compare.design.repeats.min_blocks}`"
         assert pilot in _skill() and pilot in _reference("prompts")
+
+    def test_no_example_decides_or_estimates_by_a_reduction_without_an_interval(self) -> None:
+        """Regression: the ``characterize`` example taught ``estimator: max``, whose every
+        estimate comes with no interval."""
+        for text in EXAMPLES.values():
+            assert (yaml.safe_load(text).get("primary") or {}).get("estimator") not in {
+                "min",
+                "max",
+            }
 
     def test_its_grader_module_grades_the_canned_replies_on_the_mock_runtime(
         self, tmp_path: Path

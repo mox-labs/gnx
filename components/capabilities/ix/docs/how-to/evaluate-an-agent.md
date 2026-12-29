@@ -261,7 +261,8 @@ probes as files in `probes/`.
 
 ## 7. A pilot
 
-On the real runtime, run once without a registration, with the genre's fewest repeats:
+On the real runtime, run once without a registration, with a few repeats (the genre needs 5
+blocks, repeats x probes):
 
 ```bash
 ix run lab/parse-duration --exploratory --repeats 5
