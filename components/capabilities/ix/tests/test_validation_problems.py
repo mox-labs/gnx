@@ -189,6 +189,22 @@ def _repeats_above_max(c: Any, e: Any, v: Vocabulary, write: Write) -> Pairs:
     return _found({**_swept(e), "genre": "mutation-score", "repeats": 5}, v)
 
 
+def _wide(e: dict[str, Any], count: int) -> dict[str, Any]:
+    """The evaluation, claimed of probes like its ``count``."""
+    probes = [{**e["probes"][0], "id": f"p{i}"} for i in range(count)]
+    return {**e, "covers": "probes-like-these", "probes": probes, "repeats": 5}
+
+
+def _probes_below_min(c: Any, e: Any, v: Vocabulary, write: Write) -> Pairs:
+    return _found(_wide(e, 4), v)
+
+
+def _few_probes(c: Any, e: Any, v: Vocabulary, write: Write) -> Pairs:
+    examined = examine(_wide(e, 19), v)
+    assert not examined.problems and not examine(_wide(e, 20), v).warnings
+    return {(p.path, p.kind) for p in examined.warnings}
+
+
 def _swept(e: dict[str, Any]) -> dict[str, Any]:
     return {key: value for key, value in e.items() if key != "threshold"}
 
@@ -474,6 +490,8 @@ CASES: dict[str, tuple[Any, str, str]] = {
     "must_set": (_must_set, "threshold", "must_set"),
     "repeats_below_min": (_repeats_below_min, "repeats", "repeats_below_min"),
     "repeats_above_max": (_repeats_above_max, "repeats", "repeats_above_max"),
+    "probes_below_min": (_probes_below_min, "probes", "probes_below_min"),
+    "few_probes": (_few_probes, "covers", "few_probes"),
     "control_unknown": (_control_unknown, "control", "name_unknown"),
     "control_not_applicable": (_control_not_applicable, "control", "control_not_applicable"),
     "comparison_not_allowed": (_comparison_not_allowed, "comparison", "comparison_not_allowed"),
@@ -1115,6 +1133,22 @@ def test_a_median_needs_six_blocks(compare_data: dict[str, Any], vocabulary: Voc
     assert _problems({**compare_data, "repeats": 6}, vocabulary) == ()
     (problem,) = _problems({**compare_data, "repeats": 5}, vocabulary)
     assert (problem.path, problem.kind, problem.got) == ("repeats", "repeats_below_min", 5)
+
+
+def test_a_claim_about_probes_like_these_counts_probes_and_not_repeats(
+    evaluate_data: dict[str, Any], vocabulary: Vocabulary
+) -> None:
+    wide = {**_wide(evaluate_data, 4), "repeats": 50}
+    (problem,) = _problems(wide, vocabulary)
+    assert problem.got == 4 and "these-probes" in problem.fix
+    assert _problems({**wide, "covers": "these-probes"}, vocabulary) == ()
+
+
+def test_a_check_makes_no_claim_about_probes_like_these(
+    evaluate_data: dict[str, Any], vocabulary: Vocabulary
+) -> None:
+    check = {**_wide(_swept(evaluate_data), 20), "genre": "check"}
+    assert ("covers", "decision_inapplicable") in _found(check, vocabulary)
 
 
 @pytest.mark.parametrize("margin", [5, 1, "100pp"])

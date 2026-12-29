@@ -521,6 +521,8 @@ def register(path: str, amend: bool, reason: str | None, as_json: bool) -> None:
         f"[green]{verb}[/green] {escape(record.experiment)} at {escape(registered.location)}",
         soft_wrap=True,
     )
+    for sentence in record.decides:
+        out.print(f"  {escape(sentence)}", soft_wrap=True, highlight=False)
     out.print(f"  [dim]plan {record.plan_digest[:12]}, probes {record.probes_digest[:12]}[/dim]")
     if registered.outcome == "amended":
         out.print(f"  [dim]reason: {escape(record.amendments[-1].reason)}[/dim]")
@@ -717,10 +719,18 @@ def _stood_in(report: ix.Report) -> bool:
     return report.dry_run or report.simulated != "none"
 
 
+#: What the interval is about, and what the other range is, by what the hypothesis covers.
+_RANGES = {
+    "these-probes": ("these probes", "probes like these"),
+    "probes-like-these": ("probes like these", "these probes"),
+}
+
+
 def _print_findings(report: ix.Report) -> None:
     findings = report.analysis.findings
     if not findings:
         return
+    claimed, unclaimed = _RANGES[report.covers]
     canned = _stood_in(report)
     if canned:
         out.print(
@@ -774,7 +784,7 @@ def _print_findings(report: ix.Report) -> None:
                 facts.append(
                     f"{label} {_number(decision.difference, decision.unit)} "
                     f"{_interval(decision.interval, decision.unit)}"
-                    + (" (95%, unadjusted)" if decision.interval is not None else "")
+                    + (f" (95%, unadjusted, {claimed})" if decision.interval is not None else "")
                 )
             if decision.better and decision.form != "threshold":
                 facts.append(f"{decision.better} is better")
@@ -785,7 +795,10 @@ def _print_findings(report: ix.Report) -> None:
                 facts.append(
                     f"decided at {decision.decided_at:.3g} (allowed {decision.allowed:.3g})"
                 )
-            out.print(f"      [dim]{escape(', '.join(facts))}[/dim]", soft_wrap=True)
+            line = ", ".join(facts)
+            if decision.other is not None:
+                line += f"; {unclaimed}: {_interval(decision.other, decision.unit)}"
+            out.print(f"      [dim]{escape(line)}[/dim]", soft_wrap=True)
             if decision.reason:
                 out.print(f"      [dim]{escape(decision.reason)}[/dim]", soft_wrap=True)
     out.print()
@@ -796,7 +809,8 @@ def _render_estimates(report: ix.Report, title: str, role: str | None = None) ->
     if not rows:
         return
     table = Table(title=title, title_justify="left")
-    for column in ("subject", "role", "cell", "metric", "estimate", "interval", "n"):
+    _, unclaimed = _RANGES[report.covers]
+    for column in ("subject", "role", "cell", "metric", "estimate", "interval", unclaimed, "n"):
         table.add_column(column, overflow="fold")
     for row in rows:
         table.add_row(
@@ -806,6 +820,7 @@ def _render_estimates(report: ix.Report, title: str, role: str | None = None) ->
             escape(f"{row.metric} {row.statistic} ({row.estimator})"),
             escape(f"{_number(row.value)} {row.unit}".strip()),
             escape(_interval(row.interval)),
+            escape(_interval(row.other)),
             str(row.n),
         )
     out.print(table)

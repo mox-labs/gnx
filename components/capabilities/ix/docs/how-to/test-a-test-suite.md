@@ -69,7 +69,7 @@ The run gives an estimate with its interval, never a verdict, and points to the 
 ```
 Verdict:      none: the genre gives estimates only
 …
-│ tests   │ subject │ -    │ killed value (rate) │ 0.8      │ [0.584, 0.9193] │ 20 │
+│ tests   │ subject │ -    │ killed value (rate) │ 0.8      │ [0.584, 0.9193] │ [0.584, 0.9193] │ 20 │
 …
 Next: this genre gives estimates, not a verdict: `ix mutants read <run directory>` names each survivor and the tests to strengthen
 ```

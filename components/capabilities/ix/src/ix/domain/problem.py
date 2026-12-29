@@ -43,6 +43,7 @@ PROBLEM_KINDS: frozenset[str] = frozenset(
         "must_set",
         "repeats_below_min",
         "repeats_above_max",
+        "probes_below_min",
         "control_not_applicable",
         "comparison_not_allowed",
         "margin_required",
@@ -79,6 +80,7 @@ PROBLEM_KINDS: frozenset[str] = frozenset(
         "genre_narrowing",
         # warnings
         "subjects_differ_in",
+        "few_probes",
         "adapter_unbuildable",
         "analysis_unimplemented",
         "genre_rejected",

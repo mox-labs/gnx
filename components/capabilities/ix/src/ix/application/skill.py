@@ -38,6 +38,7 @@ from ix.domain.experiment import ESTIMATORS, STATISTICS, Experiment, Threshold
 from ix.domain.plan import VERDICTS
 from ix.domain.problem import PROBLEM_KINDS
 from ix.domain.types import PORTS, SPECS, EnvironmentSpec, SensorSpec
+from ix.domain.validation import FEW_PROBES
 
 if TYPE_CHECKING:
     from pydantic import BaseModel
@@ -1165,6 +1166,7 @@ comparison: <comparison>            # where the genre compares subjects
 margin: 5%                          # where the comparison needs one
 guardrails:                         # metrics that must also hold: a margin or a threshold
   - {{metric: <metric>, margin: 5%}}
+covers: these-probes                # or probes-like-these; these-probes when left out
 metrics: [<metric>]                 # further metrics to measure and report
 sensors:                            # only to give a sensor options, or to choose between two
   - {{type: <sensor>, <option>: <value>}}
@@ -1204,6 +1206,13 @@ whether it came from the experiment, the genre or ix.
   note and is ignored; at the top of the file a note is a YAML comment.
 - **The hypothesis is rendered** from the genre, the metric and the margin or threshold, so
   the file holds none. The plan prints it as `Decides:`.
+- **What the hypothesis covers.** `covers: these-probes`, the default, claims the probes in the
+  file and nothing past them. `covers: probes-like-these` claims every probe they are a fair
+  sample of. ix cannot check that they are one (ten easy tasks give a wrong wider answer), so
+  say in the `rationale` how they were chosen. Each probe then counts once however often it is
+  repeated, so more probes, not more repeats, narrow the interval; under {FEW_PROBES} probes
+  validate warns (`few_probes`). The report shows both ranges, and the verdict rests on the
+  one claimed.
 - **Metrics come from sensors.** Name a metric; ix selects the one sensor that provides it
   and that the subjects and probes can feed. No sensor: `metric_unprovided`. Two:
   `metric_ambiguous`, settled by listing one under `sensors:`. The plan's `sensors` say who
@@ -1720,7 +1729,8 @@ the margin. Choose the comparison for the claim to be made.
 - **How small a difference a run can show.** Once the experiment has run (an exploratory
   run counts; a dry run does not), `ix plan` states it under `Sensitivity` (`sensitivity` in
   `--json`): the true difference this many repeats shows 4 times in 5. A margin smaller
-  than that will rarely hold; more repeats are the remedy, decided before the run. For a
+  than that will rarely hold; more repeats (more probes, under `covers:
+  probes-like-these`) are the remedy, decided before the run. For a
   pass rate held to a threshold the plan also says when even every trial passing cannot
   show it.
 - **The A/A check.** Where the genre calibrates, the control also runs against itself. If

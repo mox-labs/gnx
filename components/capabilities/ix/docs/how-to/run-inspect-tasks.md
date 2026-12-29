@@ -56,7 +56,7 @@ Verdict:      none: Dry run on mock replies: checks the harness, not the agent
 …
   works-it-out: holds
     primary: inspect_passed value (rate) better than alone: holds
-      difference +100.00pp [+44.49pp, +100.00pp] (95%, unadjusted), higher is better, tango (paired), n 10, decided at 0.00157 (allowed 0.05)
+      difference +100.00pp [+44.49pp, +100.00pp] (95%, unadjusted, these probes), higher is better, tango (paired), n 10, decided at 0.00157 (allowed 0.05)
 ```
 
 A run on `mockllm` measures the harness, so it never gives a verdict. Put a real model in both

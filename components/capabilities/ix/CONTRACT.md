@@ -391,7 +391,8 @@ key by key, never a record's field names.
 
 **Members.** `design_form(design)`: `schema`, `experiment`, `genre`, `roles` (`subject`,
 `role`, `type`), `control`, `primary` (`metric`, `statistic`, `estimator`), `threshold` (`op`,
-`value`, `unit`), `comparison`, `margin` (`value`, `basis`), `guardrails`, `metrics` (`name`,
+`value`, `unit`), `comparison`, `margin` (`value`, `basis`), `guardrails`, `covers` (absent for
+`these-probes`, the default), `metrics` (`name`,
 `unit`, `direction`, `shape`, `judged`, `bounds`, `flag`), `sensors` (`type`, `metrics`,
 `options`, `origin`, `confusion`), `defaults`, `repeats`, `seed`, `trials_in_flight`,
 `order`, `calibration`, `analysis` (`id`, `params`), `verdict_form`, `report`. The plan
@@ -402,6 +403,9 @@ the probe set's digest, the trial count and the schedule's digest.
 out when absent, so it moves no digest of a design that does not use it. Not in the form:
 the hypothesis sentences, the provenance, a metric's description, and whether a metric is
 contended (policy, read where it is used: it fails closed).
+
+Beside the form, a registration's `decides` holds those sentences, for a reader; it is not
+compared.
 
 **Failure behaviour.** A registration whose `plan_digest` differs is a deviation, and the run
 is ungated, its finding an indication. A record under another schema major (`ix.v1.registration`,

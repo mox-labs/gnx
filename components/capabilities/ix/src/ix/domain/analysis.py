@@ -27,6 +27,16 @@ never on the estimate alone. The method follows the measurement
 * ``min`` and ``max`` have no interval ix can stand behind: they are estimated and never
   decide.
 
+**What the claim covers.** The hypothesis is about these probes, or about probes like these
+(:data:`~ix.domain.experiment.Covers`), and the unit of evidence follows. About these probes it is
+the block. About probes like these it is the probe, since repeating one says nothing of another:
+a probe's repeats are combined first (:func:`_units`), and the same methods read one number a
+probe. Two booleans then differ by a share per probe, so their difference gets the t interval,
+unless each probe was read once. The interval of any rate is widened to what the probes not drawn
+could be (:func:`~ix.domain.intervals.unseen`): nothing else sees a probe that fails every time and
+was not drawn. Both ranges are computed; the verdict rests on the claimed one alone, and the A/A
+check, which asks about the run, on blocks.
+
 **The comparison.** With the control ``c`` and a variant ``v``, the *gain* is ``v - c`` turned
 so that positive is better (the metric's direction decides), on the margin's basis: percent
 of the control, percentage points, or the metric's own unit. ``superiority``, which has no
@@ -147,10 +157,10 @@ from ix.domain.run import CALIBRATION, cell_key, turns
 from ix.domain.schema import Record
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Collection, Sequence
+    from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 
     from ix.domain.design import Design
-    from ix.domain.experiment import Guardrail, Margin, MetricRef, Threshold
+    from ix.domain.experiment import Covers, Guardrail, Margin, MetricRef, Threshold
     from ix.domain.genre import AnalysisRef
     from ix.domain.run import Interaction, Reading, Trial
     from ix.domain.types import Metric
@@ -176,6 +186,10 @@ LOPSIDED = 0.10
 #: The method in the words a report prints.
 METHOD: tuple[str, ...] = (
     "Each trial is reduced by the statistic; trials combine by the estimator.",
+    "For a claim about these probes the unit of evidence is the block. For one about probes like "
+    "these it is the probe: its repeats combine first, and the interval of a rate is never "
+    "narrower than what the probes not drawn could be. The range of the claim not made is shown "
+    "where it can be computed, and decides nothing.",
     f"Intervals are {CONFIDENCE:.0%}: Student's t for a mean (of the per-block differences "
     "in a comparison; Fieller's for a relative one), order statistics for a median, a "
     "Wilson score interval for a rate (pooled over trials, the trial as cluster, for a "
@@ -297,6 +311,8 @@ class Estimate(Record):
     #: At :data:`CONFIDENCE`. None when the method has none (too few trials, no spread, a
     #: ``min`` or ``max``).
     interval: Interval | None = None
+    #: The interval for what the hypothesis does not cover: probes like these, or these.
+    other: Interval | None = None
 
 
 class CalibrationCheck(Record):
@@ -348,7 +364,10 @@ class Decision(Record):
     #: At :data:`CONFIDENCE`, unadjusted: Holm's procedure adjusts the level a ``fails``
     #: is allowed, not the interval printed.
     interval: Interval | None = None
-    #: Usable blocks (for a threshold: trials).
+    #: The interval for what the hypothesis does not cover (probes like these, or these). It
+    #: decides nothing.
+    other: Interval | None = None
+    #: Usable blocks (for a threshold: trials); probes, for a claim about probes like these.
     n: int = 0
     #: The smallest two-sided significance level at which this decision would be made. None
     #: when no level makes it.
@@ -641,40 +660,82 @@ def _too_few(n: int, needed: int, what: str = "usable trials") -> str:
     return f"too few {what} ({n}; {needed} needed)"
 
 
-def _own(data: _Data, who: _SubjectInCell, measure: _Measure) -> _Estimated:
+def _units(blocks: Iterable[Block], covers: Covers) -> list[list[Block]]:
+    """The units of evidence for a claim that ``covers`` these probes, a block each, or probes
+    like these, a probe each with all its blocks."""
+    if covers == "these-probes":
+        return [[block] for block in blocks]
+    by_probe: dict[str, list[Block]] = {}
+    for block in blocks:
+        by_probe.setdefault(block[2], []).append(block)
+    return list(by_probe.values())
+
+
+def _named(covers: Covers, what: str) -> str:
+    return what if covers == "these-probes" else "usable probes"
+
+
+def _rate(counted: Sequence[tuple[float, int]], covers: Covers) -> tuple[float, Span, str]:
+    """The rate over units of (events, tries) each, its span and the method's name."""
+    events, tries = [e for e, _ in counted], [t for _, t in counted]
+    value = math.fsum(events) / sum(tries)
+    span = intervals.clustered_rate(events, tries)
+    if covers == "these-probes":
+        return value, span, "clustered wilson"
+    return value, intervals.unseen(span, value, len(tries), 0.0), "clustered wilson by probe"
+
+
+def _tallied(counts: Mapping[Block, tuple[float, int]], unit: Sequence[Block]) -> tuple[float, int]:
+    """(events, tries) over the blocks of one unit."""
+    return math.fsum(counts[block][0] for block in unit), sum(counts[block][1] for block in unit)
+
+
+def _own(data: _Data, who: _SubjectInCell, measure: _Measure, covers: Covers) -> _Estimated:
     """One subject's estimate in one cell, and its interval."""
     name = measure.metric.name
-    if measure.metric.shape == "count":
-        counts = list(data.counts(who, name).values())
-        n = len(counts)
-        if not counts:
+    if measure.rate:
+        counts: Mapping[Block, tuple[float, int]] = (
+            data.counts(who, name)
+            if measure.metric.shape == "count"
+            else {b: (value, 1) for b, value in data.sample(who, name, measure.statistic).items()}
+        )
+        counted = [_tallied(counts, unit) for unit in _units(counts, covers)]
+        n = len(counted)
+        if not counted:
             return _Estimated(0)
-        events, units = [e for e, _ in counts], [u for _, u in counts]
-        value = sum(events) / sum(units)
         if n < MIN_BLOCKS:
-            return _Estimated(n, value, problem=_too_few(n, MIN_BLOCKS))
-        return _Estimated(n, value, intervals.clustered_rate(events, units), "clustered wilson")
+            value = math.fsum(e for e, _ in counted) / sum(t for _, t in counted)
+            what = _named(covers, "usable trials")
+            return _Estimated(n, value, problem=_too_few(n, MIN_BLOCKS, what))
+        if measure.metric.shape == "boolean" and all(tries == 1 for _, tries in counted):
+            passed = math.fsum(e for e, _ in counted)
+            return _Estimated(n, passed / n, intervals.wilson(passed, n), "wilson")
+        return _Estimated(n, *_rate(counted, covers))
 
-    values = list(data.sample(who, name, measure.statistic).values())
-    n = len(values)
-    if not values:
+    sample = data.sample(who, name, measure.statistic)
+    if not sample:
         return _Estimated(0)
-    value = _COMBINE[measure.estimator](values)
-    if measure.metric.shape == "boolean":
-        if n < MIN_BLOCKS:
-            return _Estimated(n, value, problem=_too_few(n, MIN_BLOCKS))
-        return _Estimated(n, value, intervals.wilson(math.fsum(values), n), "wilson")
-    return _numbers(values, measure.estimator, value)
+    return _numbers(_combined(sample, _units(sample, covers), measure), measure, covers)
 
 
-def _numbers(values: list[float], estimator: str, value: float) -> _Estimated:
-    """The interval of a mean or a median of plain numbers."""
-    n = len(values)
+def _combined(
+    values: Mapping[Block, float], units: Sequence[Sequence[Block]], measure: _Measure
+) -> list[float]:
+    """One number a unit: its blocks' numbers, combined as the trials are."""
+    combine = _COMBINE[measure.estimator]
+    return [combine([values[block] for block in unit]) for unit in units]
+
+
+def _numbers(values: list[float], measure: _Measure, covers: Covers) -> _Estimated:
+    """A mean or a median of plain numbers, one a unit, and its interval."""
+    n, estimator = len(values), measure.estimator
+    value = _COMBINE[estimator](values)
     if estimator in ("min", "max"):
         return _Estimated(n, value, problem=_UNDECIDABLE)
     needed = MEDIAN_MIN if estimator == "median" else MIN_BLOCKS
     if n < needed:
-        return _Estimated(n, value, problem=_too_few(n, needed))
+        what = _named(covers, "usable trials")
+        return _Estimated(n, value, problem=_too_few(n, needed, what))
     if min(values) == max(values):
         return _Estimated(n, value, problem=_FLAT)
     if estimator == "median":
@@ -694,7 +755,12 @@ def _basis(measure: _Measure, margin: Margin | None) -> str:
 
 
 def _rate_gap(
-    data: _Data, who: _SubjectInCell, control: _SubjectInCell, measure: _Measure, scale: float
+    data: _Data,
+    who: _SubjectInCell,
+    control: _SubjectInCell,
+    measure: _Measure,
+    scale: float,
+    covers: Covers,
 ) -> _Estimated:
     """The difference of two rates, in the blocks both sides have. Two booleans are read in
     the same blocks, one trial a side, so their difference is the paired one, which only the
@@ -703,33 +769,38 @@ def _rate_gap(
     name = measure.metric.name
     if measure.metric.shape == "boolean":
         a, b = data.sample(who, name, "value"), data.sample(control, name, "value")
-        blocks = sorted(a.keys() & b.keys())
-        n = len(blocks)
+        units = _units(sorted(a.keys() & b.keys()), covers)
+        n = len(units)
         if n < MIN_BLOCKS:
-            return _Estimated(n, problem=_too_few(n, MIN_BLOCKS, "usable blocks"))
-        gained = sum(1 for block in blocks if a[block] > b[block])
-        lost = sum(1 for block in blocks if a[block] < b[block])
-        span = intervals.paired_difference(gained, lost, n).scaled(scale)
-        return _Estimated(n, (gained - lost) / n * scale, span, "tango (paired)")
+            return _Estimated(n, problem=_too_few(n, MIN_BLOCKS, _named(covers, "usable blocks")))
+        gains = [_mean([a[block] - b[block] for block in unit]) for unit in units]
+        value = _mean(gains)
+        if all(len(unit) == 1 for unit in units):
+            span = intervals.paired_difference(gains.count(1), gains.count(-1), n)
+            return _Estimated(n, value * scale, span.scaled(scale), "tango (paired)")
+        flat = min(gains) == max(gains)
+        span = intervals.point(value) if flat else intervals.mean(gains)
+        span = intervals.unseen(span, value, n, -1.0)
+        return _Estimated(n, value * scale, span.scaled(scale), "t by probe (paired)")
 
     ours, theirs = data.counts(who, name), data.counts(control, name)
-    blocks = sorted(ours.keys() & theirs.keys())
-    n = len(blocks)
+    units = _units(sorted(ours.keys() & theirs.keys()), covers)
+    n = len(units)
     if n < MIN_BLOCKS:
-        return _Estimated(n, problem=_too_few(n, MIN_BLOCKS, "usable blocks"))
-
-    def side(counted: dict[Block, tuple[int, int]]) -> tuple[float, Span]:
-        events = [counted[block][0] for block in blocks]
-        units = [counted[block][1] for block in blocks]
-        return sum(events) / sum(units), intervals.clustered_rate(events, units)
-
-    (mine, mine_span), (base, base_span) = side(ours), side(theirs)
+        return _Estimated(n, problem=_too_few(n, MIN_BLOCKS, _named(covers, "usable blocks")))
+    mine, mine_span, method = _rate([_tallied(ours, unit) for unit in units], covers)
+    base, base_span, _ = _rate([_tallied(theirs, unit) for unit in units], covers)
     span = intervals.difference(mine_span, base_span, mine, base).scaled(scale)
-    return _Estimated(n, (mine - base) * scale, span, "newcombe (clustered wilson)")
+    return _Estimated(n, (mine - base) * scale, span, f"newcombe ({method})")
 
 
 def _gap(
-    data: _Data, who: _SubjectInCell, control: _SubjectInCell, measure: _Measure, basis: str
+    data: _Data,
+    who: _SubjectInCell,
+    control: _SubjectInCell,
+    measure: _Measure,
+    basis: str,
+    covers: Covers,
 ) -> _Estimated:
     """The difference between ``who`` and ``control`` on ``basis``: ``who`` minus the
     control, in percent of the control, in percentage points or in the metric's unit."""
@@ -739,30 +810,30 @@ def _gap(
             return _Estimated(
                 0, problem="a rate is compared in percentage points or as a share, not in percent"
             )
-        return _rate_gap(data, who, control, measure, scale)
+        return _rate_gap(data, who, control, measure, scale, covers)
 
     name, statistic = measure.metric.name, measure.statistic
     ours, theirs = data.sample(who, name, statistic), data.sample(control, name, statistic)
     blocks = sorted(ours.keys() & theirs.keys())
-    mine = [ours[block] for block in blocks]
-    base = [theirs[block] for block in blocks]
-    n = len(blocks)
+    units = _units(blocks, covers)
+    n = len(units)
     if measure.estimator in ("min", "max"):
         return _Estimated(n, problem=_UNDECIDABLE)
     needed = MEDIAN_MIN if measure.estimator == "median" else MIN_BLOCKS
     if n < needed:
-        return _Estimated(n, problem=_too_few(n, needed, "usable blocks"))
+        return _Estimated(n, problem=_too_few(n, needed, _named(covers, "usable blocks")))
 
     if basis != "relative":
-        differences = [(a - b) * scale for a, b in zip(mine, base, strict=True)]
-        return _numbers(differences, measure.estimator, _COMBINE[measure.estimator](differences))
+        differences = {block: (ours[block] - theirs[block]) * scale for block in blocks}
+        return _numbers(_combined(differences, units, measure), measure, covers)
     if measure.estimator == "median":
-        if any(b == 0 for b in base):
+        if any(theirs[block] == 0 for block in blocks):
             return _Estimated(n, problem="the control read 0 in a block, so there is no "
                               "relative difference there")  # fmt: skip
-        relative = [(a - b) / abs(b) * 100 for a, b in zip(mine, base, strict=True)]
-        return _numbers(relative, "median", statistics.median(relative))
+        relative = {b: (ours[b] - theirs[b]) / abs(theirs[b]) * 100 for b in blocks}
+        return _numbers(_combined(relative, units, measure), measure, covers)
 
+    mine, base = _combined(ours, units, measure), _combined(theirs, units, measure)
     control_mean = _mean(base)
     if control_mean == 0:
         return _Estimated(n, problem="the control's estimate is 0, so there is no relative "
@@ -776,6 +847,34 @@ def _gap(
 
 
 # --- deciding ----------------------------------------------------------------------------
+
+
+def _ends(found: _Estimated) -> Interval | None:
+    """The interval at :data:`CONFIDENCE`, where there is one."""
+    if found.span is None:
+        return None
+    low, high = found.span(_ALPHA)
+    return Interval(low=low, high=high)
+
+
+def _other_claim(covers: Covers) -> Covers:
+    """The claim a design that makes ``covers`` does not."""
+    return "probes-like-these" if covers == "these-probes" else "these-probes"
+
+
+def _both(
+    data: _Data,
+    sides: Sequence[_SubjectInCell],
+    measure: _Measure,
+    of: Callable[[Covers], _Estimated],
+) -> tuple[_Estimated, Interval | None]:
+    """What ``of`` finds for the claim the design makes, unless too much was lost, and the
+    interval of the one it does not."""
+    claimed = data.design.covers
+    found = _unless_lost(data, sides, measure, of(claimed))
+    if found.span is None:
+        return found, None
+    return found, _ends(of(_other_claim(claimed)))
 
 
 def _unless_lost(
@@ -879,7 +978,7 @@ def _against_threshold(
     data: _Data, who: _SubjectInCell, measure: _Measure, threshold: Threshold
 ) -> Pending:
     metric = measure.metric
-    own = _unless_lost(data, [who], measure, _own(data, who, measure))
+    own, other = _both(data, [who], measure, lambda covers: _own(data, who, measure, covers))
     decision = Decision(
         part=measure.part,
         metric=metric.name,
@@ -891,6 +990,8 @@ def _against_threshold(
         better=metric.direction,
         method=own.method,
         difference=own.value,
+        interval=_ends(own),
+        other=other,
         n=own.n,
     )
     if metric.judged:
@@ -898,11 +999,7 @@ def _against_threshold(
     if own.span is None:
         reason = own.problem or _too_few(own.n, MIN_BLOCKS)
         return Pending(decision.model_copy(update={"reason": reason}), level=math.inf)
-    low, high = own.span(_ALPHA)
-    candidate, level = _nearer(*_threshold_levels(threshold, own.span))
-    return Pending(
-        decision.model_copy(update={"interval": Interval(low=low, high=high)}), candidate, level
-    )
+    return Pending(decision, *_nearer(*_threshold_levels(threshold, own.span)))
 
 
 def _claim(form: Form, control: str, margin: Margin | None) -> str:
@@ -992,19 +1089,25 @@ def _compared(
         return undecided(f"{form} needs a margin and the design has none")
 
     control = _control(data, who.cell)
-    gap = _unless_lost(data, [who, control], measure, _gap(data, who, control, measure, basis))
-    measured: dict[str, object] = {"n": gap.n, "difference": gap.value, "method": gap.method}
+    gap, other = _both(
+        data,
+        [who, control],
+        measure,
+        lambda covers: _gap(data, who, control, measure, basis, covers),
+    )
+    measured: dict[str, object] = {
+        "n": gap.n,
+        "difference": gap.value,
+        "method": gap.method,
+        "interval": _ends(gap),
+        "other": other,
+    }
     if gap.span is None:
         return undecided(gap.problem, **measured)
-    low, high = gap.span(_ALPHA)
     gain = gap.span if metric.direction == "higher" else gap.span.negated()
     limit = margin.value if margin is not None else 0.0
     candidate, level = _nearer(*_comparison_levels(form, limit, gain))
-    return Pending(
-        decision.model_copy(update={**measured, "interval": Interval(low=low, high=high)}),
-        candidate,
-        level,
-    )
+    return Pending(decision.model_copy(update=measured), candidate, level)
 
 
 def _combine_outcomes(
@@ -1034,7 +1137,10 @@ def _check(data: _Data, asked: _Checked, level: float) -> CalibrationCheck:
     measure = asked.measure
     again, first = _control(data, asked.cell, CALIBRATION), _control(data, asked.cell)
     gap = _unless_lost(
-        data, [again, first], measure, _gap(data, again, first, measure, asked.basis)
+        data,
+        [again, first],
+        measure,
+        _gap(data, again, first, measure, asked.basis, "these-probes"),
     )
     check = CalibrationCheck(
         cell=data.cells[asked.cell],
@@ -1135,11 +1241,8 @@ def _estimates(data: _Data) -> tuple[Estimate, ...]:
         for subject, role in turns(design):
             who = _SubjectInCell(subject=subject, role=role, cell=cell)
             for measure in measures.values():
-                own = _own(data, who, measure)
-                interval = None
-                if own.span is not None:
-                    low, high = own.span(_ALPHA)
-                    interval = Interval(low=low, high=high)
+                own = _own(data, who, measure, design.covers)
+                other = _own(data, who, measure, _other_claim(design.covers))
                 found.append(
                     Estimate(
                         subject=subject,
@@ -1151,7 +1254,8 @@ def _estimates(data: _Data) -> tuple[Estimate, ...]:
                         unit=measure.metric.unit,
                         n=own.n,
                         value=own.value,
-                        interval=interval,
+                        interval=_ends(own),
+                        other=_ends(other),
                     )
                 )
     return tuple(found)
@@ -1569,7 +1673,7 @@ class Spread(Record):
     #: The standard deviation of the per-block differences from the control (of the
     #: per-trial numbers, for one subject); the largest over variants and cells.
     sd: float
-    #: The blocks it was measured over.
+    #: The blocks it was measured over (probes, for a claim about probes like these).
     n: int
 
 
@@ -1599,16 +1703,15 @@ def spread(
         if _compares(design):
             theirs = data.sample(_control(data, who.cell), metric.name, statistic)
             blocks = sorted(mine.keys() & theirs.keys())
-            if len(blocks) < 2:
+            if not blocks:
                 continue
             control_mean = _mean([theirs[block] for block in blocks])
             if basis == "relative" and control_mean == 0:
                 continue
             divisor = abs(control_mean) / 100 if basis == "relative" else 1.0
             scale = 100.0 if basis == "points" else 1.0
-            values = [(mine[block] - theirs[block]) * scale / divisor for block in blocks]
-        else:
-            values = list(mine.values())
+            mine = {b: (mine[b] - theirs[b]) * scale / divisor for b in blocks}
+        values = [_mean([mine[b] for b in unit]) for unit in _units(mine, design.covers)]
         if len(values) >= 2:
             found.append((intervals.sd(values), len(values)))
     if not found:

@@ -191,7 +191,7 @@ class TestThePlan:
         made = ix.plan(write_experiment(_check({"command": _python("pass")})))
         assert made.trials.total == 1 and made.verdict_form == "three-way"
         assert made.sensitivity.text.startswith("not applicable: a check observes")
-        assert made.decides == ("exited_ok is true on every trial of api",)
+        assert made.decides == ("exited_ok is true on every trial of api, for these probes",)
 
 
 class TestTheCommand:

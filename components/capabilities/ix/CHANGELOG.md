@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### Added
+
+- **What the claim covers: `covers: these-probes | probes-like-these`.** The hypothesis, the plan,
+  the registration and the report say which. `these-probes`, the default, reads as before.
+  Under `probes-like-these` each probe is one unit of evidence, however often it is repeated
+  (`probes_below_min`; `few_probes` warns under 20). The report shows both ranges, and the verdict
+  rests on the one claimed. No plan digest moves unless `covers: probes-like-these` is written.
+
 ### Changed
 
 - **The floor is on blocks, not repeats.** A genre's `repeats.min` is now `repeats.min_blocks`: the
@@ -14,7 +22,6 @@
   `inconclusive` when fewer than half its planned blocks could be read, or when the harness or a
   sensor lost more of one side's than chance explains. A variant that lost 47 of its 50 trials held
   on the other 3.
-
 - **In a pass rate, a trial the subject failed is one failure**, for every subject, the control too.
   It used to fail the whole finding, and one of the control's left a comparison `inconclusive`. A
   claim within a margin is also read without the blocks the control failed, and both readings must

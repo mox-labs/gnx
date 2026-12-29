@@ -410,7 +410,7 @@ class TestPlanCommand:
         document = _json(result)
         assert list(document) == [
             "schema", "digest", "experiment", "experiment_digest", "genre", "genre_url",
-            "question", "decides", "comparison", "guardrails", "verdict_form", "subjects",
+            "question", "decides", "comparison", "guardrails", "covers", "verdict_form", "subjects",
             "control", "factors", "probes", "calibration", "trials", "schedule_digest", "duration",
             "order", "sensors", "requirements", "registration", "sensitivity", "work",
             "provenance", "unbuildable", "waits", "notes", "overridden", "warnings", "runnable",
@@ -1049,7 +1049,7 @@ class TestExamplesAndLab:
     def test_the_labs_routing_experiment(self) -> None:
         plan = ix.plan(_lab() / "catalog-routing")
         assert plan.genre == "evaluate" and plan.control is None and plan.probes.count == 8
-        assert plan.decides == ("catalog has activated_correctly >= 0.9",)
+        assert plan.decides == ("catalog has activated_correctly >= 0.9, for these probes",)
         assert plan.runnable, plan.unmet
         # 40 trials, every one passing, can show a pass rate above 0.9; 30 could not.
         assert plan.trials.total == 40

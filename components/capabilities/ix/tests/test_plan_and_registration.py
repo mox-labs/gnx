@@ -51,7 +51,9 @@ class TestPlanStatesTheDecision:
         ]
         made = _plan(compare_data, vocabulary)
         assert made.question == "Is streaming no worse than buffered?"
-        assert made.decides == ("streaming is at most 5% worse than buffered on ttfb p99",)
+        assert made.decides == (
+            "streaming is at most 5% worse than buffered on ttfb p99, for these probes",
+        )
         assert made.comparison == "non-inferiority"
         assert made.guardrails == (
             "throughput at most 5% worse than buffered",
@@ -74,13 +76,17 @@ class TestPlanStatesTheDecision:
         }
         del regress["comparison"]
         made = _plan(regress, vocabulary)
-        assert made.decides == ("build25 is at most 5% worse than build20 on latency p50",)
+        assert made.decides == (
+            "build25 is at most 5% worse than build20 on latency p50, for these probes",
+        )
         (margin,) = [value for value in made.provenance if value.path == "margin"]
         assert (margin.value, margin.origin) == ("5%", "experiment")
         assert "the person's decision" in margin.note
         # A margin in the metric's own unit says the unit.
         absolute = _plan({**regress, "margin": 3}, vocabulary)
-        assert absolute.decides == ("build25 is at most 3 ms worse than build20 on latency p50",)
+        assert absolute.decides == (
+            "build25 is at most 3 ms worse than build20 on latency p50, for these probes",
+        )
         shown = CliRunner(env={"COLUMNS": "200"}).invoke(
             main, ["plan", str(write_experiment(regress))]
         )
@@ -119,7 +125,7 @@ class TestPlanStatesTheDecision:
             {**compare_data, "genre": "characterize", "factors": {"n": [1, 2]}}, vocabulary
         )
         assert made.verdict == "none: estimates only"
-        assert made.decides == ("buffered is measured on ttfb p99 across n",)
+        assert made.decides == ("buffered is measured on ttfb p99 across n, for these probes",)
 
     def test_it_states_roles_and_which_subject_is_the_control(
         self, compare_data: dict[str, Any], vocabulary: Vocabulary
@@ -1050,6 +1056,34 @@ class TestTheProbesFolder:
         register_run_path(bare)
         found = {p.kind for p in Root(registry=bare).validate(experiment).problems}
         assert found == {"name_unknown", "metric_unprovided"}  # no adapter is registered
+
+
+class TestWhatTheClaimCovers:
+    def test_the_plan_the_registration_and_the_deviation_say_which(
+        self, evaluate_data: dict[str, Any], write_experiment: Write
+    ) -> None:
+        probe = evaluate_data["probes"][0]
+        evaluate_data["probes"] = [{**probe, "id": f"p{i}"} for i in range(20)]
+        file = write_experiment(evaluate_data)
+        these = ix.register(file).registration
+        assert these.decides == ("catalog has activated_correctly >= 0.9, for these probes",)
+        assert "covers" not in these.design
+
+        write_experiment({**evaluate_data, "covers": "probes-like-these"})
+        made = ix.plan(file)
+        assert made.covers == "probes-like-these"
+        assert made.decides == (
+            "catalog has activated_correctly >= 0.9, for probes like these",
+        )  # fmt: skip
+        # A perfect score on 20 probes shows no more than 0.84, however often each is repeated.
+        assert "with 20 probes" in made.sensitivity.text
+        assert "it takes 35 probes" in made.sensitivity.text
+        (moved, *_) = ix.deviations(file).deviations
+        assert moved.text() == "design.covers: registered these-probes, now probes-like-these"
+        amended = ix.register(file, amend="the claim is wider").registration
+        assert amended.design["covers"] == "probes-like-these"
+        printed = CliRunner().invoke(main, ["register", str(file)]).stdout
+        assert "for probes like these" in printed
 
 
 class TestSensitivity:

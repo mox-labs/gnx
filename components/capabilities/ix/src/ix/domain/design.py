@@ -39,6 +39,7 @@ from ix.domain.config import (
 )
 from ix.domain.experiment import (
     STATISTICS,
+    Covers,
     Guardrail,
     Level,
     Margin,
@@ -140,6 +141,7 @@ class Design(Record):
     comparison: str | None = None
     margin: Margin | None = None
     guardrails: tuple[Guardrail, ...] = ()
+    covers: Covers = "these-probes"
     #: The declaration of every metric the experiment names, from the sensor providing it.
     metrics: tuple[Metric, ...] = ()
     sensors: tuple[SelectedSensor, ...] = ()
@@ -165,6 +167,11 @@ class Design(Record):
 
     def metric(self, name: str) -> Metric | None:
         return next((metric for metric in self.metrics if metric.name == name), None)
+
+    def units(self, probes: int) -> int:
+        """The units of evidence a cell of ``probes`` probes gives the claim: a block each, or a
+        probe each where the claim covers probes like these."""
+        return self.repeats * probes if self.covers == "these-probes" else probes
 
     def options(self, entry: str, written: Mapping[str, Any]) -> dict[str, Any]:
         """The options of the entry keyed ``entry`` as a run carries it out: ``written``,
@@ -780,8 +787,13 @@ def _hypotheses(experiment: Experiment, genre: Genre, design: Design) -> tuple[s
             values[CONTROL] = design.control
         if other and player:
             values[other] = player
-        sentences.append(form.format_map(_Blank(values)))
+        sentences.append(f"{form.format_map(_Blank(values))}, for {covers_text(design.covers)}")
     return tuple(sentences)
+
+
+def covers_text(covers: Covers) -> str:
+    """``these probes`` or ``probes like these``."""
+    return covers.replace("-", " ")
 
 
 def _margin_text(margin: Margin, metric: Metric | None) -> str:
@@ -926,6 +938,14 @@ def _settings(experiment: Experiment, genre: Genre, control: str | None) -> _Set
     sourced.append(_from("genre", path="order", value=genre.design.order))
     sourced.append(_from("genre", path="calibration", value=genre.design.calibration))
 
+    if "covers" in experiment.model_fields_set:
+        fair = experiment.covers == "probes-like-these"
+        note = "it rests on the probes being a fair sample, which ix cannot check" if fair else ""
+        sourced.append(_from("experiment", path="covers", value=experiment.covers, note=note))
+    else:
+        note = "covers: probes-like-these claims more, and counts each probe once"
+        sourced.append(_from("ix", path="covers", value=experiment.covers, note=note))
+
     comparison = experiment.comparison
     if comparison is not None:
         sourced.append(_from("experiment", path="comparison", value=comparison))
@@ -1011,6 +1031,7 @@ def resolve(
         comparison=settings.comparison,
         margin=experiment.margin,
         guardrails=tuple(guardrails),
+        covers=experiment.covers,
         metrics=tuple(instruments.metrics.values()),
         sensors=instruments.sensors,
         repeats=settings.repeats,

@@ -10,14 +10,14 @@ from __future__ import annotations
 import math
 import statistics
 import time
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, ClassVar
 
 import pytest
 
 from ix.application.experiments import examine
 from ix.domain import analysis as stats
 from ix.domain import intervals
-from ix.domain.analysis import Analysis, analyze
+from ix.domain.analysis import Analysis, Decision, analyze
 from ix.domain.errors import ConfigError
 from ix.domain.genre import AnalysisRef
 from ix.domain.run import Failure, Interaction, Reading, Trial, schedule
@@ -522,10 +522,11 @@ class TestTooMuchLost:
 def _passes(
     evaluate_data: dict[str, Any], vocabulary: Vocabulary, rows: dict[str, str], **changes: Any
 ) -> Analysis:
-    """A pass rate read once a probe: a letter a probe for each role, ``p`` passed, ``f`` failed,
+    """A pass rate, a letter a trial for each role, probe by probe: ``p`` passed, ``f`` failed,
     ``c`` the subject crashed, ``x`` the harness lost it. The A/A turn repeats the control's."""
     data = {**evaluate_data, "repeats": 1, **changes}
-    probe, n = data["probes"][0], len(next(iter(rows.values())))
+    repeats = data["repeats"]
+    probe, n = data["probes"][0], len(next(iter(rows.values()))) // repeats
     data["probes"] = [{**probe, "id": f"p{i:03}"} for i in range(n)]
     if "control" in rows:
         agent = data["subjects"]["catalog"]
@@ -533,7 +534,8 @@ def _passes(
         del data["threshold"]
     tables = Tables(data, vocabulary)
     for trial in tables.trials:
-        said = rows.get(trial.role, rows.get("control", ""))[int(trial.probe[1:])]
+        row = rows.get(trial.role, rows.get("control", ""))
+        said = row[int(trial.probe[1:]) * repeats + trial.repeat - 1]
         of = {"seq": trial.seq, "subject": trial.subject, "role": trial.role}
         owner = {"c": "subject", "x": "harness"}.get(said)
         failure = Failure.model_validate({"owner": owner, "reason": "test"}) if owner else None
@@ -632,6 +634,93 @@ class TestACrashInAPassRate:
         assert found.outcome == "fails"
         assert found.findings[0].reason == "the subject failed 1 of 40 trial(s)"
         assert found.estimates[0].n == 39
+
+
+class TestWhatTheClaimCovers:
+    """A claim about probes like these counts a probe once, however often it is repeated."""
+
+    _LIKE_THESE: ClassVar[dict[str, Any]] = {"covers": "probes-like-these", "repeats": 5}
+
+    def test_decides_on_its_own_range_and_shows_the_other(
+        self, evaluate_data: dict[str, Any], vocabulary: Vocabulary
+    ) -> None:
+        """Eight probes always pass and two never do: 40 of 50, and 8 of 10."""
+        rows = {"subject": "p" * 40 + "f" * 10}
+        bar = {"op": ">=", "value": 0.6}
+        these = _passes(evaluate_data, vocabulary, rows, repeats=5, threshold=bar)
+        like = _passes(evaluate_data, vocabulary, rows, threshold=bar, **self._LIKE_THESE)
+        assert (these.outcome, like.outcome) == ("holds", "inconclusive")
+        ((narrow,), (wide,)) = these.findings[0].decisions, like.findings[0].decisions
+        assert narrow.difference == wide.difference == 0.8
+        assert (narrow.n, wide.n) == (50, 10)
+        assert (narrow.interval, narrow.other) == (wide.other, wide.interval)
+        assert wide.interval is not None and wide.interval.low < 0.5
+        assert like.estimates[0].interval == wide.interval
+
+    def test_read_once_each_the_two_ranges_are_one(
+        self, evaluate_data: dict[str, Any], vocabulary: Vocabulary
+    ) -> None:
+        found = _passes(evaluate_data, vocabulary, {"subject": "p" * 30 + "f" * 10})
+        (decision,) = found.findings[0].decisions
+        assert decision.interval == decision.other
+
+    def test_a_perfect_score_says_what_so_many_probes_can(
+        self, evaluate_data: dict[str, Any], vocabulary: Vocabulary
+    ) -> None:
+        """40 of 40 over eight probes is evidence of eight."""
+        found = _passes(evaluate_data, vocabulary, {"subject": "p" * 40}, **self._LIKE_THESE)
+        interval = found.findings[0].decisions[0].interval
+        assert interval is not None
+        assert interval.low == pytest.approx(intervals.wilson(8, 8)(0.05)[0])
+
+    def test_no_difference_on_ten_probes_still_leaves_a_range(
+        self, evaluate_data: dict[str, Any], vocabulary: Vocabulary
+    ) -> None:
+        rows = {"control": "ppppf" * 10, "variant": "ppppf" * 10}
+        asked = {"genre": "regress", "margin": "10pp"}
+        these = _passes(evaluate_data, vocabulary, rows, repeats=5, **asked)
+        like = _passes(evaluate_data, vocabulary, rows, **asked, **self._LIKE_THESE)
+        assert (these.outcome, like.outcome) == ("holds", "inconclusive")
+        interval = like.findings[0].decisions[0].interval
+        assert interval is not None
+        assert (interval.low, interval.high) == pytest.approx((-27.75, 27.75), abs=0.01)
+
+    def test_a_number_is_combined_by_probe_first(
+        self, compare_data: dict[str, Any], vocabulary: Vocabulary
+    ) -> None:
+        """The variant is 30 slower on one probe of five and the same on the rest: a loss on
+        these, and no evidence of one on others."""
+        probe = compare_data["probes"][0]
+        compare_data["probes"] = [{**probe, "id": f"p{i}"} for i in range(5)]
+        compare_data |= {"margin": 1, "repeats": 10}
+
+        def found(covers: str) -> Decision:
+            tables = Tables({**compare_data, "covers": covers}, vocabulary)
+            tables.measure({"buffered": 100.0, "streaming": 100.0})
+            slow = {t.seq for t in tables.trials if t.probe == "p0" and t.role == "variant"}
+            tables.readings = [
+                r.model_copy(update={"statistics": {k: v + 30 for k, v in r.statistics.items()}})
+                if r.seq in slow
+                else r
+                for r in tables.readings
+            ]
+            return tables.analyze().findings[0].decisions[0]
+
+        these, like = found("these-probes"), found("probes-like-these")
+        assert (these.outcome, like.outcome) == ("fails", "inconclusive")
+        assert (these.n, like.n) == (50, 5)
+        assert like.difference == pytest.approx(these.difference) and like.other == these.interval
+
+    @pytest.mark.parametrize("value", [0.4, 0.9, 1.0])
+    @pytest.mark.parametrize("bound", [-0.5, 0.1, 0.3, 0.6, 0.85])
+    def test_a_level_is_the_least_at_which_the_interval_excludes_the_bound(
+        self, value: float, bound: float
+    ) -> None:
+        span = intervals.unseen(intervals.point(value), value, 12, -1.0)
+        level = min(span.above(bound), span.below(bound))
+        for alpha in (level * 0.99, min(1.0, level * 1.01)):
+            low, high = span(alpha)
+            assert (bound < low or bound > high) == (alpha > level)
 
 
 class TestGuardrailsAndCorrection:

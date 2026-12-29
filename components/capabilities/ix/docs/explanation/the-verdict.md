@@ -53,17 +53,16 @@ every verdict.
    seven to one): a build whose slow trials time out in the tool looks fast on those left. The
    reason says who lost how many. It is per decision, so a guardrail that was read still fails.
    Half and one in ten are conventions. In a run of a few blocks the second rule sees little.
-7. **A trial the subject failed** (it exited, it ran past its time) counts against it. Where every
-   deciding metric is a pass rate, it is one failure in the rate, for every subject, the control
-   too: 39 passes and a crash are 39 of 40, and a crash the variant no longer has is a gain. A
-   block both sides fail reads as agreement, which would help a claim of "no worse" or "the same".
-   So when the control failed a trial, such a claim is read twice, with those blocks counted and
-   left out, and is decided only if both readings decide it the same way. Where a number or a count decides
-   there is no value to give a failed trial: one fails the cell, and one of the control's makes it
-   inconclusive, whatever the variant did. The finding says how many there were. A model-judged
-   metric never decides. ix's analyses take no parameters: a genre that gives one is warned
-   about (`analysis_unimplemented`) and refused by `ix run`.
-
+7. **A trial the subject failed** (it exited, it ran past its time) counts against it. Where
+   every deciding metric is a pass rate, it is one failure in the rate, for every subject, the
+   control too: 39 passes and a crash are 39 of 40, and a crash the variant no longer has is a
+   gain. A block both sides fail reads as agreement, which would help a claim of "no worse" or
+   "the same". So when the control failed a trial, such a claim is read twice, with those blocks
+   counted and left out, and is decided only if both readings decide it the same way. Where a
+   number or a count decides there is no value to give a failed trial: one fails the cell, and
+   one of the control's makes it inconclusive, whatever the variant did. The finding says how
+   many there were. A model-judged metric never decides. ix's analyses take no parameters: a
+   genre that gives one is warned about (`analysis_unimplemented`) and refused by `ix run`.
 8. **A search is read another way.** `fuzz` estimates nothing over the inputs a tool tried: it
    picks each from what the earlier ones did, so they are not independent draws. Campaigns from
    different seeds that share nothing are. One input that broke the property twice falsifies. After
@@ -73,7 +72,36 @@ every verdict.
    carry it, that campaigns are independent and that each has the same chance; where ix can see
    that they share something, it gives no limit.
 
-What the simulations show, on normal data, at the genres' minimum of 5 blocks and their
+## These probes, or probes like these
+
+An experiment says which its hypothesis is about, with `covers`. `these-probes`, the default,
+claims the probes in it and nothing past them: the block is the unit of evidence, as above.
+`probes-like-these` claims every probe these are a fair sample of. Repeating a task ten times
+says a great deal about that task and nothing about the next one, so the probe is the unit: its
+repeats are combined into one number, and the methods above read one number a probe. Two booleans
+then differ by a share per probe, so their difference gets the t interval, or Tango's where each
+probe was read once.
+
+One thing no spread shows is a kind of probe that was not drawn: ten tasks that all pass say
+little of the one task in twenty that never does. So the interval of a rate, or of a difference
+of two, is never narrower than that leaves open: with `m` probes, a share `z² / (m + z²)` of all
+such probes (28% at 10, 16% at 20, 7% at 50) may do as badly, or as well, as can be. For a score
+that is perfect this is Wilson's interval over the probes.
+
+The report shows both ranges: 40 passes in 50, eight tasks of ten that always pass and two that
+never do, is [0.67, 0.89] for these probes and [0.43, 0.96] for probes like these. The verdict
+rests on the one claimed. The A/A check asks about the run, so it always reads blocks. ix cannot
+check that the probes are a fair sample, and warns under 20 probes (`few_probes`), a convention.
+
+In simulations of agents whose tasks differ (1,500 runs each: tasks of varying difficulty, tasks
+that always fail, changes that break some tasks only; 5 to 50 probes, 5 to 20 repeats), the 95%
+interval by probe missed the truth in at most 5.7% of runs. The interval by block, read as a claim
+about such tasks, missed it in up to 99%. The price is width: where nothing differs between tasks
+the interval by probe almost never misses, so a small margin needs many probes.
+
+## What the simulations show
+
+On normal data, at the genres' minimum of 5 blocks and their
 default of 10 (10,000 runs each): the 95% interval of a difference covers 94.7% of the
 time at both; a variant worse by exactly the margin holds 2.5% of the time (nominal 2.5%);
 a mean exactly on a threshold holds 2.4% and 2.8%; a stable environment fails the A/A check
@@ -95,8 +123,7 @@ passing cannot show it (30 trials can never show a rate above 0.9; 35 can).
 Known limits: fewer than 3 usable blocks on a side decide nothing (6 for a median); every
 trial reading the same number (on both sides, in a comparison) decides nothing; a one-sample t interval under-covers on
 strongly skewed per-trial numbers (a median is the remedy); a relative difference has no
-bounded interval when the control's mean is not distinguishable from zero; a difference of
-two rates does not use the pairing, so it is wider than it might be; a rate whose rare
+bounded interval when the control's mean is not distinguishable from zero; a rate whose rare
 events come in bursts concentrated in a few trials is under-covered, and on its threshold
 holds up to 3.9% of the time where 2.5% is stated; Wilson's one-sided
 error oscillates with the number of trials, up to 3.9% where 2.5% is stated; the A/A check

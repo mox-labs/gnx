@@ -6,7 +6,7 @@ What `ix register` freezes, what `ix run` does trial by trial, how to follow a l
 
 `ix register` writes `<file-stem>.registration.json` beside the experiment. It stores the
 design as resolved, what the file sets, what the genre supplies and what each type defaults
-(comparison, margin, threshold, guardrails, control, repeats, seed, order, calibration,
+(what it covers, comparison, margin, threshold, guardrails, control, repeats, seed, order, calibration,
 estimators, the analysis and its parameters, the sensors, the defaults by entry), in a
 declared form of its own, `ix.v2.registered-design`, with the digests of the probe set, the
 experiment and the plan. The plan's digest is computed over that same form, built key by

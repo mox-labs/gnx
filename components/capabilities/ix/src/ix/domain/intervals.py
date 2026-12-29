@@ -35,6 +35,7 @@ The methods, and why each:
   intervals (Newcombe 1998, method 10; generalised as the method of variance estimates
   recovery by Zou and Donner 2008). It is used for two pooled counts, whose units do not
   pair.
+* :func:`unseen`: any of the above for a rate, widened to what the probes not drawn could be.
 * :func:`clean_limit`: the upper confidence limit on a chance after nothing was seen in ``n``
   tries, one-sided: the exact (Clopper-Pearson) limit at 0 of ``n``.
 """
@@ -263,6 +264,45 @@ class Span:
         )
 
 
+def point(value: float) -> Span:
+    """The span of a value read the same every time, which alone bounds nothing."""
+    return Span(
+        lambda alpha: (value, value),
+        lambda bound: 0.0 if value > bound else math.inf,
+        lambda bound: 0.0 if value < bound else math.inf,
+    )
+
+
+def unseen(span: Span, value: float, units: int, least: float) -> Span:
+    """``span``, of a mean ``value`` between ``least`` and 1 over ``units`` drawn at random, never
+    narrower than the units not drawn allow.
+
+    The spread of the units drawn says nothing of a kind that was not among them: eight probes
+    that all pass leave 95% confidence only that some 68% of such probes would. That share is the
+    low end of :func:`wilson` at ``units`` of ``units``. The rest may read ``least``, or 1, so the
+    ends lie at least as far out as such a mixture's mean. At a perfect score this is Wilson's
+    interval over the units; where nothing differs, Tango's."""
+    all_alike = wilson(units, units)
+
+    def at(alpha: float) -> Ends:
+        low, high = span(alpha)
+        share = all_alike(alpha)[0]
+        floor, ceiling = least + (value - least) * share, 1 - (1 - value) * share
+        return max(least, min(low, floor)), min(1.0, max(high, ceiling))
+
+    def above(bound: float) -> float:
+        if not least <= bound < value:
+            return span.above(bound)
+        return max(span.above(bound), all_alike.above((bound - least) / (value - least)))
+
+    def below(bound: float) -> float:
+        if not value < bound <= 1:
+            return span.below(bound)
+        return max(span.below(bound), all_alike.above((1 - bound) / (1 - value)))
+
+    return Span(at, above, below)
+
+
 def _p_two_sided(statistic: float, df: float | None) -> float:
     """The two-sided level at which ``|statistic|`` is the critical value: t with ``df``
     degrees of freedom, or normal when ``df`` is None."""
@@ -383,7 +423,7 @@ class Pooled:
     df: int
 
 
-def pool(events: Sequence[int], units: Sequence[int]) -> Pooled:
+def pool(events: Sequence[float], units: Sequence[int]) -> Pooled:
     """Pool per-trial counts: the ratio estimate and its variance with the trial as the
     cluster (the linearised ratio variance, ``n / (n - 1)`` corrected)."""
     trials, total = len(units), sum(units)
@@ -395,7 +435,7 @@ def pool(events: Sequence[int], units: Sequence[int]) -> Pooled:
     return Pooled(rate=rate, units=total, effective=effective, df=trials - 1)
 
 
-def clustered_rate(events: Sequence[int], units: Sequence[int]) -> Span:
+def clustered_rate(events: Sequence[float], units: Sequence[int]) -> Span:
     """The Wilson interval of a pooled rate at Korn and Graubard's (1998) effective sample
     size adjusted for the trials' degrees of freedom, ``n_eff * (z / t_df)^2``, truncated at
     the units counted, as they recommend where the design effect is known to be at least

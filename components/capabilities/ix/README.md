@@ -66,7 +66,7 @@ many model calls it may start:
 ```
 harness-integrity  evaluate (ix.v1.genre.evaluate)  plan 2d65f52d17bd
 Question:     Do the function-test and outcome sensors grade answers of known worth as they should?
-Decides:      canned has tests_passed >= 0.5
+Decides:      canned has tests_passed >= 0.5, for these probes
 Verdict:      holds / fails / inconclusive
 ...
 Trials:       1 subject x 1 cell x 4 probes x 5 repeats = 20
@@ -89,10 +89,10 @@ Run:          completed; 20 of 20 carried out
 Findings on mock replies (the harness, not the agent: hold each estimate to the grade its canned reply should get)
   canned: fails
     primary: tests_passed value (rate) >= 0.5: fails
-      estimate 0.25 [0.1119, 0.4687] (95%, unadjusted), wilson, n 20, decided at 0.0253 (allowed 0.05)
+      estimate 0.25 [0.1119, 0.4687] (95%, unadjusted, these probes), wilson, n 20, decided at 0.0253 (allowed 0.05); probes like these: [0.01643, 0.8693]
 …
-│ canned  │ subject │ -    │ tests_passed value (rate)    │ 0.25         │ [0.1119, 0.4687] │ 20 │
-│ canned  │ subject │ -    │ tests_score value (mean)     │ 0.375 ratio  │ [0.1759, 0.5741] │ 20 │
+│ canned  │ subject │ -    │ tests_passed value (rate)    │ 0.25         │ [0.1119, 0.4687] │ [0.01643, 0.8693] │ 20 │
+│ canned  │ subject │ -    │ tests_score value (mean)     │ 0.375 ratio  │ [0.1759, 0.5741] │ [-0.3867, 1.137]  │ 20 │
 …
 Exit 0 (ok): done; ...
 Next: this checked the harness on canned replies: if each estimate is the grade its reply should get, ...
@@ -107,12 +107,12 @@ is what a dry run is for: checking the grading before a model is paid for.
 
 | Line | What it says |
 |---|---|
-| `Decides` | the claim, in the experiment's words |
+| `Decides` | the claim, in the experiment's words, and whether it covers these probes or probes like these (`covers`) |
 | `Verdict` | `holds`, `fails` or `inconclusive`; for a search, `falsified`, `not falsified` or `inconclusive`; or `none` and why (a dry run, an exploratory run, a genre that gives estimates) |
 | `Shows` | what the evidence shows in plain words, in the direction it points |
-| `Findings` | each decision: the estimate or difference, its 95% interval, the method, `n`, and the level it was decided at |
+| `Findings` | each decision: the estimate or difference, its 95% interval for the claim, the range for the claim not made, the method, `n`, and the level it was decided at |
 | `Estimates`, `Calibration` | every metric per subject; the control compared with itself, as a check that the machine held still |
-| `Failures` | trials that failed, by whose: the subject's counts against it, the harness's is missing data |
+| `Failures` | trials that failed, by whose: the subject's counts against it, the harness's is missing data, and too much of that decides nothing |
 | `Warrant` | what the verdict rests on, and what weakens it |
 | `Record` | the run's directory: every trial, reading and model session, one JSON line each |
 | `Exit`, `Next` | the exit code, what it means, and what to do next for this run |
