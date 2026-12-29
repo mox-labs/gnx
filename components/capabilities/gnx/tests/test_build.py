@@ -5,6 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from gnx.adapters._out.projection import build_plugin
+from gnx.domain.plugins import Defaults, Plugin
 
 
 def _skill(root: Path, slug: str) -> None:
@@ -21,11 +22,9 @@ def test_a_skills_manifest_and_overview_stay_out_of_its_plugin(tmp_path: Path) -
     out = tmp_path / "plugins"
     out.mkdir()
 
-    entry, problems = build_plugin(
-        tmp_path, {"name": "demo", "version": "0.1.0", "skills": ["demo"]}, {}, out
-    )
+    plugin = Plugin(name="demo", version="0.1.0", description="A demo.", skills=("demo",))
+    entry = build_plugin(tmp_path, plugin, Defaults(), out)
 
-    assert problems == []
     assert entry["name"] == "demo"
     shipped = out / "demo" / "skills" / "demo"
     assert (shipped / "SKILL.md").exists()

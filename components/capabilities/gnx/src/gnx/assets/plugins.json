@@ -1,0 +1,64 @@
+{
+  "schema": "gnx.v1.plugins",
+  "marketplace": "gnx",
+  "source": "mox-labs/gnx",
+  "distribution": "gnx-sdk",
+  "plugins": [
+    {
+      "name": "intent-hardening",
+      "version": "0.1.0",
+      "description": "Intent is not extracted from an utterance \u2014 it is hardened through structured discourse. Turn a fuzzy ask into something the catalog can act on.",
+      "category": "foundation",
+      "keywords": [
+        "intent",
+        "discourse",
+        "requirements",
+        "gnx"
+      ],
+      "skills": [
+        "intent-hardening"
+      ]
+    },
+    {
+      "name": "rational-inquiry",
+      "version": "0.1.0",
+      "description": "Inference-validity discipline \u2014 the fallacy and defeat gate. Test whether a \"therefore\" actually holds.",
+      "category": "foundation",
+      "keywords": [
+        "inference",
+        "logic",
+        "fallacy",
+        "validity",
+        "gnx"
+      ],
+      "skills": [
+        "rational-inquiry"
+      ]
+    },
+    {
+      "name": "recon",
+      "version": "0.22.0",
+      "description": "Heterogeneous sources in, structured data out. Fetch from APIs, CLIs, and web pages; reshape to uniform JSONL queryable with SQL.",
+      "category": "research",
+      "keywords": [
+        "collection",
+        "scraping",
+        "apis",
+        "duckdb",
+        "jsonl"
+      ],
+      "external_skills": [
+        {
+          "name": "recon",
+          "path": "components/capabilities/recon/src/recon/assets/skills/recon"
+        }
+      ],
+      "needs": [
+        {
+          "command": "recon",
+          "version": ">=0.1"
+        }
+      ]
+    }
+  ]
+}

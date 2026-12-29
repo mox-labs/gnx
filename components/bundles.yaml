@@ -9,6 +9,11 @@
 # Components own nothing about their projection. A component can appear in more than one
 # bundle; nothing here writes back into components/.
 #
+# Each entry is `gnx.domain.plugins.Plugin`: an unknown key, component, plugin or command fails
+# `gnx build`. `requires` names other plugins here, which Claude Code installs with this one.
+# `needs` names the programs the plugin's text calls, which `gnx plugin check` looks for on a
+# person's machine.
+#
 # Capabilities (hardline, matrix, ix, recon, dao, gnx) are Python packages, not Claude Code shapes:
 # they are reached over a transport, and the protocol-location question is unresolved
 # (MF7). So a Capability's *runnable* does not project. Its *semantic surface* can, when it
@@ -26,6 +31,8 @@
 
 marketplace:
   name: gnx
+  # Where `gnx plugin install` has Claude Code install from.
+  source: mox-labs/gnx
   owner:
     name: Mox Labs
     email: mox.rnd@gmail.com
@@ -76,3 +83,9 @@ plugins:
     external_skills:
       - name: recon
         path: components/capabilities/recon/src/recon/assets/skills/recon
+    # `version` is a range of gnx-sdk, the distribution recon is released in. No upper bound: a
+    # release that breaks what the skill says is met by a new version of the plugin. The
+    # `documents` extra is not a need, since the skill works without it and says when it is wanted.
+    needs:
+      - command: recon
+        version: ">=0.1"

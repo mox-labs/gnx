@@ -28,7 +28,7 @@ EXIT_MEANINGS: dict[str, str] = {
     "unknown": "a failure gnx did not classify, or a defect in a command an installed "
     "distribution declares",
     "usage": "a bad command, flag or argument",
-    "config": "components/bundles.yaml is missing or declares no plugins",
+    "config": "components/bundles.yaml is missing, or declares what gnx cannot project",
     "conflict": "two or more installed distributions declare one command name",
     "unloadable": "an installed distribution declares a command that does not import",
     "interrupted": "Ctrl-C before the command finished",
@@ -38,8 +38,8 @@ EXIT_NEXT: dict[str, str] = {
     "ok": "go on",
     "unknown": "report it as a bug to the distribution the error names, with the command",
     "usage": "correct the command; `gnx --help` lists the commands",
-    "config": "run gnx from the root of a repository whose components/bundles.yaml "
-    "declares its plugins",
+    "config": "correct each problem the error lists, or run gnx from the root of a repository "
+    "that has components/bundles.yaml",
     "conflict": "uninstall all but one of the distributions the error names, or run the "
     "command by its own executable",
     "unloadable": "reinstall the distribution the error names, or report it to its "

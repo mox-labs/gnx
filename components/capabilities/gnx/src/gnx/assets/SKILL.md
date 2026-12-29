@@ -77,6 +77,22 @@ Install it as a tool, as above. Adding it to a project's own environment (`uv ad
 is for using the tools as Python libraries, and it cannot share an environment with the
 unrelated PyPI projects named `matrix`, `ix`, `recon`, `hardline`, `dao` or `gnx`.
 
+## Claude Code plugins
+
+```bash
+gnx plugin list                # the plugins in the catalog, and the programs each needs
+gnx plugin install <name>      # Claude Code's own installer, then the check below
+gnx plugin check               # every installed one: are its programs on the path?
+```
+
+A plugin adds skills or agents to the person's Claude Code, in every project unless `--scope`
+says `project` or `local`, so ask before you install one. It is text: a program its skill calls
+is a separate install. `check` finds out, and its `fix` is the one command that installs what is
+missing. Ask before you run that too. A new plugin is there from the next Claude Code session.
+
+`uvx gnx-sdk plugin check` works with nothing installed, and does not count the tools uv fetched
+for that run, since a skill will not find them later.
+
 ## Then read one guide
 
 ```bash
@@ -106,8 +122,11 @@ code is the tool's, and its guide says what it means.
 | 1 | unknown | report it with the command: a failure gnx did not classify, or a defect in a tool |
 | 2 | usage | `gnx --help` lists the commands |
 | 3 | config | only `gnx build` and `gnx list`, below |
+| 4 | not_found | `gnx plugin` has no plugin of that name: use one the error lists |
 | 7 | conflict | two packages declare one command name and gnx runs neither: uninstall one, or run the tool by its own command |
+| 8 | run_failed | Claude Code's own command failed: do what its message in the error says |
 | 10 | unloadable | the named package's command does not import: reinstall it; the other commands still work |
+| 11 | unmet | a plugin, a program it needs, or Claude Code itself is not there: ask, then run the `fix` |
 | 130 | interrupted | run it again |
 
 `gnx list` and `gnx build` are for maintainers working in a clone of the gnx repository,

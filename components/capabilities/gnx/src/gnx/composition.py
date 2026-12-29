@@ -11,7 +11,10 @@ from typing import TYPE_CHECKING
 from gnx.adapters._out import catalog_files, entry_points, projection
 from gnx.domain.catalog import Component, check_layout
 from gnx.domain.commands import Commands, Declaration, resolve
+from gnx.domain.errors import CommandError
+from gnx.domain.plugins import check_bundles
 from gnx.installed import distribution_of
+from gnx.problems import counted, summary
 
 if TYPE_CHECKING:
     from collections.abc import Collection, Sequence
@@ -27,10 +30,19 @@ def components(root: Path) -> list[Component]:
 
 def project(root: Path, check: bool) -> Projection:
     """Project the catalog at ``root`` into plugins, or with ``check`` diff it only."""
-    doc = catalog_files.load_bundles(root)
+    bundles = catalog_files.load_bundles(root)
     if layout := check_layout(catalog_files.load_components(root)):
         return projection.Projection(layout=layout)
-    return projection.project(root, doc, check)
+    release = catalog_files.load_release(root)
+    wrong = projection.missing_components(root, bundles) + check_bundles(bundles, release)
+    if wrong:
+        raise CommandError(
+            f"components/bundles.yaml cannot be projected ({counted(wrong)}):\n{summary(wrong)}",
+            kind="config",
+            fix=wrong[0].fix if len(wrong) == 1 else "correct each problem listed, by its fix",
+            problems=wrong,
+        )
+    return projection.project(root, bundles, release.name, check)
 
 
 def commands(own: Collection[str]) -> Commands:

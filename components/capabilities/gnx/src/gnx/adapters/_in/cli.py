@@ -41,8 +41,9 @@ def _fail(error: commandline.CommandError, *, as_json: bool) -> NoReturn:
         click.echo(json.dumps(error.document(), default=str), err=True)
     else:
         click.echo(f"error ({error.kind}): {error}", err=True)
-        if error.fix:
-            click.echo(f"fix: {error.fix}", err=True)
+        for fix in dict.fromkeys(p.fix for p in error.problems if p.fix) or [error.fix]:
+            if fix:
+                click.echo(f"fix: {fix}", err=True)
     sys.exit(error.exit_code)
 
 
@@ -225,12 +226,8 @@ def build_cmd(check: bool) -> None:
     if outcome.layout:
         raise SystemExit(1)
 
-    for p in outcome.problems:
-        console.print(f"[red]projection:[/] {p}")
     for p in outcome.link_problems:
         console.print(f"[yellow]link:[/] {p}")
-    if outcome.problems:
-        raise SystemExit(1)
 
     if (drift := outcome.drift) is not None:
         if drift:
