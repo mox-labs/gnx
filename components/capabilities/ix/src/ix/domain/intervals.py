@@ -385,7 +385,7 @@ class Pooled:
     df: int
 
 
-def pool(events: Sequence[float], units: Sequence[int]) -> Pooled:
+def pool(events: Sequence[int], units: Sequence[int]) -> Pooled:
     """Pool per-trial counts: the ratio estimate and its variance with the trial as the
     cluster (the linearised ratio variance, ``n / (n - 1)`` corrected)."""
     trials, total = len(units), sum(units)
@@ -397,7 +397,7 @@ def pool(events: Sequence[float], units: Sequence[int]) -> Pooled:
     return Pooled(rate=rate, units=total, effective=effective, df=trials - 1)
 
 
-def clustered_rate(events: Sequence[float], units: Sequence[int]) -> Span:
+def clustered_rate(events: Sequence[int], units: Sequence[int]) -> Span:
     """The Wilson interval of a pooled rate at Korn and Graubard's (1998) effective sample
     size adjusted for the trials' degrees of freedom, ``n_eff * (z / t_df)^2``, truncated at
     the units counted, as they recommend where the design effect is known to be at least

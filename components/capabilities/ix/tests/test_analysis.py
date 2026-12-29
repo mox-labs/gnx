@@ -616,12 +616,12 @@ class TestACrashInAPassRate:
     def test_that_changes_the_answer_decides_nothing_and_says_so(
         self, evaluate_data: dict[str, Any], vocabulary: Vocabulary
     ) -> None:
-        """Counted, the variant gains 60 and loses 40; left out, it lost all 40."""
-        rows = {"control": "c" * 60 + "p" * 40, "variant": "p" * 60 + "f" * 40}
+        """Counted, the variant gains 45 and loses 30; left out, it lost 30 of 55."""
+        rows = {"control": "c" * 45 + "p" * 55, "variant": "p" * 45 + "f" * 30 + "p" * 25}
         found = _passes(evaluate_data, vocabulary, rows, genre="regress", margin="5pp")
         (decision,) = found.findings[0].decisions
         assert decision.outcome == "inconclusive" and decision.decided_at is None
-        assert "only by counting the 60 block(s)" in decision.reason
+        assert "only by counting the 45 block(s)" in decision.reason
 
     def test_beside_a_number_that_decides_still_fails_the_finding(
         self, evaluate_data: dict[str, Any], vocabulary: Vocabulary
@@ -658,39 +658,95 @@ class TestACrashNeverHelps:
         assert found.findings[0].reason == "the subject failed 1 of 40 trial(s)"
 
     @pytest.mark.parametrize(
-        ("control", "variant", "asked"),
+        ("control", "variant"),
         [
             # 19 blocks of 29 read are losses; without the 10 crashes, 19 of 40 are read.
-            ("c" * 10 + "x" * 21 + "p" * 19, "c" * 10 + "x" * 21 + "f" * 19, "non-inferiority"),
+            ("c" * 10 + "x" * 21 + "p" * 19, "c" * 10 + "x" * 21 + "f" * 19),
             # The sides lost 5 and 6; without the control's crashes, 5 and none.
-            ("c" * 6 + "x" * 5 + "p" * 39, "x" * 6 + "f" * 44, "non-inferiority"),
-            # 4% against 100%: two blocks are left without the control's crashes.
-            ("c" * 48 + "p" * 2, "p" * 50, "equivalence"),
+            ("c" * 6 + "x" * 5 + "p" * 39, "x" * 6 + "f" * 44),
         ],
     )
     def test_of_the_control_hides_no_failure(
         self,
         control: str,
         variant: str,
-        asked: str,
         evaluate_data: dict[str, Any],
         vocabulary: Vocabulary,
     ) -> None:
         """Regression: reading without the control's crashes undid a difference beyond the
         margin, and judged what was lost against fewer blocks than were planned."""
         rows = {"control": control, "variant": variant}
-        shape = {"genre": "compare", "comparison": asked, "margin": "5pp"}
-        found = _passes(evaluate_data, vocabulary, rows, **shape)
+        found = _passes(evaluate_data, vocabulary, rows, genre="regress", margin="5pp")
         assert found.findings[0].outcome == "fails"
 
-    def test_what_was_lost_is_judged_once_on_the_blocks_planned(
+    @pytest.mark.parametrize(
+        ("control", "variant", "outcome"),
+        [
+            ("f" * 100, "c" * 100, "fails"),
+            ("p" * 60 + "f" * 40, "p" * 60 + "c" * 40, "fails"),
+            ("p" * 60 + "c" * 40, "p" * 60 + "f" * 40, "inconclusive"),
+        ],
+    )
+    def test_it_has_no_value_that_fails_both_ends_of_the_same(
+        self,
+        control: str,
+        variant: str,
+        outcome: str,
+        evaluate_data: dict[str, Any],
+        vocabulary: Vocabulary,
+    ) -> None:
+        """Regression: it read as a failure, so a variant that crashed on every trial was the
+        same as a control that failed every one."""
+        rows = {"control": control, "variant": variant}
+        shape = {"genre": "compare", "comparison": "equivalence", "margin": "5pp"}
+        assert _passes(evaluate_data, vocabulary, rows, **shape).outcome == outcome
+
+    @pytest.mark.parametrize(
+        ("control", "variant", "margin", "why"),
+        [
+            # Counted, 51 blocks were read; the control ran in 16 of them.
+            ("c" * 35 + "x" * 49 + "p" * 16, None, "20pp", "16 of 100 blocks"),
+            # The sides lost ten each; where the control ran, only it lost any.
+            ("c" * 10 + "x" * 10 + "p" * 80, "x" * 10 + "f" * 10 + "p" * 80, "10pp", "one side"),
+            ("c" * 47 + "p" * 3, None, "60pp", "3 of 50 blocks"),
+            ("c" * 51 + "p" * 49, None, "10pp", "49 of 100 blocks"),
+        ],
+    )
+    def test_the_reading_without_the_controls_must_stand_by_itself(
+        self,
+        control: str,
+        variant: str | None,
+        margin: str,
+        why: str,
+        evaluate_data: dict[str, Any],
+        vocabulary: Vocabulary,
+    ) -> None:
+        """Regression: what was lost was judged with the blocks the control failed among those
+        read, so each of these held."""
+        rows = {"control": control, "variant": variant or control}
+        found = _passes(evaluate_data, vocabulary, rows, genre="regress", margin=margin)
+        (decision,) = found.findings[0].decisions
+        assert decision.outcome == "inconclusive"
+        assert why in decision.reason and "in which the control failed" in decision.reason
+
+    def test_a_claim_that_does_not_hold_is_not_read_again(
         self, evaluate_data: dict[str, Any], vocabulary: Vocabulary
     ) -> None:
-        row = "c" * 10 + "x" * 21 + "p" * 19
-        rows = {"control": row, "variant": row}
-        found = _passes(evaluate_data, vocabulary, rows, genre="regress", margin="20pp")
+        """Regression: it was said to hold only by counting the control's crashes."""
+        rows = {"control": "c" * 5 + "p" * 15, "variant": "p" * 5 + "f" * 4 + "p" * 11}
+        found = _passes(evaluate_data, vocabulary, rows, genre="regress", margin="10pp")
         (decision,) = found.findings[0].decisions
-        assert (decision.outcome, decision.n) == ("holds", 19)
+        assert decision.n == 20 and decision.decided_at == pytest.approx(0.3213, abs=1e-4)
+        assert decision.reason == "the interval crosses the boundary"
+
+    def test_a_reading_exactly_on_the_margin_says_so(
+        self, evaluate_data: dict[str, Any], vocabulary: Vocabulary
+    ) -> None:
+        rows = {"control": "c" * 10 + "p" * 20, "variant": "p" * 10 + "f" * 2 + "p" * 18}
+        found = _passes(evaluate_data, vocabulary, rows, genre="regress", margin="10pp")
+        (decision,) = found.findings[0].decisions
+        assert (decision.outcome, decision.n) == ("inconclusive", 20)
+        assert decision.reason.endswith("; the interval crosses the boundary")
 
     def test_of_the_control_left_out_of_the_reading_shown_is_said(
         self, evaluate_data: dict[str, Any], vocabulary: Vocabulary
@@ -703,15 +759,37 @@ class TestACrashNeverHelps:
             assert "without the 10 block(s) in which the control failed" in decision.reason
             assert ("crosses" in decision.reason) == (outcome == "inconclusive")
 
-    def test_where_nothing_decides_every_rate_leaves_it_out(
-        self, evaluate_data: dict[str, Any], vocabulary: Vocabulary
+    @pytest.mark.parametrize("genre", ["mutation-score", "check"])
+    def test_where_no_rate_decides_every_rate_leaves_it_out(
+        self, genre: str, evaluate_data: dict[str, Any], vocabulary: Vocabulary
     ) -> None:
         """The primary counted it and the other rates of the same report did not."""
         del evaluate_data["threshold"]
         rows = {"subject": "c" + "p" * 9}
-        found = _passes(evaluate_data, vocabulary, rows, genre="mutation-score")
+        found = _passes(evaluate_data, vocabulary, rows, genre=genre)
         assert (found.estimates[0].value, found.estimates[0].n) == (1.0, 9)
         assert found.failures[0].count == 1
+
+
+class TestWhatOneTrialTurns:
+    """Where one more trial that the subject or the harness failed can make a claim hold, which
+    ``test_promises.py`` shows happens nowhere else."""
+
+    def test_a_crash_the_harness_loses_instead_was_the_only_evidence(
+        self, evaluate_data: dict[str, Any], vocabulary: Vocabulary
+    ) -> None:
+        shape = {"genre": "compare", "comparison": "equivalence", "margin": "5pp"}
+        for last, outcome in (("c", "fails"), ("x", "holds")):
+            rows = {"control": "p" * 100, "variant": "p" * 99 + last}
+            assert _passes(evaluate_data, vocabulary, rows, **shape).outcome == outcome
+
+    def test_a_crash_where_the_harness_lost_the_trial_is_evidence_that_was_missing(
+        self, evaluate_data: dict[str, Any], vocabulary: Vocabulary
+    ) -> None:
+        bar = {"op": ">=", "value": 0.5}
+        for last, outcome in (("x", "inconclusive"), ("c", "holds")):
+            rows = {"subject": "p" * 29 + "x" * 30 + last}
+            assert _passes(evaluate_data, vocabulary, rows, threshold=bar).outcome == outcome
 
 
 class TestWhatTheClaimCovers:

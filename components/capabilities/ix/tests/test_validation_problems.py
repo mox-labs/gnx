@@ -1267,10 +1267,14 @@ class TestABoundTheDecisionNeverReads:
     """Regression: each was accepted and ignored, so an author read a verdict on a claim they
     had not made."""
 
+    @pytest.mark.parametrize(
+        "primary", [{}, {"primary": {"metric": "error_rate"}, "margin": "100pp"}]
+    )
     def test_a_margin_under_superiority(
-        self, compare_data: dict[str, Any], vocabulary: Vocabulary
+        self, primary: dict[str, Any], compare_data: dict[str, Any], vocabulary: Vocabulary
     ) -> None:
-        (problem,) = _problems({**compare_data, "comparison": "superiority"}, vocabulary)
+        asked = {**compare_data, "comparison": "superiority", **primary}
+        (problem,) = _problems(asked, vocabulary)
         assert (problem.path, problem.kind) == ("margin", "decision_inapplicable")
         assert "comparison: non-inferiority" in problem.fix
 

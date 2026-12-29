@@ -56,15 +56,16 @@ every verdict.
 7. **A trial the subject failed** (it exited, it ran past its time) counts against it. Where
    every deciding metric is a pass rate, it is one failure in the rate, for every subject, the
    control too: 39 passes and a crash are 39 of 40, and a crash the variant no longer has is a
-   gain. A block both sides fail reads as agreement, which would help a claim of "no worse" or
-   "the same". So such a claim that would hold is read again without the blocks the control
-   failed, and holds only if both readings do; the weaker is the one shown, and says so. A claim
-   that fails stands: the control's failures cannot make a loss, and a gain they make is real.
-   Where a number or a count decides there is no value to give a failed trial: one fails the
-   cell, and one of the control's makes it inconclusive, whatever the variant did. The finding
-   says how many there were. A model-judged metric never decides. ix's analyses take no
-   parameters: a genre that gives one is warned about (`analysis_unimplemented`) and refused by
-   `ix run`.
+   gain. A block both sides fail reads as agreement, which would help a claim of "no worse". So
+   such a claim that would hold is read again as if the blocks the control failed had not been
+   read, and holds only if both readings do; the weaker is the one shown, and says so. The second
+   must stand by itself: at least half the blocks planned are left, and what the harness lost
+   among them is not lopsided. A claim that fails stands: the control's failures cannot make a
+   loss. Where a number or a count decides, or the claim is `equivalence`, no one value counts
+   against the subject: one failed trial fails the cell, and one of the control's makes it
+   inconclusive, whatever the variant did. The finding says how many there were. A model-judged
+   metric never decides. ix's analyses take no parameters: a genre that gives one is warned about
+   (`analysis_unimplemented`) and refused by `ix run`.
 8. **A search is read another way.** `fuzz` estimates nothing over the inputs a tool tried: it
    picks each from what the earlier ones did, so they are not independent draws. Campaigns from
    different seeds that share nothing are. One input that broke the property twice falsifies. After
@@ -99,7 +100,7 @@ The price is width. Where probes are alike and noisy, the interval is wider than
 repeats do not narrow it, and a small margin or a small error rate needs many probes.
 
 In simulations of whole designs whose claim was false by a tenth of a point (4,000 runs each, with
-crashes and losses, and probes that break entirely), a false `holds` came at most 2.3% of the time
+crashes and losses, and probes that break entirely), a false `holds` came at most 2.6% of the time
 where 2.5% is stated. The other side is looser where few probes fail: Tango's interval ended below
 the truth up to 4.7% of the time, one repeat or many, so a `superiority` or a `fails` there is wrong
 a little more often than stated.

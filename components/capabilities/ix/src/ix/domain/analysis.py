@@ -87,11 +87,12 @@ fails.
 deciding metric is a pass rate (a boolean), it reads as the value that fails the decision
 (:func:`_failed_reads`), for every subject and the control alike: a crash the variant no longer
 has is a gain. A block in which both fail reads as agreement, which helps a claim of no
-difference, so a ``non-inferiority`` or an ``equivalence`` that would hold is read again without
-the blocks the control failed, and holds only if both readings do (:func:`_against_control`). A
-number or a count has no value for a failed trial. Where one decides, a subject that failed any
-trial of a cell fails that cell, and under a comparison a control that failed one, in either of
-its turns, makes the cell inconclusive instead, whatever the variant did.
+difference, so a ``non-inferiority`` that would hold is read again without the blocks the control
+failed, as planned and not read, and holds only if both readings do (:func:`_against_control`).
+No one value fails both ends of an ``equivalence``, and a number or a count has none for a failed
+trial. Where one of these decides, a subject that failed any trial of a cell fails that cell, and
+under a comparison a control that failed one, in either of its turns, makes the cell inconclusive
+instead, whatever the variant did.
 
 **A model-judged metric never decides.** ``validate`` refuses one as a primary or a
 guardrail; if a design holds one anyway, its decision is inconclusive.
@@ -202,9 +203,9 @@ METHOD: tuple[str, ...] = (
     "Under A/A calibration the control is compared with itself as a check: if it differs "
     "from itself, or cannot be checked, the run is inconclusive. It never widens an "
     "interval.",
-    "A trial the subject failed is a failure in a pass rate, the control's too; a claim within a "
-    "margin holds only if it does without the blocks the control failed as well. "
-    "Where a number or a count decides, one failed trial fails the subject, and one of the "
+    "A trial the subject failed is a failure in a pass rate, the control's too; a claim of no "
+    "worse holds only if it does without the blocks the control failed as well. "
+    "Where a number, a count or an equivalence decides, one fails the subject, and one of the "
     "control's makes the finding inconclusive.",
     f"A decision is inconclusive when the harness or a sensor lost more than {1 - MIN_READ:.0%} of "
     "its blocks, or lost more of one side's than the other's by more than a fair coin gives one "
@@ -468,9 +469,10 @@ class _SubjectInCell:
 def _failed_reads(design: Design) -> dict[str, float]:
     """What a trial its subject failed reads as, by deciding metric: what fails the decision, so
     that no failure helps the subject. Empty where a failure has no such value and fails the
-    finding instead: a number or a count decides, two decisions on one metric want opposite
-    values, or nothing decides."""
-    if design.verdict_form == "none":
+    finding instead: a number or a count decides, one metric is bounded from both sides (by an
+    equivalence, or by two decisions), or no rate decides."""
+    decides = design.verdict_form != "none" and not observes(design.analysis)
+    if not decides or design.comparison == "equivalence":
         return {}
     found: dict[str, float] = {}
     asked = [(design.primary, design.threshold), *((g, g.threshold) for g in design.guardrails)]
@@ -505,13 +507,17 @@ class _Data:
         for trial in trials:
             self.cells.setdefault(cell_key(trial.cell), dict(trial.cell))
         self.failed_reads = _failed_reads(design)
+        #: How many blocks were planned that are not among ``trials``.
+        self.left_out = 0
 
     def without(self, blocks: Collection[Block]) -> _Data:
-        """The run as if ``blocks`` had not been planned."""
+        """The run with ``blocks`` planned and not read."""
         kept = [trial for trial in self.trials.values() if trial.block not in blocks]
-        return _Data(
+        read = _Data(
             self.design, kept, list(self.interactions.values()), list(self.readings.values())
         )
+        read.left_out = len(blocks)
+        return read
 
     def failed(self, who: _SubjectInCell) -> set[Block]:
         """The blocks in which ``who`` failed its trial."""
@@ -696,7 +702,7 @@ def _share(counts: Mapping[Block, tuple[float, int]], unit: Sequence[Block]) -> 
     return math.fsum(counts[b][0] for b in unit) / sum(counts[b][1] for b in unit)
 
 
-def _clustered(counts: Mapping[Block, tuple[float, int]], blocks: Iterable[Block]) -> Span:
+def _clustered(counts: Mapping[Block, tuple[int, int]], blocks: Iterable[Block]) -> Span:
     """The span of a rate pooled over every unit counted, the block as the cluster."""
     counted = [counts[block] for block in blocks]
     return intervals.clustered_rate([e for e, _ in counted], [t for _, t in counted])
@@ -716,13 +722,15 @@ def _own(data: _Data, who: _SubjectInCell, measure: _Measure, covers: Covers) ->
     if not units:
         return _Estimated(0)
     pooled = measure.metric.shape == "count" and covers == "these-probes"
-    shares = [_share(counts, unit) for unit in units]
-    value = _share(counts, list(counts)) if pooled else _mean(shares)
+    shares = [_share(counts, unit) for unit in ([list(counts)] if pooled else units)]
+    value = _mean(shares)
     if n < MIN_BLOCKS:
         problem = _too_few(n, MIN_BLOCKS, _named(covers, "usable trials"))
         return _Estimated(n, value, problem=problem)
     if pooled:
-        return _Estimated(n, value, _clustered(counts, counts), "clustered wilson")
+        return _Estimated(
+            n, value, _clustered(data.counts(who, measure.metric.name), counts), "clustered wilson"
+        )
     return _Estimated(n, value, intervals.wilson(math.fsum(shares), n), "wilson")
 
 
@@ -781,8 +789,8 @@ def _rate_gap(
         return _Estimated(n, problem=_too_few(n, MIN_BLOCKS, _named(covers, "usable blocks")))
     if measure.metric.shape == "count" and covers == "these-probes":
         mine, base = _share(ours, blocks), _share(theirs, blocks)
-        apart = _clustered(ours, blocks), _clustered(theirs, blocks)
-        span = intervals.difference(*apart, mine, base)
+        our, their = (data.counts(side, measure.metric.name) for side in (who, control))
+        span = intervals.difference(_clustered(our, blocks), _clustered(their, blocks), mine, base)
         return _Estimated(
             n, (mine - base) * scale, span.scaled(scale), "newcombe (clustered wilson)"
         )
@@ -867,8 +875,8 @@ def _both(
     measure: _Measure,
     of: Callable[[Covers], _Estimated],
 ) -> tuple[_Estimated, Interval | None]:
-    """What ``of`` finds for the claim the design makes, unless too much of ``data`` was lost, and
-    the interval of the one it does not."""
+    """What ``of`` finds for the claim the design makes, unless too little of it was read, and the
+    interval of the one it does not."""
     claimed = data.design.covers
     found = _unless_lost(data, sides, measure, of(claimed))
     if found.span is None:
@@ -885,13 +893,13 @@ def _unless_lost(
     each = [data.lost(side, measure) for side in sides]
     planned = set.intersection(*(blocks for blocks, _ in each))
     lost = [gone & planned for _, gone in each]
-    read = len(planned - set.union(*lost))
+    read, whole = len(planned - set.union(*lost)), len(planned) + data.left_out
     counted = ", ".join(
         f"{side.subject}{' (A/A turn)' if side.role == CALIBRATION else ''} {len(gone)}"
         for side, gone in zip(sides, lost, strict=True)
     )
-    said = f"{read} of {len(planned)} blocks (lost by the harness or a sensor: {counted})"
-    if read < MIN_READ * len(planned):
+    said = f"{read} of {whole} blocks (lost by the harness or a sensor: {counted})"
+    if read < MIN_READ * whole:
         return replace(found, span=None, problem=f"too little was read: {said}")
     if len(lost) == 2:
         one, other = len(lost[0] - lost[1]), len(lost[1] - lost[0])
@@ -930,10 +938,13 @@ def settle_family(pending: Sequence[Pending]) -> dict[Pending, Decision]:
     #: For each decision whose candidate is ``fails``: its Holm level, and whether the
     #: step-down reached it before stopping.
     holm: dict[Pending, tuple[float, bool]] = {}
-    going = True
+    going, step, before = True, 0.0, -1.0
     for index, item in enumerate(sorted(family, key=fails_level)):
-        step = _ALPHA / (size - index)
-        going = going and fails_level(item) <= step
+        # Equals, to the precision a level is found with, share a step whatever their order.
+        if not math.isclose(fails_level(item), before, rel_tol=1e-6):
+            step = _ALPHA / (size - index)
+        before = fails_level(item)
+        going = going and before <= step
         holm[item] = (step, going)
 
     for item in family:
@@ -943,7 +954,7 @@ def settle_family(pending: Sequence[Pending]) -> dict[Pending, Decision]:
         else:
             permitted, decided = _ALPHA, level <= _ALPHA
         reason = item.decision.reason
-        if not decided and not (reason and math.isinf(level)):
+        if not decided and item.candidate != "inconclusive":
             why = (
                 "the interval crosses the boundary"
                 if level > _ALPHA
@@ -1040,13 +1051,14 @@ def _against_control(
     form: Form,
     margin: Margin | None,
 ) -> Pending:
-    """The decision. A trial the control failed counts against it, so a claim within a margin is
-    read again without those blocks when it would hold, and holds only if both readings do: the
-    weaker is the one reported. A reading that fails needs no second: what the control failed
-    can hide a loss and make none, and a gain past the margin is a real difference in the rates."""
+    """The decision. A trial the control failed counts against it, so a claim of no worse that
+    would hold is read again without those blocks, and holds only if both readings do: the weaker
+    is the one reported. One that would not is left alone: what the control failed can hide a loss
+    and make none."""
     counted = _compared(data, who, measure, form=form, margin=margin)
     down = data.failed(_control(data, who.cell)) if measure.metric.name in data.failed_reads else ()
-    if form == "superiority" or not down or counted.candidate != "holds":
+    held = counted.candidate == "holds" and counted.level is not None and counted.level <= _ALPHA
+    if form == "superiority" or not down or not held:
         return counted
     left_out = _compared(data, who, measure, form=form, margin=margin, without=down)
     if left_out.candidate == "fails":
@@ -1064,7 +1076,7 @@ def _compared(
     margin: Margin | None,
     without: Collection[Block] = (),
 ) -> Pending:
-    """The decision, read ``without`` some blocks. What was lost is judged on all of them."""
+    """The decision, read ``without`` some blocks."""
     metric = measure.metric
     basis = _basis(measure, margin)
     decision = Decision(
@@ -1095,7 +1107,7 @@ def _compared(
 
     control = _control(data, who.cell)
     gap, other = _both(
-        data,
+        read,
         [who, control],
         measure,
         lambda covers: _gap(read, who, control, measure, basis, covers),

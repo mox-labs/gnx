@@ -641,7 +641,8 @@ def _decision(
             )
         return observing
     problems: list[Problem] = []
-    compares = genre is not None and (experiment.comparison or genre.default_comparison) is not None
+    comparison = (experiment.comparison or genre.default_comparison) if genre else None
+    bounded = genre is not None and genre.needs_margin(comparison)
     size = _size(experiment, genre, probes)
     deciding = _Deciding(
         decides=genre is not None and genre.decides,
@@ -658,8 +659,8 @@ def _decision(
             "primary",
             instruments,
             deciding,
-            directional=compares,
-            margin=("margin", experiment.margin) if compares and experiment.margin else None,
+            directional=comparison is not None,
+            margin=("margin", experiment.margin) if bounded and experiment.margin else None,
         )
         metric = instruments.metrics.get(experiment.primary.metric)
         if metric is not None:
