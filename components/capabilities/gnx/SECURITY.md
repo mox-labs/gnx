@@ -1,18 +1,24 @@
 # Security — gnx
 
 gnx reads a catalog and writes a plugin tree, and runs the commands installed packages declare
-to it. Of its own it runs no model, opens no socket, and holds no credential. Its security
+to it. When asked and approved, it installs a plugin in Claude Code. Of its own it runs no model, opens no socket, and holds no credential. Its security
 surface is **what it writes, where, and on whose say-so** — and the output it writes is a
 directory that other people install and execute — and **which package's code it runs**: a
-`gnx <name>` (boundary 4), and the extensions each component loads through it (boundary 5).
+`gnx <name>` (boundary 4), and the extensions each component loads through it (boundary 5) — and
+what `gnx plugin install` changes on a person's machine (boundary 7).
 
-Audience: anyone running `gnx build`, anyone reviewing a `bundles.yaml` change, and anyone
+Audience: anyone running `gnx build` or `gnx plugin install`, anyone reviewing a `bundles.yaml` change, and anyone
 installing a package beside gnx or a component built on it.
 
 ## Blast radius
 
 `gnx build` writes `plugins/` and `.claude-plugin/marketplace.json` under the repository
 root. Nothing else. It executes nothing it reads.
+
+`gnx plugin install` writes one folder, `gnx/marketplace` in the person's data directory
+(`XDG_DATA_HOME`, else `~/.local/share`), and changes Claude Code's settings through Claude Code.
+Under `uvx` it also installs gnx-sdk, through uv. `gnx plugin list` and `gnx plugin check` change
+nothing.
 
 But the output is a **plugin tree that other people install**, so a defect here is a supply
 problem for them, not a correctness problem for you. That is the asymmetry worth keeping in
@@ -31,7 +37,9 @@ silently diverge from `components/`. A component added to a bundle shows up as a
 diff in the same commit.
 
 What does not: nothing validates that a component *should* be published. There is no
-maturity gate on projection — `bundles.yaml` is trusted completely.
+maturity gate on projection — `bundles.yaml` is trusted completely. Its schema is checked: a name
+in it is lowercase letters, digits and hyphens, so none is an option of a command or a path. The
+`path` of a skill a package carries is a path, and is not confined to that package.
 
 ### 2. Component content → the plugin tree
 
@@ -117,6 +125,32 @@ extension that kept a reference to it included.
 
 `gnx.files` parses YAML and markdown frontmatter with `yaml.safe_load`, which builds no object and
 runs no code. A document larger than memory, or one built to expand, is not bounded here.
+
+### 7. `gnx plugin` → Claude Code and the person's machine
+
+**Installing a plugin is trusting it.** Its skills and agents become instructions in the person's
+later sessions, with whatever those sessions may do, until it is removed. What it holds is what the
+installed gnx package holds: nothing is fetched, so trusting it adds nothing to having installed
+gnx-sdk, but that its text now reaches an agent unasked.
+
+What gnx does:
+- **It changes nothing before a yes.** Every step is shown first, with its exact command where it is
+  one. The question is asked only of a person at a terminal, and its default is no. Anywhere else gnx
+  shows the steps and exits 12. `--yes` is that approval given by the caller.
+- **It drives Claude Code and uv, and writes none of their files.** Each command is an argument list,
+  never a shell line, with nothing on stdin. The plugin's name is one the manifest has, the scope one
+  of three, the folder gnx's own.
+- **It touches no folder it did not make.** The folder has a mark, `.made-by-gnx`. One without it, or
+  a link, is refused. It is written beside its place and swapped in.
+- **uv is run for one thing**: under `uvx`, `uv tool install gnx-sdk==<this version>`, which fetches
+  that release from the package index the person's uv is set to. gnx fetches no installer, and refuses
+  when gnx-sdk is installed already, so that install is not replaced.
+
+What gnx does not do: `--yes` is taken at its word, so an agent that passes it without asking has
+approved for the person. `claude` is whatever `PATH` finds, and `uv` what `UV` names, which uv sets for
+what it runs. A command a plugin needs is looked for by name: an unrelated or hostile program of that
+name passes the check, as it would be what an agent runs. Anything that can write the person's files
+can change the folder, as it can Claude Code's own; `check` reports the difference when it is run.
 
 ## Why the projection is committed at all
 

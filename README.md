@@ -115,7 +115,7 @@ before you move.
 | `matrix` | Runs components wired by the kinds of data they exchange, composes agents from a definition plus a runtime, and records every row as a run goes. CLI and library. | [README](components/capabilities/matrix/README.md) · [SECURITY](components/capabilities/matrix/SECURITY.md) |
 | `hardline` | One interface to every model family (local MLX or ollama, Gemini, Claude), each answer tagged with the family that gave it. CLI and library. | [README](components/capabilities/hardline/README.md) · [SECURITY](components/capabilities/hardline/SECURITY.md) |
 | `dao` | Audits a project's agent organization: each of eleven parts present, partial or absent, never a score. CLI. | [README](components/capabilities/dao/README.md) · [SECURITY](components/capabilities/dao/SECURITY.md) |
-| `gnx` | Projects this repository's components into Claude Code plugins, and checks the committed projection. CLI, for contributors. | [README](components/capabilities/gnx/README.md) · [SECURITY](components/capabilities/gnx/SECURITY.md) |
+| `gnx` | Installs the catalog's plugins in Claude Code, from the release you have; for contributors, projects this repository's components into the plugins the public marketplace serves. CLI. | [README](components/capabilities/gnx/README.md) · [SECURITY](components/capabilities/gnx/SECURITY.md) |
 
 Dependencies: `ix` and `recon` need `matrix`; `matrix` needs `hardline`, which makes its model
 calls.
@@ -129,7 +129,7 @@ program behind it. The tools above are separate Python commands; only recon has 
 |---|---|
 | `rational-inquiry` | Checks whether a "therefore" holds: tests an argument against five named ways a reason fails to support its conclusion, and names the one that fired. |
 | `intent-hardening` | Turns a vague ask ("make the onboarding better") into a buildable one: states the strongest other reading, asks what changes downstream, and says how settled the result is. |
-| `recon` | recon's `--skill` guide as a skill, so Claude reaches for recon when an ask is about collecting data. The `recon` command installs separately ([above](#install-a-release)). |
+| `recon` | recon's `--skill` guide as a skill, so Claude reaches for recon when an ask is about collecting data. It runs the `recon` command, so install it [with gnx](docs/content/guides/1-install-a-plugin.md#with-gnx), which brings both. |
 
 In Claude Code:
 
