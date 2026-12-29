@@ -20,6 +20,8 @@ from ix.domain.run import CALIBRATION, Interaction, Reading, Trial, cell_key, tu
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
 
+    from ix.domain.analysis import Finding
+
 #: What a trial read, by metric; or who failed it.
 type Read = dict[str, Any] | str
 #: A turn: its role, subject and block (repeat, cell, probe).
@@ -141,6 +143,8 @@ def draw(rnd: random.Random, *, repeats: int | None = None, loses: bool = True) 
     chances = {s: rnd.choice([0.0, 0.1, 0.5, 0.9, 1.0]) for s in subjects}
     if rnd.random() < 0.7:  # most subjects are alike
         chances = dict.fromkeys(subjects, chances[subjects[0]])
+    drifts = rnd.random() < 0.2  # the A/A turn may read as another subject would
+    again = rnd.choice([0.0, 0.5, 1.0]) if drifts else chances[subjects[0]]
     crash = {s: rnd.choice([0, 0, 0, 0.05, 0.3]) for s in subjects}
     lose = {s: rnd.choice([0, 0, 0.1, 0.4]) if loses else 0 for s in subjects}
     down, gone = rnd.choice([0, 0, 0.1, 0.4]), rnd.choice([0, 0, 0.3]) if loses else 0
@@ -150,9 +154,8 @@ def draw(rnd: random.Random, *, repeats: int | None = None, loses: bool = True) 
             for probe in range(probes):
                 block = rnd.random()  # a block may take every subject down, or the harness
                 for subject, role in turns(design):
-                    read: Read = {
-                        m.name: _value(rnd, m.shape, chances[subject]) for m in design.metrics
-                    }
+                    chance = again if role == CALIBRATION else chances[subject]
+                    read: Read = {m.name: _value(rnd, m.shape, chance) for m in design.metrics}
                     if block < down or rnd.random() < crash[subject]:
                         read = CRASHED
                     if block > 1 - gone or rnd.random() < lose[subject]:
@@ -183,6 +186,12 @@ def on_the_edge(rnd: random.Random, drawn: Drawn, of: str) -> Drawn:
             return drawn
         asked["margin"]["value"] = edge - 1e-6
     return drawn.changed(**written)
+
+
+def _one(rnd: random.Random, fits: Callable[[Design], bool]) -> Drawn:
+    while not fits((drawn := draw(rnd)).design):
+        pass
+    return drawn
 
 
 def _some(rnd: random.Random, drawn: Drawn, those: Callable[[Turn, Read], bool]) -> list[Turn]:
@@ -220,6 +229,136 @@ def a_loss_never_helps(rnd: random.Random) -> Iterator[str]:
                     yield f"{turn} is lost: {one!r} became {other!r}"
 
 
+def the_controls_crash_never_helps(rnd: random.Random) -> Iterator[str]:
+    """The control crashing in one more block, alone or with every variant that ran, turns no claim
+    of no worse or of the same into ``holds``. Two cases are left out, where the crash is counted
+    and that is false for a reason (``TestWhatOneTrialTurns``). A loss is measured from what the
+    control did, so where it crashed there is none to see. And for probes like these, the other
+    repeats of a probe go on to speak for it."""
+    asked = ("non-inferiority", "equivalence")
+    drawn = on_the_edge(rnd, _one(rnd, lambda design: design.comparison in asked), "holds")
+    design = drawn.design
+    speaks = design.covers == "probes-like-these" and design.repeats > 1
+    before = drawn.analyze().findings
+    for turn in _some(rnd, drawn, lambda t, read: t[0] == "control" and isinstance(read, dict)):
+        alone = drawn.having(turn, CRASHED)
+        shared = {
+            t: CRASHED if t[2:] == turn[2:] and read != LOST else read
+            for t, read in alone.table.items()
+        }
+        for after in (alone, replace(alone, table=shared)):
+            for was, now in zip(before, after.analyze().findings, strict=True):
+                if "counted as a failure" in now.reason and (
+                    speaks or _worse(drawn, was, drawn.table[turn], turn)
+                ):
+                    continue
+                if was.outcome != "holds" == now.outcome:
+                    yield f"{turn} crashes: {was!r} became {now!r}"
+
+
+def _worse(drawn: Drawn, finding: Finding, theirs: Any, turn: Turn) -> bool:
+    """Whether the variant did worse than the control in the block of ``turn``."""
+    ours: Any = drawn.table["variant", finding.subject, *turn[2:]]
+    better = {d.metric: d.better for d in finding.decisions if d.form == "non-inferiority"}
+    return ours != LOST and any(
+        theirs[metric] == (way == "higher") and (ours == CRASHED or ours[metric] != theirs[metric])
+        for metric, way in better.items()
+    )
+
+
+def a_worse_reading_never_helps(rnd: random.Random) -> Iterator[str]:
+    """One reading of a variant's made worse turns no decision on it into ``holds``, and one made
+    better turns none into ``fails``. Two kinds are left out, where that is false for a reason: a
+    mean and a pooled count, whose interval narrows when an outlier comes nearer the rest; and
+    the same, which better by too much is not."""
+    worse = rnd.random() < 0.5
+    drawn = on_the_edge(rnd, _one(rnd, _moves_one_way), "holds" if worse else "fails")
+    before = drawn.analyze().findings
+    up = (_wanted(drawn.design) == {"higher"}) != worse
+    for turn in _some(rnd, drawn, lambda t, read: t[0] == "variant" and isinstance(read, dict)):
+        read: Any = drawn.table[turn]
+        moved = drawn.having(turn, {**read, "first": _moved(rnd, read["first"], up)})
+        for was, now in zip(before, moved.analyze().findings, strict=True):
+            for one, other in zip(was.decisions, now.decisions, strict=True):
+                if one.outcome != other.outcome == ("holds" if worse else "fails"):
+                    yield f"{turn} reads {'worse' if worse else 'better'}: {one!r} became {other!r}"
+
+
+def _wanted(design: Design) -> set[str]:
+    """Which way the decisions on the first metric want it to go."""
+    bounds = [design.threshold, *(g.threshold for g in design.guardrails if g.metric == "first")]
+    named = {">": "higher", "<": "lower"}
+    found = {named[bound.op[0]] for bound in bounds if bound}
+    if design.control or None in bounds[1:]:
+        found.add(design.metrics[0].direction)
+    return found
+
+
+def _moves_one_way(design: Design) -> bool:
+    shape, estimator = design.metrics[0].shape, design.primary and design.primary.estimator
+    spreads = shape == "count" and design.covers == "these-probes" or estimator == "mean"
+    refs = {g.estimator for g in design.guardrails if g.metric == "first" and shape == "scalar"}
+    same = design.comparison == "equivalence"
+    return not (spreads or refs or same) and len(_wanted(design)) == 1
+
+
+def _moved(rnd: random.Random, value: Any, up: bool) -> Any:
+    if isinstance(value, bool):
+        return up
+    if isinstance(value, tuple):
+        return rnd.randint(value[0], value[1]) if up else rnd.randint(0, value[0]), value[1]
+    return value + (1 if up else -1) * rnd.expovariate(1)
+
+
+def half_the_blocks_must_be_read(rnd: random.Random) -> Iterator[str]:
+    """Where fewer than half the planned blocks gave a value on every side, no decision holds or
+    fails and no A/A check is stable; and no worse holds only where half did without counting the
+    control's crashes."""
+    drawn = on_the_edge(rnd, draw(rnd), rnd.choice(["holds", "fails"]))
+    compares = drawn.design.control is not None
+    found = drawn.analyze()
+
+    def short(cell: int, sides: list[tuple[str, str]], valued: set[str]) -> bool:
+        blocks = {turn[2:] for turn in drawn.table if turn[3] == cell}
+        reads = [[drawn.table[*side, *block] for side in sides] for block in blocks]
+        given = [all(isinstance(r, dict) or r in valued for r in read) for read in reads]
+        return sum(given) < len(given) / 2
+
+    for f in found.findings:
+        cell = int(f.cell["size"])
+        valued = {CRASHED} if "counted as a failure" in f.reason else set()
+        for d in f.decisions:
+            sides = [("variant", f.subject)]
+            if d.form != "threshold":
+                sides.append(("control", "old"))
+            if d.outcome != "inconclusive" and short(cell, sides, valued):
+                yield f"half was not read: {d!r}"
+            if (
+                d.form == "non-inferiority"
+                and d.outcome == "holds"
+                and short(cell, sides[1:], set())
+            ):
+                yield f"the control failed over half: {d!r}"
+        twice = [("control", "old"), (CALIBRATION, "old")]
+        for c in found.calibration if compares else ():
+            if c.cell == f.cell and c.stable is not None and short(cell, twice, valued):
+                yield f"half was not read: {c!r}"
+
+
+def all_must_hold(rnd: random.Random) -> Iterator[str]:
+    """A finding holds only if its every decision does, and the run only if every finding does and
+    every A/A check is stable."""
+    found = on_the_edge(rnd, draw(rnd), rnd.choice(["holds", "fails"])).analyze()
+    for f in found.findings:
+        if f.outcome == "holds" and {d.outcome for d in f.decisions} != {"holds"}:
+            yield f"{f!r}"
+    stable = all(check.stable for check in found.calibration)
+    if found.outcome == "holds" and not (
+        stable and {f.outcome for f in found.findings} == {"holds"}
+    ):
+        yield f"{found!r}"
+
+
 def _differ(
     one: Analysis, other: Analysis, *, names: dict[str, str] | None = None, more: bool = False
 ) -> str:
@@ -230,6 +369,7 @@ def _differ(
         rows: dict[Any, tuple[Any, ...]] = {
             "verdict": (None if more else found.outcome, found.family)
         }
+        levels = [d.decided_at for f in found.findings for d in f.decisions]
         for f in found.findings:
             who = ((names or {}).get(f.subject, f.subject), cell_key(f.cell))
             rows[who] = (f.outcome,)
@@ -238,6 +378,10 @@ def _differ(
                     e.high - e.low if e else -1.0 for e in (d.interval, None if more else d.other)
                 ]
                 level, allowed = d.decided_at or 0.0, d.allowed or 0.0
+                # Holm gives tied decisions their steps in any order, and which of them gets
+                # which moves no outcome.
+                if sum(pytest.approx(level, rel=1e-6) == other for other in levels) > 1:
+                    allowed = 0.0
                 if d.decided_at is None or level > 0.99:  # on the bound: rounding picks the side
                     level = allowed = 1.0
                 rows[who, i] = (d.outcome, d.n, level, allowed, *wide)
@@ -323,6 +467,10 @@ def repeating_what_never_varies_says_nothing(rnd: random.Random) -> Iterator[str
 PROMISES = (
     a_crash_never_helps,
     a_loss_never_helps,
+    the_controls_crash_never_helps,
+    a_worse_reading_never_helps,
+    half_the_blocks_must_be_read,
+    all_must_hold,
     names_and_order_say_nothing,
     the_way_round_says_nothing,
     repeating_what_never_varies_says_nothing,

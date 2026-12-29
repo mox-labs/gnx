@@ -78,10 +78,10 @@ changes an interval.
 
 **Lost trials.** A trial the harness or a sensor failed is missing data: it is left out and
 counted. Too much of it decides nothing. A decision, and an A/A check, is undecided when fewer
-than :data:`MIN_READ` of its planned blocks were read, or when one side lost more blocks than
-the other by more than a fair coin explains (:data:`LOPSIDED`): what remains of a side that
-loses its slow trials flatters it. It is said per decision, so a guardrail that was read still
-fails.
+than :data:`MIN_READ` of its planned blocks gave a value on every side, or when one side lost
+more blocks than the other by more than a fair coin explains (:data:`LOPSIDED`): what remains of a
+side that loses its slow trials flatters it. It is said per decision, so a guardrail that was read
+still fails.
 
 **Failures.** A trial the subject failed is no loss, and counts against the subject. Where every
 deciding metric is a pass rate (a boolean), it reads as the value that fails the decision
@@ -207,9 +207,9 @@ METHOD: tuple[str, ...] = (
     "worse holds only if it does without the blocks the control failed as well. "
     "Where a number, a count or an equivalence decides, one fails the subject, and one of the "
     "control's makes the finding inconclusive.",
-    f"A decision is inconclusive when the harness or a sensor lost more than {1 - MIN_READ:.0%} of "
-    "its blocks, or lost more of one side's than the other's by more than a fair coin gives one "
-    f"time in {1 / LOPSIDED:.0f}.",
+    f"A decision is inconclusive when fewer than {MIN_READ:.0%} of its blocks gave a value on "
+    "every side, or when the harness or a sensor lost more of one side's than the other's by more "
+    f"than a fair coin gives one time in {1 / LOPSIDED:.0f}.",
     f"Fewer than {MIN_BLOCKS} usable blocks on a side decide nothing ({MEDIAN_MIN} for a "
     "median); every trial reading the same number decides nothing.",
 )
@@ -563,21 +563,16 @@ class _Data:
             if (counted := reading.counted()) is not None
         }
 
-    def lost(self, who: _SubjectInCell, measure: _Measure) -> tuple[set[Block], set[Block]]:
-        """The blocks planned for one subject in one cell, and those of them in which the harness
-        or a sensor left nothing to read. A trial the subject failed is not lost."""
+    def unread(self, who: _SubjectInCell, measure: _Measure) -> tuple[set[Block], set[Block]]:
+        """The blocks planned for one subject in one cell, and those of them that gave no value."""
         name = measure.metric.name
         read: set[Block] = set(
             self.counts(who, name)
             if measure.metric.shape == "count"
             else self.sample(who, name, measure.statistic)
         )
-        planned = {
-            trial.block: trial.seq for trial in self.trials.values() if self._belongs(trial, who)
-        }
-        return set(planned), {
-            block for block, seq in planned.items() if block not in read and not self.crashed(seq)
-        }
+        planned = {trial.block for trial in self.trials.values() if self._belongs(trial, who)}
+        return planned, planned - read
 
     def crashed(self, seq: int) -> bool:
         """Whether the subject failed this trial."""
@@ -890,15 +885,19 @@ def _unless_lost(
     """``found``, without its interval when too much of what it rests on was lost."""
     if found.problem not in ("", _FLAT):
         return found  # it has no interval, and says why
-    each = [data.lost(side, measure) for side in sides]
+    each = [data.unread(side, measure) for side in sides]
     planned = set.intersection(*(blocks for blocks, _ in each))
-    lost = [gone & planned for _, gone in each]
-    read, whole = len(planned - set.union(*lost)), len(planned) + data.left_out
-    counted = ", ".join(
-        f"{side.subject}{' (A/A turn)' if side.role == CALIBRATION else ''} {len(gone)}"
-        for side, gone in zip(sides, lost, strict=True)
-    )
-    said = f"{read} of {whole} blocks (lost by the harness or a sensor: {counted})"
+    read = len(planned.difference(*(gone for _, gone in each)))
+    whole = len(planned) + data.left_out
+    lost: list[set[Block]] = []
+    told: list[str] = []
+    for side, (_, gone) in zip(sides, each, strict=True):
+        failed = gone & data.failed(side)
+        lost.append((gone & planned) - failed)
+        turn = " (A/A turn)" if side.role == CALIBRATION else ""
+        crashes = f" and {len(failed)} it failed" if failed else ""
+        told.append(f"{side.subject}{turn} {len(lost[-1])}{crashes}")
+    said = f"{read} of {whole} blocks (lost by the harness or a sensor: {', '.join(told)})"
     if read < MIN_READ * whole:
         return replace(found, span=None, problem=f"too little was read: {said}")
     if len(lost) == 2:
@@ -922,6 +921,14 @@ class Pending:
     level: float | None = None
 
 
+def _void(item: Pending, reason: str) -> Pending:
+    """``item`` undecided for ``reason``. It stays in the family, and unlocks nothing there."""
+    if item.level is None:
+        return item
+    decision = item.decision.model_copy(update={"reason": reason})
+    return Pending(decision, level=math.inf)
+
+
 def settle_family(pending: Sequence[Pending]) -> dict[Pending, Decision]:
     """Each decision as the family allows it. ``holds`` is read at the full level (the
     verdict needs every decision to hold); ``fails`` by Holm's step-down procedure over the
@@ -938,13 +945,10 @@ def settle_family(pending: Sequence[Pending]) -> dict[Pending, Decision]:
     #: For each decision whose candidate is ``fails``: its Holm level, and whether the
     #: step-down reached it before stopping.
     holm: dict[Pending, tuple[float, bool]] = {}
-    going, step, before = True, 0.0, -1.0
+    going = True
     for index, item in enumerate(sorted(family, key=fails_level)):
-        # Equals, to the precision a level is found with, share a step whatever their order.
-        if not math.isclose(fails_level(item), before, rel_tol=1e-6):
-            step = _ALPHA / (size - index)
-        before = fails_level(item)
-        going = going and before <= step
+        step = _ALPHA / (size - index)
+        going = going and fails_level(item) <= step
         holm[item] = (step, going)
 
     for item in family:
@@ -1641,9 +1645,12 @@ def analyze(
     if observes(design.analysis):
         return _observations(data, base, primary)
     asked = _Asked()
-    drafts = [
-        (who, _decisions(data, who, primary, asked), _forced(data, who)) for who in _decided(data)
-    ]
+    drafts = []
+    for who in _decided(data):
+        pending, forced = _decisions(data, who, primary, asked), _forced(data, who)
+        if forced[0] == "inconclusive":
+            pending = tuple(_void(item, forced[1]) for item in pending)
+        drafts.append((who, pending, forced))
     settled = settle_family([item for _, pending, _ in drafts for item in pending])
     findings: list[Finding] = []
     for who, pending, forced in drafts:

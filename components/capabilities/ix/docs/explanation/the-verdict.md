@@ -48,11 +48,13 @@ every verdict.
    made, since nothing then shows that it did. The report says which. The check never
    changes an interval.
 6. **Too much lost.** A trial the harness or a sensor failed is left out. A decision, and an A/A
-   check, is inconclusive when fewer than half its planned blocks were read, or when one side lost
-   more blocks than the other by more than a fair coin gives one time in ten (five to none, or
-   seven to one): a build whose slow trials time out in the tool looks fast on those left. The
-   reason says who lost how many. It is per decision, so a guardrail that was read still fails.
-   Half and one in ten are conventions. In a run of a few blocks the second rule sees little.
+   check, is inconclusive when fewer than half its planned blocks gave a value on every side, or
+   when one side lost more blocks than the other by more than a fair coin gives one time in ten
+   (five to none, or seven to one): a build whose slow trials time out in the tool looks fast on
+   those left. The reason says who lost how many. It is per decision, so a guardrail that was read
+   still fails. Half and one in ten are conventions, and no cure: where the trials lost were the bad
+   ones, a false claim can still hold. Four losses to none in 10 blocks pass, and so do 40 in 80
+   trials of one subject, so read what was lost before you rely on a verdict.
 7. **A trial the subject failed** (it exited, it ran past its time) counts against it. Where
    every deciding metric is a pass rate, it is one failure in the rate, for every subject, the
    control too: 39 passes and a crash are 39 of 40, and a crash the variant no longer has is a

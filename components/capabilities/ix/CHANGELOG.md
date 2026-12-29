@@ -19,9 +19,9 @@
   `superiority` or in a genre that compares nothing, and a primary's `threshold` in one that compares.
   Each was ignored without a word.
 - **Too much lost decides nothing.** A decision, or the check of the control against itself, is
-  `inconclusive` when fewer than half its planned blocks could be read, or when the harness or a
-  sensor lost more of one side's than chance explains. A variant that lost 47 of its 50 trials held
-  on the other 3.
+  `inconclusive` when fewer than half its planned blocks gave a value on every side, or when the
+  harness or a sensor lost more of one side's than chance explains. A variant that lost 47 of its 50
+  trials held on the other 3.
 - **In a pass rate, a trial the subject failed is one failure**, for every subject, the control too.
   It used to fail the whole finding, and one of the control's left a comparison `inconclusive`. A
   claim of no worse holds only if it also holds without the blocks the control failed, on half the
@@ -33,8 +33,8 @@
 
 - **A mutant applied again no longer counts as new evidence.** A genre may cap its repeats
   (`repeats.max`), and `mutation-score` and `mutation-regress` do, at 1 (`repeats_above_max`).
-- Decisions with the same evidence are allowed the same level (`allowed`), whatever order they came
-  in. No verdict moves.
+- A cell that the control's failures left `inconclusive` no longer loosens the correction for the
+  other decisions of the run.
 - The `characterize` example of `ix --skill` used `estimator: max`, which has no interval.
 
 ## 0.13.0 — 2026-12-24

@@ -759,6 +759,41 @@ class TestACrashNeverHelps:
             assert "without the 10 block(s) in which the control failed" in decision.reason
             assert ("crosses" in decision.reason) == (outcome == "inconclusive")
 
+    def test_where_it_has_no_value_its_block_is_not_read(
+        self, evaluate_data: dict[str, Any], vocabulary: Vocabulary
+    ) -> None:
+        """Regression: a check made on 6 blocks of 100 called the control stable."""
+        rows = {"control": "p" * 100, "calibration": "c" * 94 + "p" * 6, "variant": "p" * 100}
+        shape = {"genre": "compare", "comparison": "equivalence", "margin": "5pp"}
+        (check,) = _passes(evaluate_data, vocabulary, rows, **shape).calibration
+        assert check.stable is None
+        assert "6 of 100 blocks" in check.reason and "94 it failed" in check.reason
+
+    def test_a_cell_the_control_made_inconclusive_unlocks_nothing_for_another(
+        self, compare_data: dict[str, Any], vocabulary: Vocabulary
+    ) -> None:
+        """Regression: its decision took Holm's first step, and let the other cell's fail at a
+        level it could not have reached among two."""
+        compare_data["factors"] = {"size": ["1MiB", "1GiB"]}
+        compare_data["probes"][0]["target"] = "{url}/{size}"
+        tables = _compare(compare_data, vocabulary, margin="5")
+        crash = next(t.seq for t in tables.trials if t.role == "control")
+        voided = next(t.cell for t in tables.trials if t.seq == crash)
+        tables.measure({"buffered": 100.0, "streaming": 100.0}, fail={crash: "subject"})
+        by_seq = {trial.seq: trial for trial in tables.trials}
+        for at, reading in enumerate(tables.readings):
+            trial = by_seq[reading.seq]
+            slower = (150 if trial.cell == voided else 105.82) + (-1) ** trial.repeat
+            value = slower if trial.role == "variant" else 100.0
+            tables.readings[at] = reading.model_copy(update={"statistics": {"p99": value}})
+        found = {f.cell["size"]: f for f in tables.analyze().findings}
+        cell = found.pop(voided["size"])
+        assert cell.outcome == cell.decisions[0].outcome == "inconclusive"
+        assert cell.decisions[0].reason == "the control failed 1 of 20 trial(s)"
+        ((other,),) = [f.decisions for f in found.values()]
+        assert other.decided_at is not None and 0.025 < other.decided_at < 0.05
+        assert (other.outcome, other.allowed) == ("inconclusive", 0.025)
+
     @pytest.mark.parametrize("genre", ["mutation-score", "check"])
     def test_where_no_rate_decides_every_rate_leaves_it_out(
         self, genre: str, evaluate_data: dict[str, Any], vocabulary: Vocabulary
@@ -790,6 +825,37 @@ class TestWhatOneTrialTurns:
         for last, outcome in (("x", "inconclusive"), ("c", "holds")):
             rows = {"subject": "p" * 29 + "x" * 30 + last}
             assert _passes(evaluate_data, vocabulary, rows, threshold=bar).outcome == outcome
+
+    @pytest.mark.parametrize(
+        ("control", "variant", "asked"),
+        [
+            # The one block the variant lost.
+            ("{}" + "p" * 39, "f" + "p" * 39, {"margin": "10pp"}),
+            # Its probe's other repeat was a gain, and is all that is left of the probe.
+            ("{}f" + "p" * 18, "p" * 20, {"margin": "22pp", "repeats": 2}),
+        ],
+    )
+    def test_a_crash_of_the_control_leaves_no_loss_to_see(
+        self,
+        control: str,
+        variant: str,
+        asked: dict[str, Any],
+        evaluate_data: dict[str, Any],
+        vocabulary: Vocabulary,
+    ) -> None:
+        asked = {"genre": "regress", "covers": "probes-like-these", **asked}
+        for first, outcome in (("p", "inconclusive"), ("c", "holds")):
+            rows = {"control": control.format(first), "variant": variant}
+            assert _passes(evaluate_data, vocabulary, rows, **asked).outcome == outcome
+
+    def test_a_worse_reading_can_narrow_a_mean_or_a_pooled_count(self) -> None:
+        """An outlier brought nearer the rest: less spread, and a claim it held back holds."""
+        near = [21.0, 21.2, 20.8, 21.1, 20.9]
+        far, brought = intervals.mean([*near, 30.0]), intervals.mean([*near, 21.0])
+        assert far.above(20) > 0.05 > brought.above(20)
+        most, less = [7, 2, 10, 10, 3, 6], [7, 2, 9, 10, 3, 6]
+        burst, calmer = (intervals.clustered_rate(e, [10] * 6) for e in (most, less))
+        assert burst.above(0.3) > 0.05 > calmer.above(0.3)
 
 
 class TestWhatTheClaimCovers:
@@ -960,6 +1026,11 @@ class TestGuardrailsAndCorrection:
         settled = stats.settle_family(mixed)
         assert [settled[item].outcome for item in mixed] == ["fails", "holds"]
         assert settled[mixed[0]].allowed == 0.025  # the first of two steps
+
+        # Regression: two that nearly tied across a step were both held to the stricter one, and
+        # the second stopped every decision after it.
+        near = [stats.Pending(decision, "fails", p) for p in (0.016666666, 0.016666667, 0.0202)]
+        assert {settled.outcome for settled in stats.settle_family(near).values()} == {"fails"}
 
     def test_every_variant_in_every_cell_is_one_of_the_family(
         self, compare_data: dict[str, Any], vocabulary: Vocabulary
