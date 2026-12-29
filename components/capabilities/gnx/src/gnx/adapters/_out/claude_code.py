@@ -51,7 +51,8 @@ class ClaudeCode:
                 continue
             plugin, _, marketplace = str(entry.get("id", "")).rpartition("@")
             version = str(entry.get("folderVersion") or entry.get("version", ""))
-            found.append(Installed(plugin, marketplace, str(entry.get("scope", "")), version))
+            scope, enabled = str(entry.get("scope", "")), entry.get("enabled") is not False
+            found.append(Installed(plugin, marketplace, scope, version, enabled))
         return found
 
     def add(self, folder: Path) -> Step:
@@ -66,6 +67,13 @@ class ClaudeCode:
         does = f"install the plugin {plugin}{also} in Claude Code, {scope} scope"
         named = f"{plugin}@{marketplace}"
         return step(does, "claude", "plugin", "install", named, "--scope", scope)
+
+    def enable(self, installed: Installed) -> Step:
+        """No scope: one installed for the person can be disabled in a project, and Claude Code
+        finds where when it is not told, and refuses when it is told the scope of the install."""
+        named = f"{installed.plugin}@{installed.marketplace}"
+        does, undo = f"enable the plugin {installed.plugin}", f"claude plugin disable {named}"
+        return step(does, "claude", "plugin", "enable", named, undo=(undo,))
 
     def forget_command(self, marketplace: str) -> str:
         return f"claude plugin marketplace remove {marketplace}"

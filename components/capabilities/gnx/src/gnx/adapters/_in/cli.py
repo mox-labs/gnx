@@ -315,48 +315,56 @@ def plugin_install(name: str, scope: str, approve: str | None, as_json: bool) ->
     gives the command that carries out those steps and no others. Run again after gnx is
     upgraded, it brings every plugin up to date.
     """
-    steps = commandline.plan_install(name, scope)
-
-    def show() -> None:
-        if steps and not as_json:
-            click.echo(f"To install {name}, gnx will:")
-            for i, step in enumerate(steps, start=1):
-                click.echo(
-                    f"  {i}. {step.does}" + (f"\n     {step.command}" if step.command else "")
-                )
+    plan = commandline.plan_install(name, scope)
+    if not as_json:
+        _show(plan)
+    if plan.steps and approve is None and not as_json and _agreed():
+        approve = plan.id
+        plan = commandline.plan_install(name, scope)  # the question may have waited a long time
+        if plan.id != approve:
+            _show(plan)
 
     def say(status: str, report: commandline.Report | None = None) -> None:
         if as_json:
-            shown = [{"does": step.does, "command": step.command} for step in steps]
-            document = {"schema": "gnx.v1.plugin-install", "status": status, "steps": shown}
+            document = {
+                "schema": "gnx.v1.plugin-install",
+                "status": status,
+                "purpose": plan.purpose,
+                "steps": [{"does": step.does, "command": step.command} for step in plan.steps],
+                "undo": plan.undo,
+            }
             click.echo(json.dumps(document | (_report(report) if report else {}), indent=2))
 
-    show()
-    if steps and approve is None and not as_json and _agreed():
-        approve = commandline.approval(steps)
-        steps = commandline.plan_install(name, scope)  # the question may have waited a long time
-        if commandline.approval(steps) != approve:
-            show()
-    if steps and (these := commandline.approval(steps)) != approve:
+    if plan.steps and plan.id != approve:
         say("not_approved")
-        why = (
-            "these steps are not the ones approved" if approve else "this needs a person's approval"
-        )
-        again = f"{commandline.install_command(name, scope)} --approve {these}"
+        why = "these steps are not the ones approved" if approve else "this needs a person's yes"
+        again = f"{commandline.install_command(name, scope)} --approve {plan.id}"
         raise commandline.CommandError(
             f"{why}; nothing was changed",
             kind="not_approved",
-            fix=f"show the person these steps; once they agree, run `{again}`",
+            fix=f"show the person all of this; once they agree, run `{again}`",
         )
     try:
         report = commandline.install(
-            name, scope, steps, lambda step: None if as_json else click.echo(f"... {step.does}")
+            scope, plan, lambda step: None if as_json else click.echo(f"... {step.does}")
         )
     except commandline.CommandError:
         say("failed")
         raise
-    say("unmet" if report.problems else "done" if steps else "nothing_to_do", report)
+    say("unmet" if report.problems else "done" if plan.steps else "nothing_to_do", report)
     _finish(report, as_json=as_json)
+
+
+def _show(plan: commandline.Plan) -> None:
+    if not plan.steps:
+        return
+    click.echo(f"{plan.plugin.name} {plan.plugin.version}: {plan.purpose}")
+    click.echo("To install it, gnx will:")
+    for i, step in enumerate(plan.steps, start=1):
+        click.echo(f"  {i}. {step.does}" + (f"\n     {step.command}" if step.command else ""))
+    click.echo("To undo it later:")
+    for each in plan.undo:
+        click.echo(f"  - {each}")
 
 
 def _agreed() -> bool:
@@ -389,7 +397,10 @@ def _report(report: commandline.Report) -> dict[str, Any]:
 def _finish(report: commandline.Report, *, as_json: bool) -> None:
     if not as_json:
         for plugin in report.plugins:
-            at = ", ".join(f"{i.version} ({i.scope})" for i in plugin.installed)
+            at = ", ".join(
+                f"{i.version} ({i.scope}{'' if i.enabled else ', disabled'})"
+                for i in plugin.installed
+            )
             click.echo(f"{plugin.name}: {f'installed {at}' if at else 'not installed'}")
             for command, where in plugin.needs.items():
                 click.echo(f"  {command}: {where or 'not on PATH'}")

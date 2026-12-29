@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import hashlib
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Literal, Protocol
 
@@ -25,13 +25,32 @@ class Step:
     does: str
     run: Callable[[], object]
     command: str | None = None
+    #: What puts back what it changed, in the order to do it: commands, or words.
+    undo: tuple[str, ...] = ()
 
 
-def approval(steps: Sequence[Step]) -> str:
-    """What a person's yes to ``steps`` is known by: it changes when anything they are shown
-    does."""
-    shown = repr([(step.does, step.command) for step in steps])
-    return hashlib.sha256(shown.encode()).hexdigest()[:12]
+@dataclass(frozen=True)
+class Plan:
+    """What a person is shown, to say yes or no to."""
+
+    plugin: Plugin
+    steps: tuple[Step, ...]
+
+    @property
+    def purpose(self) -> str:
+        return " ".join(self.plugin.description.split())
+
+    @property
+    def undo(self) -> tuple[str, ...]:
+        """What would put everything back, the last thing done first."""
+        return tuple(each for step in reversed(self.steps) for each in step.undo)
+
+    @property
+    def id(self) -> str:
+        """What a yes to it is known by: it changes when anything shown does."""
+        steps = [(step.does, step.command) for step in self.steps]
+        shown = repr((self.plugin.name, self.plugin.version, self.purpose, steps, self.undo))
+        return hashlib.sha256(shown.encode()).hexdigest()[:12]
 
 
 @dataclass(frozen=True)
@@ -40,6 +59,7 @@ class Installed:
     marketplace: str
     scope: str
     version: str
+    enabled: bool = True
 
 
 class PluginHost(Protocol):
@@ -60,12 +80,15 @@ class PluginHost(Protocol):
         says of it. None when it knows none of that name."""
 
     def installed(self) -> list[Installed]:
-        """What a session opened here would have."""
+        """What is installed for a session opened here."""
 
     def add(self, folder: Path) -> Step: ...
 
     def install(self, plugin: str, requires: Sequence[str], marketplace: str, scope: str) -> Step:
         """Installs ``plugin``, and with it those it ``requires`` that are not there."""
+
+    def enable(self, installed: Installed) -> Step:
+        """Turns a disabled plugin on, wherever it was turned off."""
 
     def forget_command(self, marketplace: str) -> str: ...
 
@@ -117,7 +140,7 @@ class Report:
     next: str | None = None
 
 
-def plan(on: Machine, name: str, scope: str, keep: Step | None) -> list[Step]:
+def plan(on: Machine, name: str, scope: str, keep: Step | None) -> Plan:
     """What installing the plugin ``name`` takes here; empty when nothing. ``keep`` installs
     this gnx for good, when it is not. Raises when a person has to act first."""
     plugins = _named(on.bundles, name)
@@ -132,18 +155,31 @@ def plan(on: Machine, name: str, scope: str, keep: Step | None) -> list[Step]:
     steps = [keep] if keep else []
     if state != "current":
         does = f"write the plugins of {on.folder.maker} into {on.folder.path}"
-        if state == "stale":
-            does += f", replacing those of {on.folder.made_by()}"
-        steps.append(Step(does, on.folder.write))
+        undo = f"delete {on.folder.path}"
+        if state == "stale" and (made_by := on.folder.made_by()) != on.folder.maker:
+            does += f", replacing those of {made_by}"
+            undo = f"go back to {made_by}, and install the plugin again with it"
+        elif state == "stale":
+            does += ", replacing the changes made there since it wrote them"
+            undo = f"those changes cannot be had back: copy {on.folder.path} first to keep them"
+        steps.append(Step(does, on.folder.write, undo=(undo,)))
     if source is None:
-        steps.append(on.host.add(on.folder.path))
+        forget = on.host.forget_command(market)
+        steps.append(replace(on.host.add(on.folder.path), undo=(forget,)))
     here = [i for i in on.host.installed() if i.marketplace == market]
-    required = [plugin.name for plugin in plugins[1:]]
-    if (name, scope) not in {(i.plugin, i.scope) for i in here} or not all(
-        _covered(on, here, each, scope) for each in required
-    ):
-        steps.append(on.host.install(name, required, market, scope))
-    return steps
+    names = [plugin.name for plugin in plugins]
+    installs = {each: _covering(on, here, each, scope) for each in names}
+    installs[name] = [i for i in installs[name] if i.scope == scope]
+    if all(installs.values()):
+        # What is required first: enabling what requires it would do both, and the second fail.
+        off = [i[0] for i in reversed(installs.values()) if not any(each.enabled for each in i)]
+        steps += [on.host.enable(each) for each in off]
+    else:
+        there = {i.plugin for i in here if i.scope == scope}
+        new = [Installed(each, market, scope, "") for each in names if each not in there]
+        undone = tuple(on.host.uninstall_command(each) for each in new)
+        steps.append(replace(on.host.install(name, names[1:], market, scope), undo=undone))
+    return Plan(plugins[0], tuple(steps))
 
 
 def carry_out(
@@ -168,8 +204,9 @@ def carry_out(
             ) from error
 
 
-def check(on: Machine, name: str | None = None) -> Report:
-    """Hold the plugin ``name``, or every one installed from the folder, to what is here."""
+def check(on: Machine, name: str | None = None, scope: str | None = None) -> Report:
+    """Hold the plugin ``name``, in ``scope`` when one is given, or every one installed from the
+    folder, to what is here."""
     report, market = Report(), on.bundles.local
     if absent := on.host.absent():
         report.problems.append(absent)
@@ -183,21 +220,27 @@ def check(on: Machine, name: str | None = None) -> Report:
         mine = tuple(i for i in here if i.plugin == plugin.name)
         needs = {command: on.find(command) for command in plugin.needs}
         report.plugins.append(Checked(plugin.name, mine, needs))
-        if plugin.name == name and not mine:
-            message = f"{name} is not installed from {market}"
-            report.problems.append(_problem(on, name, "missing", message, here, name))
-        report.problems += [
-            Problem(
-                path=plugin.name,
-                kind="missing",
-                message=f"{plugin.name} is installed in {i.scope} scope and requires {other}, "
-                "which is not there",
-                fix=on.install_command(plugin.name, i.scope),
+        if plugin.name == name and not any(scope in (None, i.scope) for i in mine):
+            message = f"{name} is not installed from {market}" + (
+                f" in {scope} scope" * bool(scope)
             )
-            for i in mine
-            for other in plugin.requires
-            if not _covered(on, here, other, i.scope)
-        ]
+            fix = on.install_command(name, scope or next(iter(on.host.scopes)))
+            report.problems.append(Problem(path=name, kind="missing", message=message, fix=fix))
+        for i in mine:
+            this = f"{plugin.name} is installed in {i.scope} scope and"
+            if not i.enabled:
+                report.problems.append(_disabled(on, plugin.name, f"{this} disabled", i))
+            for other in plugin.requires:
+                found = _covering(on, here, other, i.scope)
+                if not found:
+                    message = f"{this} requires {other}, which is not there"
+                    fix = on.install_command(plugin.name, i.scope)
+                    report.problems.append(
+                        Problem(path=plugin.name, kind="missing", message=message, fix=fix)
+                    )
+                elif not any(each.enabled for each in found):
+                    message = f"{this} requires {other}, which is disabled"
+                    report.problems.append(_disabled(on, plugin.name, message, found[0]))
         report.problems += [_unreachable(on, plugin.name, c) for c, at in needs.items() if not at]
         report.warnings += [
             Problem(
@@ -220,10 +263,13 @@ def check(on: Machine, name: str | None = None) -> Report:
         if state == "foreign":
             report.problems.append(_foreign(on))
         elif state != "current":
-            message = f"there are no plugins in {at}"
-            if state == "stale":
-                message = f"the plugins in {at} are those of {on.folder.made_by()}"
-            message += f", and this is {on.folder.maker}"
+            message = f"there are no plugins in {at}, and this is {on.folder.maker}"
+            if state == "stale" and (made_by := on.folder.made_by()) == on.folder.maker:
+                message = f"{at} was changed since {made_by} wrote it"
+            elif state == "stale":
+                message = (
+                    f"the plugins in {at} are those of {made_by}, and this is {on.folder.maker}"
+                )
             report.problems.append(_problem(on, "folder", state, message, here, first))
         elif source is None:
             message = f"{on.host.name} has not been told of {at}"
@@ -250,11 +296,16 @@ def _named(bundles: Bundles, name: str) -> tuple[Plugin, ...]:
     return bundles.with_required(name)
 
 
-def _covered(on: Machine, here: Sequence[Installed], plugin: str, scope: str) -> bool:
-    """``plugin`` is installed wherever ``scope`` reaches."""
+def _covering(on: Machine, here: Sequence[Installed], plugin: str, scope: str) -> list[Installed]:
+    """The installs of ``plugin`` that reach wherever ``scope`` does, disabled ones included."""
     widest_first = list(on.host.scopes)
     covering = widest_first[: widest_first.index(scope) + 1] if scope in widest_first else [scope]
-    return any(i.plugin == plugin and i.scope in covering for i in here)
+    return [i for i in here if i.plugin == plugin and i.scope in covering]
+
+
+def _disabled(on: Machine, path: str, message: str, installed: Installed) -> Problem:
+    fix = on.host.enable(installed).command or ""
+    return Problem(path=path, kind="disabled", message=message, fix=fix)
 
 
 def _problem(

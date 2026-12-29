@@ -5,6 +5,7 @@ which it says by setting ``UV``."""
 from __future__ import annotations
 
 import os
+import shlex
 import shutil
 import sys
 from functools import cache
@@ -34,7 +35,9 @@ def keep(distribution: str, version: str) -> Step:
         f"install {distribution} {version} to stay, since uvx runs it from a temporary "
         "environment and the plugins call its commands"
     )
-    return step(does, os.environ["UV"], "tool", "install", f"{distribution}=={version}")
+    uv = os.environ["UV"]
+    undo = (shlex.join((uv, "tool", "uninstall", distribution)),)
+    return step(does, uv, "tool", "install", f"{distribution}=={version}", undo=undo)
 
 
 def find(command: str) -> str | None:

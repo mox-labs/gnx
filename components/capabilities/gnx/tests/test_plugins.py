@@ -40,6 +40,9 @@ else:
     if args[:2] == ["marketplace", "add"]:
         market = json.loads((pathlib.Path(args[2]) / ".claude-plugin/marketplace.json").read_text())
         state["markets"] = [{{"name": market["name"], "source": "directory", "path": args[2]}}]
+    elif args[0] == "enable":
+        for entry in state["installed"]:
+            entry["enabled"] = entry.get("enabled", True) or entry["id"] == args[1]
     elif not state["forgets"]:
         wanted, (_, market) = [args[1]], args[1].split("@")
         plugins = pathlib.Path(state["markets"][0]["path"]) / "plugins"
@@ -418,6 +421,87 @@ def test_a_name_the_catalog_does_not_have_is_refused(machine: Machine) -> None:
         assert result.exit_code == 4 and "composed" in error(result)["fix"]
 
 
+def test_a_plan_opens_with_what_the_plugin_is_for_and_ends_with_how_to_undo_it(
+    uvx: Machine,
+) -> None:
+    undo = [
+        "claude plugin uninstall composed@demo-local --scope user",
+        "claude plugin uninstall tooled@demo-local --scope user",
+        "claude plugin marketplace remove demo-local",
+        f"delete {uvx.folder}",
+        f"{uvx.bin / 'uv'} tool uninstall gnx-sdk",
+    ]
+
+    shown = gnx("install", "composed").stdout.splitlines()
+
+    assert shown[0] == "composed 1.0.0: Builds on another."
+    assert [line.strip(" -") for line in shown[-5:]] == undo
+    told = json.loads(gnx("install", "composed", "--json").stdout)
+    assert (told["purpose"], told["undo"]) == ("Builds on another.", undo)
+
+
+def test_an_approval_is_of_all_that_is_shown(machine: Machine) -> None:
+    before = gnx("install", "plain").stderr
+    manifest = machine.catalog / "bundles.yaml"
+    manifest.write_text(manifest.read_text().replace("Text alone.", "Something else."))
+    assert gnx("install", "plain").stderr != before
+
+
+def test_a_folder_changed_by_hand_is_said_to_be_changed(machine: Machine) -> None:
+    assert approved("plain").exit_code == 0
+    (machine.folder / "plugins" / "plain" / "skills" / "plain" / "SKILL.md").write_text("Mine.")
+    said = error(gnx("check", "--json"))["message"]
+    assert "was changed since gnx" in said and "and this is" not in said
+    planned = gnx("install", "plain").stdout
+    assert "replacing the changes made there since" in planned
+    assert "copy" in planned.splitlines()[-1], "those changes cannot be had back"
+
+    (machine.folder / ".made-by-gnx").write_text("gnx 0.0.1\n")
+    assert "are those of gnx 0.0.1, and this is gnx" in error(gnx("check", "--json"))["message"]
+
+
+def test_a_disabled_plugin_is_said_and_meets_no_requirement(machine: Machine) -> None:
+    machine.script(machine.bin / "tool")
+    assert approved("composed").exit_code == 0
+    composed, tooled = machine.state["installed"]
+    machine.says(installed=[composed, tooled | {"enabled": False}], did=[])
+
+    refused = gnx("check", "composed", "--json")
+
+    assert refused.exit_code == 11 and "requires tooled, which is disabled" in refused.stderr
+    enable = "claude plugin enable tooled@demo-local"
+    assert {p["fix"] for p in error(refused)["problems"]} == {enable}
+    assert "tooled: installed 1.0.0 (user, disabled)" in gnx("check").stdout
+    assert enable in gnx("install", "composed").stdout
+    assert approved("composed").exit_code == 0
+    assert machine.did == ["claude enable tooled@demo-local"]
+
+
+def test_the_check_after_an_install_looks_at_the_scope_asked_for(machine: Machine) -> None:
+    assert approved("plain", "--scope", "local").exit_code == 0
+    machine.says(forgets=True)
+    result = approved("plain", "--json")
+    assert result.exit_code == 11 and json.loads(result.stdout)["status"] == "unmet"
+    assert error(result)["fix"] == "gnx plugin install plain --scope user"
+
+
+def test_a_link_or_a_file_that_was_added_makes_the_folder_stale(machine: Machine) -> None:
+    assert approved("plain").exit_code == 0
+    added = machine.folder / "plugins" / "plain" / "skills"
+    (added / ".DS_Store").touch()
+    assert gnx("check").exit_code == 0, "macOS writes that one"
+    (added / "extra").symlink_to(machine.catalog)
+    assert gnx("check").exit_code == 11
+    (added / "extra").unlink()
+    (added / "x.DS_Store.md").touch()
+    assert gnx("check").exit_code == 11
+    (added / "x.DS_Store.md").unlink()
+    text = added / "plain" / "SKILL.md"
+    text.unlink()
+    text.symlink_to(machine.skill)
+    assert gnx("check").exit_code == 11, "the same text, by a link"
+
+
 def test_only_the_steps_that_were_shown_are_carried_out(machine: Machine) -> None:
     shown = gnx("install", "plain").stderr
     [approval] = re.findall(r"--approve (\w+)", shown)
@@ -442,7 +526,7 @@ def test_steps_that_changed_while_the_question_waited_are_shown_and_not_run(
 
     monkeypatch.setattr("gnx.adapters._in.cli._agreed", slowly)
     result = gnx("install", "plain")
-    assert result.exit_code == 12 and result.stdout.count("To install plain") == 2
+    assert result.exit_code == 12 and result.stdout.count("To install it") == 2
     assert machine.did == [] and not machine.folder.exists()
 
 

@@ -21,9 +21,9 @@ def run(*command: str) -> str:
     return done.stdout.strip()
 
 
-def step(does: str, *command: str) -> Step:
+def step(does: str, *command: str, undo: tuple[str, ...] = ()) -> Step:
     """A step that runs ``command``, and shows the one it runs."""
-    return Step(does, lambda: run(*command), shlex.join(command))
+    return Step(does, lambda: run(*command), shlex.join(command), undo)
 
 
 def _failed(command: tuple[str, ...], said: str) -> CommandError:

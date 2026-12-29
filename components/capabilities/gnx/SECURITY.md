@@ -138,8 +138,8 @@ What gnx does:
 - **It changes nothing before a yes.** Every step is shown first, with its exact command where it is
   one. The question is asked only of a person at a terminal, and its default is no. Anywhere else gnx
   shows the steps and exits 12.
-- **It carries out what was shown.** `--approve` takes an id made from the steps as they were shown. If
-  the steps are different by then, gnx shows the new ones and stops, as it does when they change while
+- **It carries out what was shown.** `--approve` takes an id made from the plan as it was shown. If
+  that is different by then, gnx shows the new ones and stops, as it does when they change while
   a person at a terminal is thinking. Under `uvx` the command to run next names this release.
 - **It drives Claude Code and uv, and writes none of their files.** Each command is an argument list,
   never a shell line, with nothing on stdin. The plugin's name is one the manifest has, the scope one

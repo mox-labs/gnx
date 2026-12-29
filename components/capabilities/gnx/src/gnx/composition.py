@@ -14,7 +14,7 @@ from gnx.adapters._out.local_folder import LocalFolder
 from gnx.domain.catalog import Component, check_layout
 from gnx.domain.commands import Commands, Declaration, resolve
 from gnx.domain.errors import CommandError
-from gnx.domain.local import Machine, Report, Step, carry_out, check, plan
+from gnx.domain.local import Machine, Plan, Report, Step, carry_out, check, plan
 from gnx.domain.plugins import Bundles, unknown_needs
 from gnx.installed import distribution_of
 from gnx.problems import counted, summary
@@ -61,21 +61,20 @@ def plugins() -> Bundles:
     return catalog_files.load_bundles(catalog_files.installed())
 
 
-def plan_install(name: str, scope: str) -> list[Step]:
+def plan_install(name: str, scope: str) -> Plan:
     """What installing the plugin ``name`` would change. Nothing is changed."""
     _not_beside_a_kept_one()
     release = _temporary_release()
     return plan(_machine(), name, scope, uv.keep(SDK, release) if release else None)
 
 
-def install(
-    name: str, scope: str, steps: Sequence[Step], announce: Callable[[Step], None]
-) -> Report:
-    """Run the ``steps`` planned for the plugin ``name``, then check it."""
-    carry_out(steps, announce, lambda: install_command(name, scope))
+def install(scope: str, planned: Plan, announce: Callable[[Step], None]) -> Report:
+    """Carry out what was planned for ``scope``, then check it."""
+    name = planned.plugin.name
+    carry_out(planned.steps, announce, lambda: install_command(name, scope))
     here = _machine()
-    report = check(here, name)
-    if steps and not report.problems:
+    report = check(here, name, scope)
+    if planned.steps and not report.problems:
         report.next = here.host.takes_effect
     return report
 

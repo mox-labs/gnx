@@ -88,11 +88,11 @@ gnx plugin check               # are the installed ones this gnx's, and their co
 A plugin adds skills or agents to the person's Claude Code, in every project unless `--scope`
 says `project` or `local`. Installing one is theirs to approve, and yours to carry out:
 
-1. Run `gnx plugin install <name>`. With no terminal it changes nothing, shows its steps and
-   exits 12.
-2. Show the person those steps as printed, and ask.
-3. Once they agree, run the command in `fix` as it is. Its `--approve` id stands for the steps they
-   saw: if it exits 12 again the steps have changed, so show them the new ones and ask again.
+1. Run `gnx plugin install <name>`. With no terminal it changes nothing, shows its plan and
+   exits 12: what the plugin is for, the steps, and how to undo them.
+2. Show the person all of it as printed, and ask.
+3. Once they agree, run the command in `fix` as it is. Its `--approve` id stands for the plan they
+   saw: if it exits 12 again the plan has changed, so show them the new one and ask again.
 4. Pass on the `next` line it ends with: how the plugin reaches a session already open.
 
 The plugins come from the installed gnx. After gnx is upgraded, `check` says they are behind, and its

@@ -221,14 +221,17 @@ def tree_differs(a: Path, b: Path) -> list[str]:
         if not d.exists():
             return set()
         return {
-            str(p.relative_to(d)) for p in d.rglob("*") if p.is_file() and ".DS_Store" not in p.name
+            str(p.relative_to(d))
+            for p in d.rglob("*")
+            if (p.is_file() or p.is_symlink()) and p.name != ".DS_Store"
         }
 
     fa, fb = walk(a), walk(b)
     diffs += [f"only in existing: {p}" for p in sorted(fa - fb)]
     diffs += [f"only in rebuild:  {p}" for p in sorted(fb - fa)]
     for p in sorted(fa & fb):
-        if not filecmp.cmp(a / p, b / p, shallow=False):
+        links = [each.readlink() if each.is_symlink() else None for each in (a / p, b / p)]
+        if links[0] != links[1] or not (links[0] or filecmp.cmp(a / p, b / p, shallow=False)):
             diffs.append(f"changed: {p}")
     return diffs
 

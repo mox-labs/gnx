@@ -26,12 +26,17 @@ uvx gnx-sdk              # the same text as `gnx --skill`, with nothing installe
 
 ```
 $ gnx plugin install recon
-To install recon, gnx will:
+recon 0.22.0: Heterogeneous sources in, structured data out. Fetch from APIs, CLIs, and web pages; reshape to uniform JSONL queryable with SQL.
+To install it, gnx will:
   1. write the plugins of gnx-sdk 0.1.0 into /Users/ada/.local/share/gnx/marketplace
   2. tell Claude Code of /Users/ada/.local/share/gnx/marketplace
      claude plugin marketplace add /Users/ada/.local/share/gnx/marketplace
   3. install the plugin recon in Claude Code, user scope
      claude plugin install recon@gnx-local --scope user
+To undo it later:
+  - claude plugin uninstall recon@gnx-local --scope user
+  - claude plugin marketplace remove gnx-local
+  - delete /Users/ada/.local/share/gnx/marketplace
 Go ahead? [y/N]:
 ```
 
@@ -47,8 +52,8 @@ upgraded the folder is behind: `check` says so, and one `install` brings every p
 
 `install` asks once and the default is no. Away from a terminal, and with `--json`, it never asks:
 it shows the steps, changes nothing, exits 12, and gives the command that carries them out. That
-command ends in `--approve` and an id made from those steps, so if they are no longer the ones needed
-it shows the new ones and stops. Run by `uvx`, which is temporary, `install` has a step that installs
+command ends in `--approve` and an id made from all that was shown, so if that has changed it shows
+the new plan and stops. Run by `uvx`, which is temporary, `install` has a step that installs
 the same `gnx-sdk` to stay. When a command the plugin calls is not on `PATH`, or `gnx-local` is
 already another marketplace, it says so and does nothing.
 
