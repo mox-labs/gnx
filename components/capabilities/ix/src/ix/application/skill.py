@@ -1656,7 +1656,8 @@ experiment writes `trials_in_flight`. It prints progress on stderr and then the 
   time, it answered no request inside the measured window, an agent session ran past its
   probe's `timeout`) counts against the subject. A
   trial the *harness* failed (a tool broke, a timeout, an environment that went down) is
-  missing data; an environment that went down also ends the run (exit
+  missing data, and too much of it, or more of it on one side, leaves a decision
+  `inconclusive`; an environment that went down also ends the run (exit
   {EXIT_CODES["run_failed"]}). A *sensor* failure is a reading that could not be taken. The
   report counts each. A subject too slow for an open model's rate is measured, not
   dropped. `error_rate` counts a request that failed, timed out (`http-load`'s

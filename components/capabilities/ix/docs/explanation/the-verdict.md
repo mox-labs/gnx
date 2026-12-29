@@ -47,12 +47,18 @@ every verdict.
    environment did not hold still enough to compare in. So does a check that cannot be
    made, since nothing then shows that it did. The report says which. The check never
    changes an interval.
-6. A subject that failed a trial of a cell fails that cell. In a comparison, a control that
+6. **Too much lost.** A trial the harness or a sensor failed is left out. A decision, and an A/A
+   check, is inconclusive when fewer than half its planned blocks were read, or when one side lost
+   more blocks than the other by more than a fair coin gives one time in ten (five to none, or
+   seven to one): a build whose slow trials time out in the tool looks fast on those left. The
+   reason says who lost how many. It is per decision, so a guardrail that was read still fails.
+   Half and one in ten are conventions. In a run of a few blocks the second rule sees little.
+7. A subject that failed a trial of a cell fails that cell. In a comparison, a control that
    failed one makes the cell inconclusive instead, whatever the variant did. A model-judged
    metric never decides. ix's analyses take no parameters: a genre that gives one is warned
    about (`analysis_unimplemented`) and refused by `ix run`.
 
-7. **A search is read another way.** `fuzz` estimates nothing over the inputs a tool tried: it
+8. **A search is read another way.** `fuzz` estimates nothing over the inputs a tool tried: it
    picks each from what the earlier ones did, so they are not independent draws. Campaigns from
    different seeds that share nothing are. One input that broke the property twice falsifies. After
    `n` clean campaigns of one probe the report gives the exact one-sided 95% upper limit on the

@@ -426,6 +426,99 @@ class TestFailuresAndThinData:
         assert found.outcome == "inconclusive" and found.family == 1
 
 
+class TestTooMuchLost:
+    """Regression: a run whose variant lost 47 of 50 trials to the harness held on the 3 it
+    kept."""
+
+    @staticmethod
+    def _read(
+        data: dict[str, Any],
+        vocabulary: Vocabulary,
+        n: int,
+        lost: Mapping[str, range],
+        *,
+        slower: float = 0.0,
+    ) -> Analysis:
+        """``n`` blocks, with the repeats each role lost to the harness."""
+        tables = _compare(data, vocabulary, repeats=n)
+        gone = {t.seq: "harness" for t in tables.trials if t.block[0] in lost.get(t.role, ())}
+        return tables.measure({"buffered": 100.0, "streaming": 100.0 + slower}, fail=gone).analyze()
+
+    @pytest.mark.parametrize(
+        ("lost", "outcome"),
+        [
+            ({}, "holds"),
+            ({"variant": range(1, 48)}, "inconclusive"),
+            ({"variant": range(1, 27), "control": range(1, 27), "calibration": range(1, 27)},
+             "inconclusive"),
+            ({"variant": range(1, 26), "control": range(1, 26), "calibration": range(1, 26)},
+             "holds"),  # half was read, and no side lost more
+            ({"variant": range(1, 5)}, "holds"),  # four to none: a coin does it 1 time in 8
+            ({"variant": range(1, 6)}, "inconclusive"),
+            ({"variant": range(1, 8), "control": range(8, 9)}, "inconclusive"),  # seven to one
+            ({"variant": range(1, 7), "control": range(8, 9)}, "holds"),
+        ],
+    )  # fmt: skip
+    def test_a_decision_needs_half_its_blocks_lost_evenly(
+        self,
+        lost: dict[str, range],
+        outcome: str,
+        compare_data: dict[str, Any],
+        vocabulary: Vocabulary,
+    ) -> None:
+        (decision,) = self._read(compare_data, vocabulary, 50, lost).findings[0].decisions
+        assert decision.outcome == outcome
+        assert (decision.interval is None) == (outcome == "inconclusive")
+
+    def test_it_says_who_lost_what_and_leaves_the_correction_alone(
+        self, compare_data: dict[str, Any], vocabulary: Vocabulary
+    ) -> None:
+        found = self._read(compare_data, vocabulary, 50, {"variant": range(1, 26)}, slower=20.0)
+        (decision,) = found.findings[0].decisions
+        assert found.outcome == "inconclusive" and decision.decided_at is None
+        assert decision.reason == (
+            "one side lost more than chance: read 25 of 50 blocks (lost by the harness or a "
+            "sensor: streaming 25, buffered 0)"
+        )
+        assert found.family == 1 and decision.n == 25 and decision.difference is not None
+
+    def test_a_check_that_lost_its_second_turn_cannot_be_made(
+        self, compare_data: dict[str, Any], vocabulary: Vocabulary
+    ) -> None:
+        found = self._read(compare_data, vocabulary, 50, {"calibration": range(1, 31)})
+        (check,) = found.calibration
+        assert check.stable is None and "read: 20 of 50 blocks" in check.reason
+        assert found.outcome == "inconclusive" and "buffered (A/A turn) 30" in found.reason
+
+    def test_a_threshold_needs_half_its_trials(
+        self, evaluate_data: dict[str, Any], vocabulary: Vocabulary
+    ) -> None:
+        for lost, outcome in ((21, "inconclusive"), (20, "holds")):
+            evaluate_data.update(repeats=40, threshold={"op": ">=", "value": 0.8})
+            tables = Tables(evaluate_data, vocabulary)
+            gone = dict.fromkeys(range(lost), "harness")
+            tables.measure({"catalog": True}, metric="activated_correctly", fail=gone)
+            assert tables.analyze().outcome == outcome
+
+    def test_a_guardrail_that_was_read_still_fails(
+        self, compare_data: dict[str, Any], vocabulary: Vocabulary
+    ) -> None:
+        tables = _compare(
+            compare_data, vocabulary, guardrails=[{"metric": "throughput", "margin": "5%"}]
+        )
+        tables.measure({"buffered": 100.0, "streaming": 100.0})
+        gone = {t.seq for t in tables.trials if t.role == "variant" and t.block[0] <= 6}
+        tables.readings = [r for r in tables.readings if r.seq not in gone]
+        tables.interactions.clear()  # the second metric of the same trials
+        tables.measure({"buffered": 80.0, "streaming": 60.0}, metric="throughput")
+        found = tables.analyze()
+        primary, guardrail = found.findings[0].decisions
+        assert (primary.outcome, guardrail.outcome) == ("inconclusive", "fails")
+        assert found.outcome == "fails"
+        # The primary stays in the family, and passes no level on.
+        assert found.family == 2 and guardrail.allowed == 0.025 and primary.decided_at is None
+
+
 class TestGuardrailsAndCorrection:
     def test_a_guardrail_that_fails_fails_the_finding(
         self, compare_data: dict[str, Any], vocabulary: Vocabulary

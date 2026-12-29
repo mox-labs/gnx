@@ -10,6 +10,10 @@
 - **A bound the decision never reads is refused** (`decision_inapplicable`): a margin under
   `superiority` or in a genre that compares nothing, and a primary's `threshold` in one that compares.
   Each was ignored without a word.
+- **Too much lost decides nothing.** A decision, or the check of the control against itself, is
+  `inconclusive` when fewer than half its planned blocks could be read, or when the harness or a
+  sensor lost more of one side's than chance explains. A variant that lost 47 of its 50 trials held
+  on the other 3.
 
 ### Fixed
 

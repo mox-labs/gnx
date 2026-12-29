@@ -65,10 +65,16 @@ samples of every block held still, and passes. A check that finds the control di
 from itself, or that cannot be made, makes the run inconclusive and says why. It never
 changes an interval.
 
-**Failures.** A trial the harness failed is missing data: it is left out and counted. A trial
-the subject failed counts against the subject: a subject that failed any trial of a cell
-fails that cell. Under a comparison, a control that failed one, in either of its turns, makes
-the cell inconclusive instead, whatever the variant did.
+**Lost trials.** A trial the harness or a sensor failed is missing data: it is left out and
+counted. Too much of it decides nothing. A decision, and an A/A check, is undecided when fewer
+than :data:`MIN_READ` of its planned blocks were read, or when one side lost more blocks than
+the other by more than a fair coin explains (:data:`LOPSIDED`): what remains of a side that
+loses its slow trials flatters it. It is said per decision, so a guardrail that was read still
+fails.
+
+**Failures.** A trial the subject failed is no loss, and counts against the subject: one that
+failed any trial of a cell fails that cell. Under a comparison, a control that failed one, in
+either of its turns, makes the cell inconclusive instead, whatever the variant did.
 
 **A model-judged metric never decides.** ``validate`` refuses one as a primary or a
 guardrail; if a design holds one anyway, its decision is inconclusive.
@@ -122,7 +128,7 @@ from __future__ import annotations
 
 import math
 import statistics
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Final, Literal
 
 from ix.domain import intervals
@@ -155,6 +161,12 @@ MIN_BLOCKS = 3
 #: every check the run makes.
 CHECK_LEVEL = 0.01
 
+#: When too much was lost to decide: the least share of the planned blocks that must be read, and
+#: the two-sided level at which one side's extra losses are more than a fair coin gives (five to
+#: none, seven to one). Both are conventions: no source sets either number.
+MIN_READ = 0.5
+LOPSIDED = 0.10
+
 #: The method in the words a report prints.
 METHOD: tuple[str, ...] = (
     "Each trial is reduced by the statistic; trials combine by the estimator.",
@@ -169,6 +181,9 @@ METHOD: tuple[str, ...] = (
     "Under A/A calibration the control is compared with itself as a check: if it differs "
     "from itself, or cannot be checked, the run is inconclusive. It never widens an "
     "interval.",
+    f"A decision is inconclusive when the harness or a sensor lost more than {1 - MIN_READ:.0%} of "
+    "its blocks, or lost more of one side's than the other's by more than a fair coin gives one "
+    f"time in {1 / LOPSIDED:.0f}.",
     f"Fewer than {MIN_BLOCKS} usable blocks on a side decide nothing ({MEDIAN_MIN} for a "
     "median); every trial reading the same number decides nothing.",
 )
@@ -473,6 +488,31 @@ class _Data:
             if (counted := reading.counted()) is not None
         }
 
+    def lost(self, who: _SubjectInCell, measure: _Measure) -> tuple[set[Block], set[Block]]:
+        """The blocks planned for one subject in one cell, and those of them in which the harness
+        or a sensor left nothing to read. A trial the subject failed is not lost."""
+        name = measure.metric.name
+        read: set[Block] = set(
+            self.counts(who, name)
+            if measure.metric.shape == "count"
+            else self.sample(who, name, measure.statistic)
+        )
+        planned = {
+            trial.block: trial.seq for trial in self.trials.values() if self._belongs(trial, who)
+        }
+        return set(planned), {
+            block for block, seq in planned.items() if block not in read and not self.crashed(seq)
+        }
+
+    def crashed(self, seq: int) -> bool:
+        """Whether the subject failed this trial."""
+        carried = self.interactions.get(seq)
+        return (
+            carried is not None
+            and carried.failure is not None
+            and carried.failure.owner == "subject"
+        )
+
     def subject_failures(self, who: _SubjectInCell) -> tuple[int, int]:
         """(trials the subject failed, trials carried out) for one subject in one cell."""
         failed = carried = 0
@@ -481,8 +521,7 @@ class _Data:
             if trial is None or not self._belongs(trial, who):
                 continue
             carried += 1
-            if interaction.failure is not None and interaction.failure.owner == "subject":
-                failed += 1
+            failed += self.crashed(interaction.seq)
         return failed, carried
 
     def failure_counts(self) -> tuple[FailureCount, ...]:
@@ -694,6 +733,31 @@ def _gap(
 
 # --- deciding ----------------------------------------------------------------------------
 
+
+def _unless_lost(
+    data: _Data, sides: Sequence[_SubjectInCell], measure: _Measure, found: _Estimated
+) -> _Estimated:
+    """``found``, without its interval when too much of what it rests on was lost."""
+    if found.problem not in ("", _FLAT):
+        return found  # it has no interval, and says why
+    each = [data.lost(side, measure) for side in sides]
+    planned = set.intersection(*(blocks for blocks, _ in each))
+    lost = [gone & planned for _, gone in each]
+    read = len(planned - set.union(*lost))
+    counted = ", ".join(
+        f"{side.subject}{' (A/A turn)' if side.role == CALIBRATION else ''} {len(gone)}"
+        for side, gone in zip(sides, lost, strict=True)
+    )
+    said = f"{read} of {len(planned)} blocks (lost by the harness or a sensor: {counted})"
+    if read < MIN_READ * len(planned):
+        return replace(found, span=None, problem=f"too little was read: {said}")
+    if len(lost) == 2:
+        one, other = len(lost[0] - lost[1]), len(lost[1] - lost[0])
+        if 2 * intervals.sign_cdf(min(one, other), one + other) < LOPSIDED:
+            return replace(found, span=None, problem=f"one side lost more than chance: read {said}")
+    return found
+
+
 _JUDGED = "judged by a model: it never decides"
 
 
@@ -771,7 +835,7 @@ def _against_threshold(
     data: _Data, who: _SubjectInCell, measure: _Measure, threshold: Threshold
 ) -> Pending:
     metric = measure.metric
-    own = _own(data, who, measure)
+    own = _unless_lost(data, [who], measure, _own(data, who, measure))
     decision = Decision(
         part=measure.part,
         metric=metric.name,
@@ -857,7 +921,8 @@ def _against_control(
     if form != "superiority" and margin is None:
         return undecided(f"{form} needs a margin and the design has none")
 
-    gap = _gap(data, who, _control(data, who.cell), measure, basis)
+    control = _control(data, who.cell)
+    gap = _unless_lost(data, [who, control], measure, _gap(data, who, control, measure, basis))
     measured: dict[str, object] = {"n": gap.n, "difference": gap.value, "method": gap.method}
     if gap.span is None:
         return undecided(gap.problem, **measured)
@@ -897,12 +962,9 @@ class _Checked:
 
 def _check(data: _Data, asked: _Checked, level: float) -> CalibrationCheck:
     measure = asked.measure
-    gap = _gap(
-        data,
-        _control(data, asked.cell, CALIBRATION),
-        _control(data, asked.cell),
-        measure,
-        asked.basis,
+    again, first = _control(data, asked.cell, CALIBRATION), _control(data, asked.cell)
+    gap = _unless_lost(
+        data, [again, first], measure, _gap(data, again, first, measure, asked.basis)
     )
     check = CalibrationCheck(
         cell=data.cells[asked.cell],
